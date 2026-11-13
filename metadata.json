@@ -1,0 +1,6 @@
+{
+  "name": "Video to Audio Tool",
+  "description": "Secure on-device video-to-audio converter with iOS Liquid Glass design, stream-copy, studio presets, tap-to-sync lyrics, and waveform trimming.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
