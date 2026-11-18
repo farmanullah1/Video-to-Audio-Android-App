@@ -2,5 +2,8 @@
 <paths xmlns:android="http://schemas.android.com/apk/res/android">
     <files-path name="audio_records" path="audio/" />
     <cache-path name="audio_cache" path="audio/" />
+    <cache-path name="sample_videos" path="samples/" />
+    <cache-path name="zip_bundles" path="bundles/" />
+    <cache-path name="job_cache" path="jobs/" />
     <external-files-path name="ext_audio" path="audio/" />
 </paths>

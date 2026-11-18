@@ -7,9 +7,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -27,7 +27,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.AudioRepository
@@ -49,6 +48,7 @@ fun SleepTimerDialog(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = c.surfaceElevated,
+        shape = Studio.sheetShape,
         dragHandle = {
             Box(
                 modifier = Modifier
@@ -73,9 +73,9 @@ fun SleepTimerDialog(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(text = "Sleep Timer", style = StudioType.title, color = c.label)
-                    Text(text = "Gradually fades out volume before sleep", style = StudioType.footnote, color = c.labelSecondary)
+                    Text(text = "Gradually fades out volume before pausing", style = StudioType.footnote, color = c.labelSecondary)
                 }
                 IconButton(onClick = onDismiss) {
                     Icon(imageVector = Icons.Default.Close, contentDescription = "Close", tint = c.labelSecondary)
@@ -84,22 +84,23 @@ fun SleepTimerDialog(
 
             Box(
                 modifier = Modifier
-                    .size(80.dp)
+                    .size(76.dp)
                     .clip(CircleShape)
-                    .background(c.accent.copy(alpha = 0.15f)),
+                    .background(c.accentSoft)
+                    .border(0.75.dp, c.accent.copy(alpha = 0.35f), CircleShape),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.Default.Bedtime,
                     contentDescription = null,
                     tint = c.accent,
-                    modifier = Modifier.size(40.dp)
+                    modifier = Modifier.size(36.dp)
                 )
             }
 
             if (remainingSeconds != null && remainingSeconds > 0) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(text = "TIMER RUNNING", style = StudioType.caption, color = c.accent, fontWeight = FontWeight.Bold)
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(text = "TIMER RUNNING", style = StudioType.sectionLabel, color = c.accent)
                     Text(
                         text = AudioRepository.formatDuration(remainingSeconds * 1000L),
                         style = StudioType.largeTitle,
@@ -107,8 +108,9 @@ fun SleepTimerDialog(
                     )
                 }
 
-                PrimaryButton(
+                SecondaryButton(
                     text = "Turn Off Sleep Timer",
+                    danger = true,
                     onClick = {
                         onCancelTimer()
                         onDismiss()
@@ -116,22 +118,23 @@ fun SleepTimerDialog(
                 )
             } else {
                 Text(
-                    text = "Select duration:",
-                    style = StudioType.body,
+                    text = "Select duration",
+                    style = StudioType.subhead,
                     color = c.labelSecondary
                 )
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     listOf(15, 30, 45, 60).forEach { mins ->
                         Box(
                             modifier = Modifier
                                 .weight(1f)
+                                .heightIn(min = 48.dp)
                                 .clip(Studio.pill)
                                 .background(c.surface)
-                                .border(0.6.dp, c.separator, Studio.pill)
+                                .border(0.75.dp, c.separator, Studio.pill)
                                 .clickable {
                                     onSetTimer(mins)
                                     onDismiss()
@@ -140,8 +143,9 @@ fun SleepTimerDialog(
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
-                                text = "$mins m",
+                                text = "${mins}m",
                                 style = StudioType.headline,
+                                fontWeight = FontWeight.SemiBold,
                                 color = c.label
                             )
                         }

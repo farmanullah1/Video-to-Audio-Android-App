@@ -3,6 +3,7 @@ package com.example.ui.theme
 import android.app.Activity
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
@@ -11,6 +12,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
@@ -22,10 +24,14 @@ val LocalStudioColors = staticCompositionLocalOf { LightColors }
 object Studio {
     val colors: StudioColors
         @Composable get() = LocalStudioColors.current
-    val cardShape = RoundedCornerShape(24.dp)
-    val sheetShape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp)
+    val cardShape = RoundedCornerShape(20.dp)
+    val chipShape = RoundedCornerShape(percent = 50)
+    val sheetShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
     val pill = RoundedCornerShape(percent = 50)
     val screenPadding = 20.dp
+    val topHeaderSpacing = 12.dp
+    val sectionSpacing = 16.dp
+    val cardPadding = 16.dp
 }
 
 @Composable
@@ -42,22 +48,58 @@ fun StudioTheme(
     val scheme = if (dark) {
         darkColorScheme(
             primary = c.accent,
+            onPrimary = Color.White,
+            primaryContainer = c.accentSoft,
+            onPrimaryContainer = Color.White,
+            secondary = c.accent,
+            onSecondary = Color.White,
+            secondaryContainer = c.accentSoft,
+            onSecondaryContainer = Color.White,
             background = c.background,
-            surface = c.surface,
-            surfaceVariant = c.surfaceElevated,
             onBackground = c.label,
+            surface = c.surface,
             onSurface = c.label,
-            error = c.danger
+            surfaceVariant = c.surfaceElevated,
+            onSurfaceVariant = c.labelSecondary,
+            surfaceContainerLowest = c.background,
+            surfaceContainerLow = c.surface,
+            surfaceContainer = c.surface,
+            surfaceContainerHigh = c.surfaceElevated,
+            surfaceContainerHighest = c.surfaceHighlight,
+            outline = c.separator,
+            outlineVariant = c.separator,
+            error = c.danger,
+            onError = Color.White,
+            errorContainer = c.danger.copy(alpha = 0.2f),
+            onErrorContainer = Color.White
         )
     } else {
         lightColorScheme(
             primary = c.accent,
+            onPrimary = Color.White,
+            primaryContainer = c.accentSoft,
+            onPrimaryContainer = c.accent,
+            secondary = c.accent,
+            onSecondary = Color.White,
+            secondaryContainer = c.accentSoft,
+            onSecondaryContainer = c.accent,
             background = c.background,
-            surface = c.surface,
-            surfaceVariant = c.surfaceElevated,
             onBackground = c.label,
+            surface = c.surface,
             onSurface = c.label,
-            error = c.danger
+            surfaceVariant = c.surfaceElevated,
+            onSurfaceVariant = c.labelSecondary,
+            surfaceContainerLowest = c.background,
+            surfaceContainerLow = c.surface,
+            surfaceContainer = c.surface,
+            surfaceContainerHigh = c.surfaceElevated,
+            surfaceContainerHighest = c.surfaceHighlight,
+            outline = c.separator,
+            outlineVariant = c.separator,
+            error = c.danger,
+            onError = Color.White,
+            errorContainer = c.danger.copy(alpha = 0.12f),
+            onErrorContainer = c.danger
         )
     }
 
@@ -71,13 +113,17 @@ fun StudioTheme(
         }
     }
 
-    CompositionLocalProvider(LocalStudioColors provides c) {
+    CompositionLocalProvider(
+        LocalStudioColors provides c,
+        LocalContentColor provides c.label
+    ) {
         MaterialTheme(
             colorScheme = scheme,
             typography = M3Typography,
             shapes = Shapes(
+                small = RoundedCornerShape(12.dp),
                 medium = RoundedCornerShape(16.dp),
-                large = RoundedCornerShape(24.dp)
+                large = RoundedCornerShape(20.dp)
             ),
             content = content
         )

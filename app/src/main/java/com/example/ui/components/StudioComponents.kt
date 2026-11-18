@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
@@ -7,12 +8,16 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -20,26 +25,136 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextFieldColors
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.ui.theme.Studio
 import com.example.ui.theme.StudioType
+
+@Composable
+fun studioTextFieldColors(): TextFieldColors {
+    val c = Studio.colors
+    return OutlinedTextFieldDefaults.colors(
+        focusedTextColor = c.label,
+        unfocusedTextColor = c.label,
+        focusedContainerColor = c.surface,
+        unfocusedContainerColor = c.surface,
+        cursorColor = c.accent,
+        focusedBorderColor = c.accent,
+        unfocusedBorderColor = c.separator,
+        focusedLabelColor = c.accent,
+        unfocusedLabelColor = c.labelSecondary,
+        focusedPlaceholderColor = c.labelTertiary,
+        unfocusedPlaceholderColor = c.labelTertiary,
+        focusedLeadingIconColor = c.labelSecondary,
+        unfocusedLeadingIconColor = c.labelSecondary,
+        focusedTrailingIconColor = c.labelSecondary,
+        unfocusedTrailingIconColor = c.labelSecondary
+    )
+}
+
+@Composable
+fun StudioSwitch(
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val c = Studio.colors
+    Switch(
+        checked = checked,
+        onCheckedChange = onCheckedChange,
+        modifier = modifier,
+        colors = SwitchDefaults.colors(
+            checkedThumbColor = Color.White,
+            checkedTrackColor = c.accent,
+            checkedBorderColor = c.accent,
+            uncheckedThumbColor = c.labelSecondary,
+            uncheckedTrackColor = c.surfaceHighlight,
+            uncheckedBorderColor = c.separator
+        )
+    )
+}
+
+@Composable
+fun StudioScreenHeader(
+    title: String,
+    subtitle: String? = null,
+    modifier: Modifier = Modifier,
+    actions: @Composable RowScope.() -> Unit = {}
+) {
+    val c = Studio.colors
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(top = Studio.topHeaderSpacing, bottom = 4.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = StudioType.largeTitle,
+                color = c.label,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (!subtitle.isNullOrBlank()) {
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = subtitle,
+                    style = StudioType.footnote,
+                    color = c.labelSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            content = actions
+        )
+    }
+}
 
 @Composable
 fun PrimaryButton(
     text: String,
     enabled: Boolean = true,
+    icon: ImageVector? = null,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
@@ -50,7 +165,7 @@ fun PrimaryButton(
             .fillMaxWidth()
             .heightIn(min = 52.dp)
             .clip(Studio.pill)
-            .background(if (enabled) c.accent else c.labelTertiary.copy(alpha = 0.2f))
+            .background(if (enabled) c.accent else c.surfaceHighlight)
             .clickable(enabled = enabled, role = Role.Button) {
                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                 onClick()
@@ -58,12 +173,320 @@ fun PrimaryButton(
             .padding(horizontal = 24.dp, vertical = 14.dp),
         contentAlignment = Alignment.Center
     ) {
-        Text(
-            text = text,
-            style = StudioType.headline,
-            color = if (enabled) Color.White else c.labelTertiary
-        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            if (icon != null) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = if (enabled) Color.White else c.labelTertiary,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            Text(
+                text = text,
+                style = StudioType.headline,
+                color = if (enabled) Color.White else c.labelTertiary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
+}
+
+@Composable
+fun SecondaryButton(
+    text: String,
+    icon: ImageVector? = null,
+    enabled: Boolean = true,
+    danger: Boolean = false,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    val c = Studio.colors
+    val contentColor = when {
+        !enabled -> c.labelTertiary
+        danger -> c.danger
+        else -> c.label
+    }
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .clip(Studio.pill)
+            .background(c.surface)
+            .border(0.75.dp, c.separator, Studio.pill)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .padding(horizontal = 20.dp, vertical = 12.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            if (icon != null) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = if (danger && enabled) c.danger else if (enabled) c.accent else c.labelTertiary,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            Text(
+                text = text,
+                style = StudioType.subhead,
+                fontWeight = FontWeight.SemiBold,
+                color = contentColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+fun StudioFilterChip(
+    label: String,
+    count: Int? = null,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    val c = Studio.colors
+    Box(
+        modifier = modifier
+            .heightIn(min = 38.dp)
+            .clip(Studio.pill)
+            .background(if (selected) c.accent else c.surface)
+            .border(0.75.dp, if (selected) c.accent else c.separator, Studio.pill)
+            .clickable(role = Role.Tab, onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Text(
+                text = label,
+                style = StudioType.caption,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                color = if (selected) Color.White else c.label,
+                maxLines = 1
+            )
+            if (count != null) {
+                Box(
+                    modifier = Modifier
+                        .clip(Studio.pill)
+                        .background(if (selected) Color.White.copy(alpha = 0.24f) else c.surfaceHighlight)
+                        .padding(horizontal = 6.dp, vertical = 1.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = count.toString(),
+                        style = StudioType.mono,
+                        fontSize = 10.sp,
+                        color = if (selected) Color.White else c.labelSecondary
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun StudioErrorBanner(
+    title: String,
+    message: String,
+    detail: String? = null,
+    onRetry: (() -> Unit)? = null,
+    retryLabel: String = "Retry",
+    onDismiss: (() -> Unit)? = null,
+    modifier: Modifier = Modifier
+) {
+    val c = Studio.colors
+    var expanded by remember(title, message, detail) { mutableStateOf(false) }
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(Studio.cardShape)
+            .background(c.danger.copy(alpha = if (c.isDark) 0.18f else 0.08f))
+            .border(0.75.dp, c.danger.copy(alpha = 0.45f), Studio.cardShape)
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Default.ErrorOutline,
+                contentDescription = null,
+                tint = c.danger,
+                modifier = Modifier
+                    .padding(top = 2.dp)
+                    .size(20.dp)
+            )
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = title,
+                    style = StudioType.subhead,
+                    fontWeight = FontWeight.SemiBold,
+                    color = c.label
+                )
+                Text(
+                    text = message,
+                    style = StudioType.footnote,
+                    color = c.labelSecondary
+                )
+            }
+            if (onDismiss != null) {
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.size(36.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = "Dismiss error",
+                        tint = c.labelSecondary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+        }
+
+        AnimatedVisibility(visible = expanded && !detail.isNullOrBlank()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(c.surface)
+                    .border(0.75.dp, c.separator, RoundedCornerShape(12.dp))
+                    .padding(10.dp)
+            ) {
+                Text(
+                    text = detail.orEmpty(),
+                    style = StudioType.mono,
+                    color = c.labelSecondary
+                )
+            }
+        }
+
+        if (onRetry != null || !detail.isNullOrBlank()) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (!detail.isNullOrBlank()) {
+                    Row(
+                        modifier = Modifier
+                            .heightIn(min = 36.dp)
+                            .clip(Studio.pill)
+                            .clickable { expanded = !expanded }
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                            contentDescription = null,
+                            tint = c.label,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = if (expanded) "Hide Details" else "Details",
+                            style = StudioType.caption,
+                            fontWeight = FontWeight.SemiBold,
+                            color = c.label
+                        )
+                    }
+                } else {
+                    Spacer(modifier = Modifier.width(1.dp))
+                }
+
+                if (onRetry != null) {
+                    Row(
+                        modifier = Modifier
+                            .heightIn(min = 36.dp)
+                            .clip(Studio.pill)
+                            .background(c.danger)
+                            .clickable { onRetry() }
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Refresh,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = retryLabel,
+                            style = StudioType.caption,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun StudioConfirmDialog(
+    title: String,
+    message: String,
+    confirmLabel: String,
+    isDestructive: Boolean = true,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val c = Studio.colors
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = c.surfaceElevated,
+        titleContentColor = c.label,
+        textContentColor = c.labelSecondary,
+        shape = RoundedCornerShape(24.dp),
+        title = {
+            Text(text = title, style = StudioType.title, color = c.label)
+        },
+        text = {
+            Text(text = message, style = StudioType.body, color = c.labelSecondary)
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    onConfirm()
+                    onDismiss()
+                },
+                colors = ButtonDefaults.textButtonColors(
+                    contentColor = if (isDestructive) c.danger else c.accent
+                )
+            ) {
+                Text(
+                    text = confirmLabel,
+                    style = StudioType.headline,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                colors = ButtonDefaults.textButtonColors(contentColor = c.labelSecondary)
+            ) {
+                Text(text = "Cancel", style = StudioType.subhead)
+            }
+        }
+    )
 }
 
 @Composable
@@ -77,13 +500,15 @@ fun TextAction(
     Box(
         modifier = modifier
             .heightIn(min = 48.dp)
+            .clip(Studio.pill)
             .clickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = 12.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(
             text = text,
-            style = StudioType.body,
+            style = StudioType.subhead,
+            fontWeight = FontWeight.SemiBold,
             color = if (danger) c.danger else c.accent
         )
     }
@@ -135,29 +560,29 @@ fun GroupedCard(
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit
 ) {
+    val c = Studio.colors
     Column(
         modifier = modifier
             .fillMaxWidth()
             .clip(Studio.cardShape)
-            .background(Studio.colors.surface),
+            .background(c.surface)
+            .border(0.75.dp, c.separator, Studio.cardShape),
         content = content
     )
 }
 
 @Composable
-fun Hairline() {
+fun Hairline(modifier: Modifier = Modifier) {
     Box(
-        Modifier
+        modifier
             .fillMaxWidth()
-            .padding(start = 16.dp)
-            .height(0.5.dp)
+            .height(0.75.dp)
             .background(Studio.colors.separator)
     )
 }
 
 /**
  * Determinate when fraction != null, otherwise an honest indeterminate sweep.
- * No fake progress.
  */
 @Composable
 fun StudioProgress(
@@ -170,7 +595,7 @@ fun StudioProgress(
             .fillMaxWidth()
             .height(4.dp)
             .clip(Studio.pill)
-            .background(c.separator.copy(alpha = 0.4f))
+            .background(c.separator)
     ) {
         if (fraction != null) {
             val f by animateFloatAsState(

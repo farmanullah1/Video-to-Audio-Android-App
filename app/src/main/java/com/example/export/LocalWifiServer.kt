@@ -94,30 +94,44 @@ class LocalWifiServer(private val context: Context) {
         } catch (_: Exception) {}
     }
 
+    private fun escapeHtml(text: String): String = text
+        .replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+        .replace("\"", "&quot;")
+
     private fun serveHtmlLandingPage(output: OutputStream, record: AudioEntity) {
         val sizeFormatted = String.format(Locale.US, "%.1f MB", record.fileSizeBytes / (1024.0 * 1024.0))
+        val safeTitle = escapeHtml(record.title)
+        val safeArtist = escapeHtml(record.artist)
         val html = """
             <!DOCTYPE html>
             <html>
             <head>
                 <meta name="viewport" content="width=device-width, initial-scale=1">
-                <title>${record.title} - Video to Audio Tool</title>
+                <title>$safeTitle - Video to Audio Tool</title>
                 <style>
                     body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #000; color: #fff; text-align: center; padding: 40px 20px; }
-                    .card { background: #1c1c1e; border: 1px solid #333; border-radius: 24px; padding: 32px 24px; max-width: 420px; margin: 0 auto; box-shadow: 0 10px 30px rgba(0,0,0,0.5); }
-                    .icon { width: 64px; height: 64px; background: #007aff; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: 28px; margin-bottom: 16px; }
+                    .card { background: #111114; border: 1px solid #2c2c35; border-radius: 24px; padding: 32px 24px; max-width: 420px; margin: 0 auto; }
+                    .icon { width: 64px; height: 64px; background: #0a84ff; color: #fff; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: 28px; margin-bottom: 16px; }
                     h2 { margin: 8px 0; font-size: 22px; }
-                    p { color: #8e8e93; font-size: 14px; margin-bottom: 24px; }
-                    .btn { display: block; background: #007aff; color: #fff; padding: 14px 20px; border-radius: 30px; text-decoration: none; font-weight: bold; font-size: 16px; transition: 0.2s; }
-                    .btn:hover { background: #0056b3; }
-                    .footer { font-size: 12px; color: #636366; margin-top: 24px; }
+                    p { color: #b8b8c2; font-size: 14px; margin-bottom: 24px; }
+                    .btn { display: block; background: #0a84ff; color: #fff; padding: 14px 20px; border-radius: 30px; text-decoration: none; font-weight: bold; font-size: 16px; }
+                    .footer { font-size: 12px; color: #8e8e98; margin-top: 24px; }
+                    @media (prefers-color-scheme: light) {
+                        body { background: #fff; color: #0b0b0f; }
+                        .card { background: #f5f5f7; border-color: #e2e2e8; }
+                        .icon, .btn { background: #007aff; }
+                        p { color: #52525b; }
+                        .footer { color: #767680; }
+                    }
                 </style>
             </head>
             <body>
                 <div class="card">
-                    <div class="icon">🎵</div>
-                    <h2>${record.title}</h2>
-                    <p>${record.artist} • ${record.format.uppercase()} ($sizeFormatted)</p>
+                    <div class="icon">♪</div>
+                    <h2>$safeTitle</h2>
+                    <p>$safeArtist • ${record.format.uppercase()} ($sizeFormatted)</p>
                     <a class="btn" href="/download">Download Audio File</a>
                     <div class="footer">Transferred directly from Video to Audio Tool on Local Wi-Fi</div>
                 </div>
@@ -125,12 +139,14 @@ class LocalWifiServer(private val context: Context) {
             </html>
         """.trimIndent()
 
+        val bytes = html.toByteArray(Charsets.UTF_8)
         val response = "HTTP/1.1 200 OK\r\n" +
             "Content-Type: text/html; charset=UTF-8\r\n" +
-            "Content-Length: ${html.toByteArray().size}\r\n" +
-            "Connection: close\r\n\r\n" + html
+            "Content-Length: ${bytes.size}\r\n" +
+            "Connection: close\r\n\r\n"
 
-        output.write(response.toByteArray())
+        output.write(response.toByteArray(Charsets.UTF_8))
+        output.write(bytes)
         output.flush()
     }
 

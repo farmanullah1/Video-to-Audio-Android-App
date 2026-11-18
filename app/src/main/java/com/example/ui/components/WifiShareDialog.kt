@@ -13,14 +13,15 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -29,6 +30,10 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -52,11 +57,13 @@ fun WifiShareDialog(
     val c = Studio.colors
     val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var copied by remember { mutableStateOf(false) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = c.surfaceElevated,
+        shape = Studio.sheetShape,
         dragHandle = {
             Box(
                 modifier = Modifier
@@ -81,38 +88,34 @@ fun WifiShareDialog(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(text = "Local Wi-Fi Transfer", style = StudioType.title, color = c.label)
-                    Text(text = "Download on any phone, laptop, or tablet", style = StudioType.footnote, color = c.labelSecondary)
+                    Text(text = "Download on any device over the same Wi-Fi", style = StudioType.footnote, color = c.labelSecondary)
                 }
                 IconButton(onClick = onDismiss) {
                     Icon(imageVector = Icons.Default.Close, contentDescription = "Close", tint = c.labelSecondary)
                 }
             }
 
-            // Connection Badge
             Box(
                 modifier = Modifier
-                    .size(90.dp)
+                    .size(76.dp)
                     .clip(CircleShape)
-                    .background(c.accent.copy(alpha = 0.15f))
-                    .border(1.dp, c.accent.copy(alpha = 0.3f), CircleShape),
+                    .background(c.accentSoft)
+                    .border(0.75.dp, c.accent.copy(alpha = 0.35f), CircleShape),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.Default.Wifi,
                     contentDescription = null,
                     tint = c.accent,
-                    modifier = Modifier.size(44.dp)
+                    modifier = Modifier.size(36.dp)
                 )
             }
 
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(
-                    text = "Transfer Active for:",
-                    style = StudioType.caption,
-                    color = c.labelSecondary
-                )
+                Text(text = "TRANSFER ACTIVE FOR", style = StudioType.sectionLabel, color = c.labelSecondary)
+                Spacer(modifier = Modifier.height(4.dp))
                 Text(
                     text = record.title,
                     style = StudioType.headline,
@@ -121,7 +124,6 @@ fun WifiShareDialog(
                 )
             }
 
-            // URL Box
             GroupedCard {
                 Column(
                     modifier = Modifier
@@ -131,19 +133,20 @@ fun WifiShareDialog(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
-                        text = "OPEN THIS ADDRESS ON YOUR COMPUTER OR PHONE:",
-                        style = StudioType.caption,
-                        color = c.labelSecondary,
-                        fontSize = 11.sp
+                        text = "OPEN IN BROWSER",
+                        style = StudioType.sectionLabel,
+                        color = c.labelSecondary
                     )
                     Text(
                         text = shareUrl,
-                        style = StudioType.title,
+                        style = StudioType.mono,
+                        fontSize = 15.sp,
                         color = c.accent,
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.Medium,
+                        textAlign = TextAlign.Center
                     )
                     Text(
-                        text = "Both devices must be connected to the same Wi-Fi network.",
+                        text = "Both devices must be on the same local Wi-Fi network.",
                         style = StudioType.footnote,
                         color = c.labelSecondary,
                         textAlign = TextAlign.Center
@@ -151,23 +154,33 @@ fun WifiShareDialog(
                 }
             }
 
-            // Copy Link Pill Button
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .heightIn(min = 52.dp)
                     .clip(Studio.pill)
-                    .background(c.accent)
+                    .background(if (copied) c.success else c.accent)
                     .clickable {
-                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                        clipboard.setPrimaryClip(ClipData.newPlainText("Share URL", shareUrl))
+                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                        clipboard?.setPrimaryClip(ClipData.newPlainText("Share URL", shareUrl))
+                        copied = true
                     }
                     .padding(vertical = 14.dp),
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(imageVector = Icons.Default.ContentCopy, contentDescription = null, tint = Color.White)
+                Icon(
+                    imageVector = if (copied) Icons.Default.Check else Icons.Default.ContentCopy,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(18.dp)
+                )
                 Spacer(modifier = Modifier.width(8.dp))
-                Text(text = "Copy Wi-Fi Download Link", style = StudioType.headline, color = Color.White)
+                Text(
+                    text = if (copied) "Copied Link" else "Copy Download Link",
+                    style = StudioType.headline,
+                    color = Color.White
+                )
             }
         }
     }

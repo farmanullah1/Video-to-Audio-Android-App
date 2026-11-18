@@ -49,7 +49,7 @@ object RingtoneAssigner {
             val uri = context.contentResolver.insert(collection, values) ?: error("Could not insert ringtone")
             context.contentResolver.openOutputStream(uri)?.use { os ->
                 FileInputStream(file).use { it.copyTo(os) }
-            }
+            } ?: error("Could not write ringtone file")
 
             "Added to phone Ringtones & Notifications"
         }

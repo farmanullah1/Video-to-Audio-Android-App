@@ -16,6 +16,9 @@ data class ProbedCapabilities(
     val hasFlac: Boolean,
     val hasOpus: Boolean,
     val hasMp3: Boolean,
+    val hardwareEncoderCount: Int = 0,
+    val softwareEncoderCount: Int = 0,
+    val decoderCount: Int = 0,
     val supportedFormats: List<OutputFormat>
 )
 
@@ -42,7 +45,9 @@ object CapabilityProber {
 
     fun probe(): ProbedCapabilities {
         val codecs = probeSystemCodecs()
-        val encoders = codecs.filter { it.isEncoder }.map { it.mimeType.lowercase() }.toSet()
+        val encoderCodecs = codecs.filter { it.isEncoder }
+        val decoderCodecs = codecs.filterNot { it.isEncoder }
+        val encoders = encoderCodecs.map { it.mimeType.lowercase() }.toSet()
         val hasAac = encoders.any { it.contains("mp4a-latm") || it.contains("aac") }
         val hasFlac = encoders.contains(MediaFormat.MIMETYPE_AUDIO_FLAC.lowercase())
         val hasOpus = encoders.contains(MediaFormat.MIMETYPE_AUDIO_OPUS.lowercase()) || encoders.contains("audio/opus")
@@ -51,6 +56,9 @@ object CapabilityProber {
             hasFlac = hasFlac,
             hasOpus = hasOpus,
             hasMp3 = true,
+            hardwareEncoderCount = encoderCodecs.count { it.isHardwareAccelerated },
+            softwareEncoderCount = encoderCodecs.count { !it.isHardwareAccelerated },
+            decoderCount = decoderCodecs.size,
             supportedFormats = supportedOutputFormats()
         )
     }

@@ -69,10 +69,19 @@ data class MediaProbe(
     val durationMs: Long?,
     val container: String?,
     val videoCodec: String?,
-    val audioTracks: List<AudioTrack>
+    val audioTracks: List<AudioTrack>,
+    val probeError: String? = null
 ) {
     fun track(i: Int) = audioTracks.firstOrNull { it.index == i }
+    val isConvertible: Boolean get() = probeError == null && audioTracks.isNotEmpty()
 }
+
+data class StorageStats(
+    val libraryBytes: Long = 0L,
+    val cacheBytes: Long = 0L,
+    val availableBytes: Long = 0L,
+    val trackCount: Int = 0
+)
 
 data class Trim(val startMs: Long?, val endMs: Long?)
 

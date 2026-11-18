@@ -9,14 +9,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
@@ -26,8 +25,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -42,14 +39,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.example.domain.OutputFormat
 import com.example.domain.Preset
 import com.example.naming.NamingEngine
 import com.example.ui.components.GroupedCard
 import com.example.ui.components.Hairline
 import com.example.ui.components.PrimaryButton
+import com.example.ui.components.StudioSwitch
 import com.example.ui.theme.Studio
 import com.example.ui.theme.StudioType
 
@@ -82,7 +80,7 @@ fun OptionsSheet(
     var bitrateKbps by remember { mutableIntStateOf(initialOptions.bitrateKbps) }
     var sampleRateHz by remember { mutableIntStateOf(initialOptions.sampleRateHz) }
     var channels by remember { mutableIntStateOf(initialOptions.channels) }
-    var namingTemplate by remember { mutableStateOf(initialOptions.namingTemplate) }
+    val namingTemplate by remember { mutableStateOf(initialOptions.namingTemplate) }
     var gainMultiplier by remember { mutableFloatStateOf(initialOptions.gainMultiplier) }
     var normalizeLoudness by remember { mutableStateOf(initialOptions.normalizeLoudness) }
     var fadeInOut by remember { mutableStateOf(initialOptions.fadeInOut) }
@@ -132,6 +130,7 @@ fun OptionsSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = c.surfaceElevated,
+        shape = Studio.sheetShape,
         dragHandle = {
             Box(
                 modifier = Modifier
@@ -151,43 +150,44 @@ fun OptionsSheet(
                 .padding(bottom = 36.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // Header
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(text = "Conversion Options", style = StudioType.title, color = c.label)
-                    Text(text = "Global presets & studio audio settings", style = StudioType.footnote, color = c.labelSecondary)
+                    Text(text = "Presets, format, bitrate & audio DSP", style = StudioType.footnote, color = c.labelSecondary)
                 }
                 IconButton(onClick = onDismiss) {
                     Icon(imageVector = Icons.Default.Close, contentDescription = "Close", tint = c.labelSecondary)
                 }
             }
 
-            // Quick Presets
             GroupedCard {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(text = "ONE-TAP PRESET", style = StudioType.caption, color = c.labelSecondary)
+                    Text(text = "ONE-TAP PRESET", style = StudioType.sectionLabel, color = c.labelSecondary)
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Preset.values().forEach { p ->
+                        Preset.entries.forEach { p ->
                             val active = p == preset
                             Box(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(12.dp))
+                                    .heightIn(min = 38.dp)
+                                    .clip(Studio.pill)
                                     .background(if (active) c.accent else c.surfaceElevated)
-                                    .border(0.6.dp, if (active) c.accent else c.separator, RoundedCornerShape(12.dp))
+                                    .border(0.75.dp, if (active) c.accent else c.separator, Studio.pill)
                                     .clickable { applyPreset(p) }
                                     .padding(horizontal = 14.dp, vertical = 8.dp)
-                                    .testTag("preset_${p.name}")
+                                    .testTag("preset_${p.name}"),
+                                contentAlignment = Alignment.Center
                             ) {
                                 Text(
                                     text = p.label,
-                                    style = StudioType.subhead,
+                                    style = StudioType.caption,
+                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
                                     color = if (active) Color.White else c.label
                                 )
                             }
@@ -197,28 +197,30 @@ fun OptionsSheet(
                 }
             }
 
-            // Format Selection
             GroupedCard {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(text = "OUTPUT FORMAT", style = StudioType.caption, color = c.labelSecondary)
+                    Text(text = "OUTPUT FORMAT", style = StudioType.sectionLabel, color = c.labelSecondary)
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        OutputFormat.values().forEach { fmt ->
+                        OutputFormat.entries.forEach { fmt ->
                             val active = fmt == format
                             Box(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(12.dp))
+                                    .heightIn(min = 38.dp)
+                                    .clip(Studio.pill)
                                     .background(if (active) c.accent else c.surfaceElevated)
-                                    .border(0.6.dp, if (active) c.accent else c.separator, RoundedCornerShape(12.dp))
+                                    .border(0.75.dp, if (active) c.accent else c.separator, Studio.pill)
                                     .clickable { format = fmt }
-                                    .padding(horizontal = 12.dp, vertical = 8.dp)
-                                    .testTag("format_${fmt.name}")
+                                    .padding(horizontal = 14.dp, vertical = 8.dp)
+                                    .testTag("format_${fmt.name}"),
+                                contentAlignment = Alignment.Center
                             ) {
                                 Text(
                                     text = fmt.label,
-                                    style = StudioType.subhead,
+                                    style = StudioType.caption,
+                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
                                     color = if (active) Color.White else c.label
                                 )
                             }
@@ -227,7 +229,6 @@ fun OptionsSheet(
                 }
             }
 
-            // Bitrate & Channels (if format supports bitrate)
             if (format.hasBitrate) {
                 GroupedCard {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -236,7 +237,7 @@ fun OptionsSheet(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(text = "TARGET BITRATE", style = StudioType.caption, color = c.labelSecondary)
+                            Text(text = "TARGET BITRATE", style = StudioType.sectionLabel, color = c.labelSecondary)
                             Text(text = "$bitrateKbps kbps", style = StudioType.mono, color = c.accent)
                         }
                         FlowRow(
@@ -247,15 +248,17 @@ fun OptionsSheet(
                                 val active = br == bitrateKbps
                                 Box(
                                     modifier = Modifier
-                                        .clip(RoundedCornerShape(10.dp))
+                                        .heightIn(min = 36.dp)
+                                        .clip(Studio.pill)
                                         .background(if (active) c.accent else c.surfaceElevated)
-                                        .border(0.6.dp, if (active) c.accent else c.separator, RoundedCornerShape(10.dp))
-                                    .clickable { bitrateKbps = br }
-                                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                                        .border(0.75.dp, if (active) c.accent else c.separator, Studio.pill)
+                                        .clickable { bitrateKbps = br }
+                                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                                    contentAlignment = Alignment.Center
                                 ) {
                                     Text(
                                         text = "$br k",
-                                        style = StudioType.caption,
+                                        style = StudioType.mono,
                                         color = if (active) Color.White else c.label
                                     )
                                 }
@@ -265,24 +268,27 @@ fun OptionsSheet(
                 }
             }
 
-            // Channels & Sample Rate
             GroupedCard {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(text = "CHANNELS & AUDIO SPECS", style = StudioType.caption, color = c.labelSecondary)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(text = "CHANNELS", style = StudioType.sectionLabel, color = c.labelSecondary)
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         listOf(1 to "Mono (1ch)", 2 to "Stereo (2ch)").forEach { (ch, label) ->
                             val active = ch == channels
                             Box(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(10.dp))
+                                    .weight(1f)
+                                    .heightIn(min = 42.dp)
+                                    .clip(Studio.pill)
                                     .background(if (active) c.accent else c.surfaceElevated)
-                                    .border(0.6.dp, if (active) c.accent else c.separator, RoundedCornerShape(10.dp))
+                                    .border(0.75.dp, if (active) c.accent else c.separator, Studio.pill)
                                     .clickable { channels = ch }
-                                    .padding(horizontal = 14.dp, vertical = 7.dp)
+                                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                                contentAlignment = Alignment.Center
                             ) {
                                 Text(
                                     text = label,
-                                    style = StudioType.subhead,
+                                    style = StudioType.caption,
+                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
                                     color = if (active) Color.White else c.label
                                 )
                             }
@@ -291,7 +297,6 @@ fun OptionsSheet(
                 }
             }
 
-            // Audio Boost & Fade
             GroupedCard {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(
@@ -299,7 +304,7 @@ fun OptionsSheet(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(text = "VOLUME GAIN", style = StudioType.caption, color = c.labelSecondary)
+                        Text(text = "VOLUME GAIN", style = StudioType.sectionLabel, color = c.labelSecondary)
                         Text(
                             text = "${(gainMultiplier * 100).toInt()}%",
                             style = StudioType.mono,
@@ -323,14 +328,13 @@ fun OptionsSheet(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column {
+                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
                             Text(text = "EBU R128 Normalization", style = StudioType.body, color = c.label)
                             Text(text = "Broadcast loudness leveling (-14 LUFS)", style = StudioType.caption, color = c.labelSecondary)
                         }
-                        Switch(
+                        StudioSwitch(
                             checked = normalizeLoudness,
-                            onCheckedChange = { normalizeLoudness = it },
-                            colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = c.accent)
+                            onCheckedChange = { normalizeLoudness = it }
                         )
                     }
                     Hairline()
@@ -339,35 +343,32 @@ fun OptionsSheet(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column {
+                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
                             Text(text = "Fade In / Out", style = StudioType.body, color = c.label)
                             Text(text = "2s smooth boundary transitions", style = StudioType.caption, color = c.labelSecondary)
                         }
-                        Switch(
+                        StudioSwitch(
                             checked = fadeInOut,
-                            onCheckedChange = { fadeInOut = it },
-                            colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = c.accent)
+                            onCheckedChange = { fadeInOut = it }
                         )
                     }
                 }
             }
 
-            // Text Suite
             GroupedCard {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column {
+                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
                             Text(text = "Speech Transcription", style = StudioType.body, color = c.label)
-                            Text(text = "Generate SRT / VTT transcripts", style = StudioType.caption, color = c.labelSecondary)
+                            Text(text = "Attach SRT / VTT transcript starter", style = StudioType.caption, color = c.labelSecondary)
                         }
-                        Switch(
+                        StudioSwitch(
                             checked = transcribe,
-                            onCheckedChange = { transcribe = it },
-                            colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = c.accent)
+                            onCheckedChange = { transcribe = it }
                         )
                     }
                     Hairline()
@@ -376,20 +377,18 @@ fun OptionsSheet(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column {
+                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
                             Text(text = "Synced Lyrics Editor", style = StudioType.body, color = c.label)
-                            Text(text = "Tap-to-sync LRC format", style = StudioType.caption, color = c.labelSecondary)
+                            Text(text = "Attach tap-to-sync LRC starter", style = StudioType.caption, color = c.labelSecondary)
                         }
-                        Switch(
+                        StudioSwitch(
                             checked = lyrics,
-                            onCheckedChange = { lyrics = it },
-                            colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = c.accent)
+                            onCheckedChange = { lyrics = it }
                         )
                     }
                 }
             }
 
-            // Apply Button
             PrimaryButton(
                 text = "Apply Options",
                 onClick = {

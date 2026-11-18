@@ -1,6 +1,5 @@
 package com.example.ui.convert
 
-import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -10,16 +9,17 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
@@ -30,16 +30,14 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.RangeSlider
 import androidx.compose.material3.SliderDefaults
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -48,17 +46,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.example.data.AudioRepository
-import com.example.domain.AudioTrack
 import com.example.domain.MediaProbe
 import com.example.domain.OutputFormat
 import com.example.naming.NamingEngine
 import com.example.ui.components.GroupedCard
 import com.example.ui.components.Hairline
 import com.example.ui.components.PrimaryButton
-import com.example.ui.components.SettingsRow
+import com.example.ui.components.StudioErrorBanner
+import com.example.ui.components.StudioSwitch
+import com.example.ui.components.studioTextFieldColors
 import com.example.ui.theme.Studio
 import com.example.ui.theme.StudioType
 
@@ -80,7 +79,7 @@ data class ItemCustomSettings(
     val lyrics: Boolean
 )
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun ItemSheet(
     probe: MediaProbe,
@@ -96,8 +95,12 @@ fun ItemSheet(
     }
 
     var sliderRange by remember(currentSettings) {
-        val initialStart = currentSettings.startMs.toFloat()
-        val initialEnd = if (currentSettings.endMs > 0) currentSettings.endMs.toFloat() else maxDuration
+        val initialStart = currentSettings.startMs.toFloat().coerceIn(0f, maxDuration)
+        val initialEnd = if (currentSettings.endMs > initialStart) {
+            currentSettings.endMs.toFloat().coerceIn(initialStart, maxDuration)
+        } else {
+            maxDuration
+        }
         mutableStateOf(initialStart..initialEnd)
     }
 
@@ -107,14 +110,15 @@ fun ItemSheet(
     var genre by remember(currentSettings.genre) { mutableStateOf(currentSettings.genre) }
     var albumArtUri by remember(currentSettings.albumArtUri) { mutableStateOf(currentSettings.albumArtUri) }
 
-    var trackIndex by remember(currentSettings.selectedTrackIndex) { mutableStateOf(currentSettings.selectedTrackIndex) }
-    var customOverride by remember(currentSettings.hasCustomSettings) { mutableStateOf(currentSettings.hasCustomSettings) }
+    var trackIndex by remember(currentSettings.selectedTrackIndex) { mutableIntStateOf(currentSettings.selectedTrackIndex) }
     var format by remember(currentSettings.format) { mutableStateOf(currentSettings.format) }
-    var bitrateKbps by remember(currentSettings.bitrateKbps) { mutableStateOf(currentSettings.bitrateKbps) }
-    var gainMultiplier by remember(currentSettings.gainMultiplier) { mutableFloatStateOf(currentSettings.gainMultiplier) }
+    val bitrateKbps by remember(currentSettings.bitrateKbps) { mutableIntStateOf(currentSettings.bitrateKbps) }
+    val gainMultiplier by remember(currentSettings.gainMultiplier) { mutableFloatStateOf(currentSettings.gainMultiplier) }
     var fadeInOut by remember(currentSettings.fadeInOut) { mutableStateOf(currentSettings.fadeInOut) }
     var transcribe by remember(currentSettings.transcribe) { mutableStateOf(currentSettings.transcribe) }
     var lyrics by remember(currentSettings.lyrics) { mutableStateOf(currentSettings.lyrics) }
+
+    val fieldColors = studioTextFieldColors()
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia(),
@@ -129,6 +133,7 @@ fun ItemSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = c.surfaceElevated,
+        shape = Studio.sheetShape,
         dragHandle = {
             Box(
                 modifier = Modifier
@@ -148,35 +153,47 @@ fun ItemSheet(
                 .padding(bottom = 36.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // Header
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(text = "Edit Item & Metadata", style = StudioType.title, color = c.label)
-                    Text(text = probe.displayName, style = StudioType.footnote, color = c.labelSecondary, maxLines = 1)
+                    Text(
+                        text = probe.displayName,
+                        style = StudioType.footnote,
+                        color = c.labelSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
                 IconButton(onClick = onDismiss) {
                     Icon(imageVector = Icons.Default.Close, contentDescription = "Close", tint = c.labelSecondary)
                 }
             }
 
-            // Audio Track Picker (if > 1 track)
+            if (probe.probeError != null) {
+                StudioErrorBanner(
+                    title = "Source Audio Issue",
+                    message = probe.probeError
+                )
+            }
+
             if (probe.audioTracks.size > 1) {
                 GroupedCard {
                     Text(
                         text = "AUDIO TRACK",
-                        style = StudioType.caption,
+                        style = StudioType.sectionLabel,
                         color = c.labelSecondary,
-                        modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 4.dp)
+                        modifier = Modifier.padding(start = 16.dp, top = 14.dp, bottom = 6.dp)
                     )
                     probe.audioTracks.forEachIndexed { i, track ->
                         val active = track.index == trackIndex
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .heightIn(min = 48.dp)
                                 .clickable { trackIndex = track.index }
                                 .padding(horizontal = 16.dp, vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -201,7 +218,38 @@ fun ItemSheet(
                 }
             }
 
-            // Waveform Range Trimmer
+            // Per-Item Format Override
+            GroupedCard {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(text = "ITEM OUTPUT FORMAT", style = StudioType.sectionLabel, color = c.labelSecondary)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutputFormat.entries.forEach { fmt ->
+                            val active = fmt == format
+                            Box(
+                                modifier = Modifier
+                                    .heightIn(min = 36.dp)
+                                    .clip(Studio.pill)
+                                    .background(if (active) c.accent else c.surfaceElevated)
+                                    .border(0.75.dp, if (active) c.accent else c.separator, Studio.pill)
+                                    .clickable { format = fmt }
+                                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = fmt.label,
+                                    style = StudioType.caption,
+                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = if (active) Color.White else c.label
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             GroupedCard {
                 Column(
                     modifier = Modifier
@@ -214,7 +262,7 @@ fun ItemSheet(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(text = "TRIM RANGE", style = StudioType.caption, color = c.labelSecondary)
+                        Text(text = "TRIM RANGE", style = StudioType.sectionLabel, color = c.labelSecondary)
                         val trimmedDuration = (sliderRange.endInclusive - sliderRange.start).toLong()
                         Text(
                             text = AudioRepository.formatDuration(trimmedDuration),
@@ -236,20 +284,23 @@ fun ItemSheet(
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column {
                             Text(text = "Start", style = StudioType.caption, color = c.labelSecondary)
                             Text(text = AudioRepository.formatDuration(sliderRange.start.toLong()), style = StudioType.mono, color = c.label)
                         }
-                        Text(
-                            text = "Reset",
-                            style = StudioType.subhead,
-                            color = c.accent,
+                        Box(
                             modifier = Modifier
-                                .align(Alignment.CenterVertically)
+                                .heightIn(min = 36.dp)
+                                .clip(Studio.pill)
                                 .clickable { sliderRange = 0f..maxDuration }
-                        )
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(text = "Reset Trim", style = StudioType.caption, color = c.accent, fontWeight = FontWeight.SemiBold)
+                        }
                         Column(horizontalAlignment = Alignment.End) {
                             Text(text = "End", style = StudioType.caption, color = c.labelSecondary)
                             Text(text = AudioRepository.formatDuration(sliderRange.endInclusive.toLong()), style = StudioType.mono, color = c.label)
@@ -258,36 +309,35 @@ fun ItemSheet(
                 }
             }
 
-            // Name & Metadata Section
             GroupedCard {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(text = "AUDIO METADATA & TAGS", style = StudioType.caption, color = c.labelSecondary)
+                        Text(text = "AUDIO METADATA & TAGS", style = StudioType.sectionLabel, color = c.labelSecondary)
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                             modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(c.accent.copy(alpha = 0.12f))
+                                .clip(Studio.pill)
+                                .background(c.accentSoft)
                                 .clickable {
                                     title = NamingEngine.applyTemplate(
                                         template = NamingEngine.DEFAULT_TEMPLATE,
                                         sourceName = probe.displayName,
                                         format = format.ext
-                                    )
+                                    ).substringBeforeLast(".")
                                 }
-                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                                .padding(horizontal = 10.dp, vertical = 5.dp)
                         ) {
-                            Icon(imageVector = Icons.Default.AutoAwesome, contentDescription = null, tint = c.accent, modifier = Modifier.size(12.dp))
+                            Icon(imageVector = Icons.Default.AutoAwesome, contentDescription = null, tint = c.accent, modifier = Modifier.size(13.dp))
                             Text(text = "Auto Clean", style = StudioType.caption, color = c.accent)
                         }
                     }
@@ -297,12 +347,7 @@ fun ItemSheet(
                         onValueChange = { title = it },
                         label = { Text("Title") },
                         singleLine = true,
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedTextColor = c.label,
-                            unfocusedTextColor = c.label,
-                            focusedBorderColor = c.accent,
-                            unfocusedBorderColor = c.separator
-                        ),
+                        colors = fieldColors,
                         modifier = Modifier.fillMaxWidth()
                     )
 
@@ -311,12 +356,7 @@ fun ItemSheet(
                         onValueChange = { artist = it },
                         label = { Text("Artist") },
                         singleLine = true,
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedTextColor = c.label,
-                            unfocusedTextColor = c.label,
-                            focusedBorderColor = c.accent,
-                            unfocusedBorderColor = c.separator
-                        ),
+                        colors = fieldColors,
                         modifier = Modifier.fillMaxWidth()
                     )
 
@@ -330,12 +370,7 @@ fun ItemSheet(
                             label = { Text("Album") },
                             singleLine = true,
                             modifier = Modifier.weight(1f),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedTextColor = c.label,
-                                unfocusedTextColor = c.label,
-                                focusedBorderColor = c.accent,
-                                unfocusedBorderColor = c.separator
-                            )
+                            colors = fieldColors
                         )
                         OutlinedTextField(
                             value = genre,
@@ -343,21 +378,17 @@ fun ItemSheet(
                             label = { Text("Genre") },
                             singleLine = true,
                             modifier = Modifier.weight(1f),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedTextColor = c.label,
-                                unfocusedTextColor = c.label,
-                                focusedBorderColor = c.accent,
-                                unfocusedBorderColor = c.separator
-                            )
+                            colors = fieldColors
                         )
                     }
 
-                    // Album Art Selector Row
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .heightIn(min = 48.dp)
                             .clip(Studio.pill)
-                            .background(c.surface)
+                            .background(c.surfaceElevated)
+                            .border(0.75.dp, c.separator, Studio.pill)
                             .clickable {
                                 photoPickerLauncher.launch(
                                     PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
@@ -368,77 +399,95 @@ fun ItemSheet(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Row(
+                            modifier = Modifier.weight(1f),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(imageVector = Icons.Default.Image, contentDescription = null, tint = c.accent)
+                            Icon(imageVector = Icons.Default.Image, contentDescription = null, tint = c.accent, modifier = Modifier.size(18.dp))
                             Text(
                                 text = if (albumArtUri != null) "Album Artwork Attached" else "Select Album Artwork",
                                 style = StudioType.subhead,
-                                color = if (albumArtUri != null) c.accent else c.label
+                                color = if (albumArtUri != null) c.accent else c.label,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                         if (albumArtUri != null) {
                             Text(
                                 text = "Remove",
                                 style = StudioType.caption,
+                                fontWeight = FontWeight.SemiBold,
                                 color = c.danger,
-                                modifier = Modifier.clickable { albumArtUri = null }
+                                modifier = Modifier
+                                    .clickable { albumArtUri = null }
+                                    .padding(horizontal = 6.dp, vertical = 4.dp)
                             )
                         }
                     }
                 }
             }
 
-            // Text Tasks (Transcription & Lyrics)
             GroupedCard {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(text = "Speech Transcription", style = StudioType.body, color = c.label)
-                        Text(text = "Generate offline timed speech segments", style = StudioType.caption, color = c.labelSecondary)
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text(text = "Fade In / Out", style = StudioType.body, color = c.label)
+                            Text(text = "Smooth 2s entry and exit", style = StudioType.caption, color = c.labelSecondary)
+                        }
+                        StudioSwitch(
+                            checked = fadeInOut,
+                            onCheckedChange = { fadeInOut = it }
+                        )
                     }
-                    Switch(
-                        checked = transcribe,
-                        onCheckedChange = { transcribe = it },
-                        colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = c.accent)
-                    )
-                }
-                Hairline()
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(text = "Synced Lyrics Editor", style = StudioType.body, color = c.label)
-                        Text(text = "Create tap-to-sync LRC lines", style = StudioType.caption, color = c.labelSecondary)
+                    Hairline()
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text(text = "Speech Transcription", style = StudioType.body, color = c.label)
+                            Text(text = "Attach timed transcript template", style = StudioType.caption, color = c.labelSecondary)
+                        }
+                        StudioSwitch(
+                            checked = transcribe,
+                            onCheckedChange = { transcribe = it }
+                        )
                     }
-                    Switch(
-                        checked = lyrics,
-                        onCheckedChange = { lyrics = it },
-                        colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = c.accent)
-                    )
+                    Hairline()
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text(text = "Synced Lyrics Editor", style = StudioType.body, color = c.label)
+                            Text(text = "Attach tap-to-sync LRC template", style = StudioType.caption, color = c.labelSecondary)
+                        }
+                        StudioSwitch(
+                            checked = lyrics,
+                            onCheckedChange = { lyrics = it }
+                        )
+                    }
                 }
             }
 
-            // Primary Apply Button
             PrimaryButton(
-                text = "Save Settings",
+                text = "Save Item Settings",
                 onClick = {
+                    val safeTitle = title.trim().ifEmpty {
+                        probe.displayName.substringBeforeLast(".")
+                    }
                     onSave(
                         ItemCustomSettings(
-                            title = title,
-                            artist = artist,
-                            album = album,
-                            genre = genre,
+                            title = safeTitle,
+                            artist = artist.trim().ifEmpty { "Video to Audio Tool" },
+                            album = album.trim(),
+                            genre = genre.trim().ifEmpty { "General" },
                             albumArtUri = albumArtUri,
                             startMs = sliderRange.start.toLong(),
                             endMs = sliderRange.endInclusive.toLong(),

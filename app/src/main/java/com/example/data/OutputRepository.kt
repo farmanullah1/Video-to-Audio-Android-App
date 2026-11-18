@@ -8,6 +8,7 @@ import android.os.Environment
 import android.os.StatFs
 import android.provider.MediaStore
 import androidx.core.content.FileProvider
+import com.example.domain.StorageStats
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -17,31 +18,57 @@ class OutputRepository(private val context: Context) {
 
     fun jobTempFile(jobId: String, ext: String): File {
         val jobsDir = File(context.cacheDir, "jobs").apply { if (!exists()) mkdirs() }
-        return File(jobsDir, "${jobId}.${ext}.part")
+        val suffix = ext.ifBlank { "m4a" }
+        return File(jobsDir, "${jobId}.${suffix}.part")
     }
 
     fun hasSpace(bytesRequired: Long): Boolean {
         return try {
-            val stat = StatFs(context.cacheDir.absolutePath)
-            stat.availableBytes > bytesRequired + (20 * 1024 * 1024) // 20MB buffer
+            val stat = StatFs(context.filesDir.absolutePath)
+            stat.availableBytes > bytesRequired + (15 * 1024 * 1024)
         } catch (_: Exception) {
             true
         }
     }
 
+    fun getStorageStats(trackCount: Int): StorageStats {
+        val audioDir = File(context.filesDir, "audio")
+        val libraryBytes = folderSize(audioDir)
+        val cacheBytes = folderSize(File(context.cacheDir, "jobs")) +
+            folderSize(File(context.cacheDir, "samples")) +
+            folderSize(File(context.cacheDir, "bundles"))
+        val availableBytes = try {
+            StatFs(context.filesDir.absolutePath).availableBytes
+        } catch (_: Exception) {
+            0L
+        }
+        return StorageStats(
+            libraryBytes = libraryBytes,
+            cacheBytes = cacheBytes,
+            availableBytes = availableBytes,
+            trackCount = trackCount
+        )
+    }
+
+    private fun folderSize(dir: File): Long {
+        if (!dir.exists()) return 0L
+        return dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+    }
+
     fun verifyTemp(file: File, expectedMs: Long): Boolean {
         if (!file.exists() || file.length() < 128) return false
-        // Header verification
         return try {
             val header = ByteArray(12)
             FileInputStream(file).use { it.read(header) }
             val riff = String(header.sliceArray(0..3), Charsets.US_ASCII)
             val ftyp = if (header.size >= 8) String(header.sliceArray(4..7), Charsets.US_ASCII) else ""
-            riff == "RIFF" || ftyp == "ftyp" || file.length() > 1024
+            riff == "RIFF" || ftyp == "ftyp" || file.length() > 512
         } catch (_: Exception) {
             false
         }
     }
+
+    data class PublishedAudio(val uri: Uri, val file: File)
 
     /**
      * Publishes the temporary audio file to permanent storage (internal media directory + MediaStore).
@@ -52,12 +79,11 @@ class OutputRepository(private val context: Context) {
         mimeType: String,
         artist: String = "Unknown Artist",
         album: String = ""
-    ): Result<Uri> = withContext(Dispatchers.IO) {
+    ): Result<PublishedAudio> = withContext(Dispatchers.IO) {
         runCatching {
             val permanentDir = File(context.filesDir, "audio").apply { if (!exists()) mkdirs() }
-            val permanentFile = File(permanentDir, finalName)
+            val permanentFile = uniqueFile(permanentDir, finalName)
 
-            // Copy to permanent app location
             tempFile.copyTo(permanentFile, overwrite = true)
             tempFile.delete()
 
@@ -81,7 +107,7 @@ class OutputRepository(private val context: Context) {
                 }
 
                 val values = ContentValues().apply {
-                    put(MediaStore.Audio.Media.DISPLAY_NAME, finalName)
+                    put(MediaStore.Audio.Media.DISPLAY_NAME, permanentFile.name)
                     put(MediaStore.Audio.Media.MIME_TYPE, mimeType)
                     put(MediaStore.Audio.Media.IS_MUSIC, 1)
                     if (artist.isNotBlank()) put(MediaStore.Audio.Media.ARTIST, artist)
@@ -108,14 +134,35 @@ class OutputRepository(private val context: Context) {
                 }
             } catch (_: Exception) {}
 
-            FileProvider.getUriForFile(context, "${context.packageName}.provider", permanentFile)
+            val providerUri = FileProvider.getUriForFile(context, "${context.packageName}.provider", permanentFile)
+            PublishedAudio(uri = providerUri, file = permanentFile)
+        }
+    }
+
+    fun resolvePermanentFile(finalName: String): File {
+        val permanentDir = File(context.filesDir, "audio").apply { if (!exists()) mkdirs() }
+        return File(permanentDir, finalName)
+    }
+
+    private fun uniqueFile(dir: File, name: String): File {
+        val candidate = File(dir, name)
+        if (!candidate.exists()) return candidate
+        val base = name.substringBeforeLast(".", name)
+        val ext = name.substringAfterLast(".", "")
+        var index = 1
+        while (true) {
+            val nextName = if (ext.isNotEmpty()) "${base}_$index.$ext" else "${base}_$index"
+            val nextFile = File(dir, nextName)
+            if (!nextFile.exists()) return nextFile
+            index++
         }
     }
 
     fun clearTempFiles() {
         try {
-            val jobsDir = File(context.cacheDir, "jobs")
-            if (jobsDir.exists()) jobsDir.deleteRecursively()
+            File(context.cacheDir, "jobs").takeIf { it.exists() }?.deleteRecursively()
+            File(context.cacheDir, "samples").takeIf { it.exists() }?.deleteRecursively()
+            File(context.cacheDir, "bundles").takeIf { it.exists() }?.deleteRecursively()
         } catch (_: Exception) {}
     }
 }

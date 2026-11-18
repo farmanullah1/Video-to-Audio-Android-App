@@ -8,11 +8,13 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -31,6 +33,7 @@ import com.example.ui.components.Hairline
 import com.example.ui.components.PrimaryButton
 import com.example.ui.theme.Studio
 import com.example.ui.theme.StudioType
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -44,21 +47,24 @@ fun ReviewSheet(
     val c = Studio.colors
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
-    val totalDurationMs = probes.sumOf { it.durationMs ?: 0L }
+    val convertible = probes.filter { it.isConvertible }
+    val skippedCount = probes.size - convertible.size
+    val totalDurationMs = convertible.sumOf { it.durationMs ?: 0L }
     val totalSeconds = totalDurationMs / 1000
-    val durationFormatted = String.format("%02d:%02d", totalSeconds / 60, totalSeconds % 60)
+    val durationFormatted = String.format(Locale.US, "%02d:%02d", totalSeconds / 60, totalSeconds % 60)
 
     val estimatedSizeBytes = if (format == OutputFormat.WAV) {
-        totalSeconds * 44100 * 2 * 2 // 16-bit stereo PCM
+        totalSeconds * 44100L * 2L * 2L
     } else {
-        totalSeconds * (bitrateKbps * 1000 / 8)
+        totalSeconds * (bitrateKbps * 1000L / 8L)
     }
-    val estimatedMb = String.format("%.1f MB", estimatedSizeBytes / (1024.0 * 1024.0).coerceAtLeast(0.1))
+    val estimatedMb = String.format(Locale.US, "%.1f MB", estimatedSizeBytes / (1024.0 * 1024.0))
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = c.surfaceElevated,
+        shape = Studio.sheetShape,
         dragHandle = {
             Box(
                 modifier = Modifier
@@ -77,27 +83,30 @@ fun ReviewSheet(
                 .padding(bottom = 36.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // Header
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(text = "Review & Convert", style = StudioType.title, color = c.label)
-                    Text(text = "${probes.size} videos selected", style = StudioType.footnote, color = c.labelSecondary)
+                    Text(
+                        text = "${convertible.size} ready to convert",
+                        style = StudioType.footnote,
+                        color = c.labelSecondary
+                    )
                 }
                 IconButton(onClick = onDismiss) {
                     Icon(imageVector = Icons.Default.Close, contentDescription = "Close", tint = c.labelSecondary)
                 }
             }
 
-            // Summary Card
             GroupedCard {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(text = "Output Format", style = StudioType.subhead, color = c.labelSecondary)
                         Text(text = format.label, style = StudioType.headline, color = c.accent)
@@ -105,7 +114,8 @@ fun ReviewSheet(
                     Hairline()
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(text = "Total Playtime", style = StudioType.subhead, color = c.labelSecondary)
                         Text(text = durationFormatted, style = StudioType.mono, color = c.label)
@@ -113,39 +123,69 @@ fun ReviewSheet(
                     Hairline()
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(text = "Estimated File Size", style = StudioType.subhead, color = c.labelSecondary)
-                        Text(text = "≈ $estimatedMb", style = StudioType.mono, color = c.label)
+                        Text(text = "Estimated Output Size", style = StudioType.subhead, color = c.labelSecondary)
+                        Text(text = "~$estimatedMb", style = StudioType.mono, color = c.label)
                     }
                     Hairline()
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(text = "Storage Destination", style = StudioType.subhead, color = c.labelSecondary)
-                        Text(text = "Audio Vault (On-Device)", style = StudioType.body, color = c.label)
+                        Text(text = "Processing Mode", style = StudioType.subhead, color = c.labelSecondary)
+                        Text(text = "100% On-Device", style = StudioType.subhead, color = c.label)
                     }
                 }
             }
 
-            // Notice
+            if (skippedCount > 0) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(Studio.cardShape)
+                        .background(c.warning.copy(alpha = 0.12f))
+                        .padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.WarningAmber,
+                        contentDescription = null,
+                        tint = c.warning,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = "$skippedCount item(s) have no convertible audio track and will be skipped.",
+                        style = StudioType.footnote,
+                        color = c.label
+                    )
+                }
+            }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Icon(imageVector = Icons.Default.Speed, contentDescription = null, tint = c.accent)
+                Icon(
+                    imageVector = Icons.Default.Speed,
+                    contentDescription = null,
+                    tint = c.accent,
+                    modifier = Modifier.size(18.dp)
+                )
                 Text(
-                    text = "Hardware acceleration enabled. Source videos will not be modified or deleted.",
+                    text = "Hardware acceleration enabled. Original videos stay untouched.",
                     style = StudioType.footnote,
                     color = c.labelSecondary
                 )
             }
 
-            // Primary Convert Button
             PrimaryButton(
-                text = "Convert ${probes.size} Videos Now",
+                text = "Convert ${convertible.size} Video${if (convertible.size == 1) "" else "s"}",
+                enabled = convertible.isNotEmpty(),
                 onClick = {
                     onConfirm()
                     onDismiss()

@@ -1,16 +1,25 @@
 package com.example.ui.components
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -18,7 +27,11 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.dp
+import com.example.data.AudioRepository
 import com.example.ui.theme.Studio
+import com.example.ui.theme.StudioType
+import kotlin.math.abs
+import kotlin.math.sin
 
 @Composable
 fun WaveformScrubber(
@@ -26,76 +39,142 @@ fun WaveformScrubber(
     progress: Float,
     durationMs: Long,
     onSeek: (Float) -> Unit,
+    trimStartFraction: Float? = null,
+    trimEndFraction: Float? = null,
     modifier: Modifier = Modifier
 ) {
     val c = Studio.colors
     val haptic = LocalHapticFeedback.current
     var lastHapticDetent by remember { mutableFloatStateOf(0f) }
+    var isDragging by remember { mutableStateOf(false) }
+    var dragFraction by remember { mutableFloatStateOf(progress) }
 
-    // Fallback if waveform points are empty: create realistic 48 sample bars
+    val activeProgress = if (isDragging) dragFraction else progress
+
     val points = remember(waveform) {
         if (waveform.isNotEmpty()) waveform else List(48) { i ->
-            (kotlin.math.sin(i * 0.4) * 0.4 + 0.5).toFloat().coerceIn(0.15f, 0.9f)
+            (sin(i * 0.42) * 0.36 + 0.52).toFloat().coerceIn(0.16f, 0.92f)
         }
     }
 
-    Canvas(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(54.dp)
-            .pointerInput(points, durationMs) {
-                detectTapGestures { offset ->
-                    val fraction = (offset.x / size.width).coerceIn(0f, 1f)
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onSeek(fraction)
+    Column(modifier = modifier.fillMaxWidth()) {
+        if (isDragging && durationMs > 0L) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 6.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .clip(Studio.pill)
+                        .background(c.accentSoft)
+                        .border(0.75.dp, c.accent.copy(alpha = 0.35f), Studio.pill)
+                        .padding(horizontal = 10.dp, vertical = 3.dp)
+                ) {
+                    Text(
+                        text = AudioRepository.formatDuration((durationMs * activeProgress).toLong()),
+                        style = StudioType.mono,
+                        color = c.accent
+                    )
                 }
             }
-            .pointerInput(points, durationMs) {
-                detectDragGestures { change, _ ->
-                    change.consume()
-                    val fraction = (change.position.x / size.width).coerceIn(0f, 1f)
-                    // Haptic detent tick every 5%
-                    if (kotlin.math.abs(fraction - lastHapticDetent) > 0.05f) {
-                        lastHapticDetent = fraction
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    }
-                    onSeek(fraction)
-                }
-            }
-    ) {
-        val count = points.size
-        val totalWidth = size.width
-        val canvasHeight = size.height
-        val barWidth = (totalWidth / count) * 0.65f
-        val gap = (totalWidth - (count * barWidth)) / (count - 1).coerceAtLeast(1)
-
-        points.forEachIndexed { i, amp ->
-            val barFraction = i / count.toFloat()
-            val isPlayed = barFraction <= progress
-            val barHeight = (canvasHeight * amp.coerceIn(0.12f, 1f))
-            val x = i * (barWidth + gap)
-            val y = (canvasHeight - barHeight) / 2f
-
-            drawRoundRect(
-                color = if (isPlayed) c.accent else c.labelTertiary.copy(alpha = 0.35f),
-                topLeft = Offset(x, y),
-                size = Size(barWidth, barHeight),
-                cornerRadius = CornerRadius(barWidth / 2f, barWidth / 2f)
-            )
         }
 
-        // Scrubber position playhead cursor
-        val cursorX = totalWidth * progress
-        drawLine(
-            color = c.accent,
-            start = Offset(cursorX, 0f),
-            end = Offset(cursorX, canvasHeight),
-            strokeWidth = 2.5f
-        )
-        drawCircle(
-            color = c.accent,
-            radius = 5.5f,
-            center = Offset(cursorX, 0f)
-        )
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(60.dp)
+                .pointerInput(points, durationMs) {
+                    detectTapGestures { offset ->
+                        val fraction = (offset.x / size.width).coerceIn(0f, 1f)
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onSeek(fraction)
+                    }
+                }
+                .pointerInput(points, durationMs) {
+                    detectDragGestures(
+                        onDragStart = { offset ->
+                            isDragging = true
+                            dragFraction = (offset.x / size.width).coerceIn(0f, 1f)
+                        },
+                        onDragEnd = {
+                            isDragging = false
+                            onSeek(dragFraction)
+                        },
+                        onDragCancel = {
+                            isDragging = false
+                        }
+                    ) { change, _ ->
+                        change.consume()
+                        val fraction = (change.position.x / size.width).coerceIn(0f, 1f)
+                        dragFraction = fraction
+                        if (abs(fraction - lastHapticDetent) > 0.05f) {
+                            lastHapticDetent = fraction
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        }
+                        onSeek(fraction)
+                    }
+                }
+        ) {
+            val count = points.size
+            val totalWidth = size.width
+            val canvasHeight = size.height
+            val barWidth = (totalWidth / count) * 0.62f
+            val gap = (totalWidth - (count * barWidth)) / (count - 1).coerceAtLeast(1)
+
+            // Optional trim range highlight backdrop
+            if (trimStartFraction != null && trimEndFraction != null) {
+                val startX = totalWidth * trimStartFraction.coerceIn(0f, 1f)
+                val endX = totalWidth * trimEndFraction.coerceIn(0f, 1f)
+                if (endX > startX) {
+                    drawRoundRect(
+                        color = c.accentSoft,
+                        topLeft = Offset(startX, 2f),
+                        size = Size(endX - startX, canvasHeight - 4f),
+                        cornerRadius = CornerRadius(12f, 12f)
+                    )
+                }
+            }
+
+            points.forEachIndexed { i, amp ->
+                val barFraction = i / count.toFloat()
+                val isPlayed = barFraction <= activeProgress
+                val inTrimRange = if (trimStartFraction != null && trimEndFraction != null) {
+                    barFraction in trimStartFraction..trimEndFraction
+                } else {
+                    true
+                }
+                val barHeight = (canvasHeight * 0.86f * amp.coerceIn(0.14f, 1f))
+                val x = i * (barWidth + gap)
+                val y = (canvasHeight - barHeight) / 2f
+
+                val barColor = when {
+                    isPlayed && inTrimRange -> c.accent
+                    inTrimRange -> c.labelTertiary.copy(alpha = if (c.isDark) 0.72f else 0.55f)
+                    else -> c.labelTertiary.copy(alpha = if (c.isDark) 0.30f else 0.22f)
+                }
+
+                drawRoundRect(
+                    color = barColor,
+                    topLeft = Offset(x, y),
+                    size = Size(barWidth, barHeight),
+                    cornerRadius = CornerRadius(barWidth / 2f, barWidth / 2f)
+                )
+            }
+
+            val cursorX = (totalWidth * activeProgress).coerceIn(4f, totalWidth - 4f)
+            drawLine(
+                color = c.accent,
+                start = Offset(cursorX, 4f),
+                end = Offset(cursorX, canvasHeight - 4f),
+                strokeWidth = 3f
+            )
+            drawCircle(
+                color = c.accent,
+                radius = if (isDragging) 7.5f else 5.5f,
+                center = Offset(cursorX, 6f)
+            )
+        }
     }
 }

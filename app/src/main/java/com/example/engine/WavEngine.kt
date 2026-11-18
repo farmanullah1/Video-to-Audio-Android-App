@@ -47,16 +47,18 @@ class WavEngine : AudioEngine {
             extractor.setDataSource(pfd.fileDescriptor)
             var audioTrackIndex = -1
             var inputFormat: MediaFormat? = null
+            var audioRelativeIdx = 0
 
             for (i in 0 until extractor.trackCount) {
                 val f = extractor.getTrackFormat(i)
                 val mime = f.getString(MediaFormat.KEY_MIME) ?: ""
                 if (mime.startsWith("audio/")) {
-                    if (audioTrackIndex == -1 || i == spec.selectedAudioTrackIndex) {
+                    if (audioTrackIndex == -1 || audioRelativeIdx == spec.selectedAudioTrackIndex) {
                         audioTrackIndex = i
                         inputFormat = f
-                        if (i == spec.selectedAudioTrackIndex) break
+                        if (audioRelativeIdx == spec.selectedAudioTrackIndex) break
                     }
+                    audioRelativeIdx++
                 }
             }
 

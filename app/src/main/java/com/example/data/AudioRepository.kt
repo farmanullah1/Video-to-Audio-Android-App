@@ -56,6 +56,9 @@ class AudioRepository(private val context: Context, private val dao: AudioRecord
 
     fun createShareIntent(record: AudioEntity): Intent {
         val file = File(record.filePath)
+        if (!file.exists()) {
+            throw IllegalStateException("Audio file is no longer available on device.")
+        }
         val uri: Uri = FileProvider.getUriForFile(
             context,
             "${context.packageName}.provider",

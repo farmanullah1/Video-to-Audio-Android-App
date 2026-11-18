@@ -1,13 +1,15 @@
 package com.example.ui.components
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -21,14 +23,19 @@ import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ui.theme.Studio
@@ -46,6 +53,7 @@ fun FloatingTabBar(
     selected: Tab,
     onSelect: (Tab) -> Unit,
     reduceTransparency: Boolean = false,
+    queueBadgeCount: Int = 0,
     modifier: Modifier = Modifier
 ) {
     val c = Studio.colors
@@ -54,24 +62,23 @@ fun FloatingTabBar(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .navigationBarsPadding()
-            .padding(bottom = 12.dp)
-            .padding(horizontal = 24.dp),
+            .padding(horizontal = Studio.screenPadding, vertical = 10.dp),
         contentAlignment = Alignment.Center
     ) {
         Row(
             modifier = Modifier
+                .fillMaxWidth()
                 .shadow(
-                    elevation = if (c.isDark) 16.dp else 8.dp,
+                    elevation = if (c.isDark) 12.dp else 6.dp,
                     shape = pillShape,
-                    spotColor = Color.Black.copy(alpha = if (c.isDark) 0.6f else 0.12f)
+                    spotColor = Color.Black.copy(alpha = if (c.isDark) 0.55f else 0.10f)
                 )
                 .glass(pillShape, opaque = reduceTransparency)
                 .padding(4.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Tab.values().forEach { tab ->
+            Tab.entries.forEach { tab ->
                 val active = tab == selected
                 val icon = when (tab) {
                     Tab.CONVERT -> if (active) Icons.Filled.VideoLibrary else Icons.Outlined.VideoLibrary
@@ -79,36 +86,58 @@ fun FloatingTabBar(
                     Tab.SETTINGS -> if (active) Icons.Filled.Settings else Icons.Outlined.Settings
                 }
 
+                val itemBg by animateColorAsState(
+                    targetValue = if (active) c.accentSoft else Color.Transparent,
+                    animationSpec = tween(180),
+                    label = "tabBg"
+                )
+                val itemTint by animateColorAsState(
+                    targetValue = if (active) c.accent else c.labelSecondary,
+                    animationSpec = tween(180),
+                    label = "tabTint"
+                )
+
                 Box(
                     modifier = Modifier
-                        .heightIn(min = 50.dp)
-                        .padding(horizontal = 16.dp)
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .clip(pillShape)
+                        .background(itemBg)
                         .then(
-                            if (active) Modifier.glass(pillShape, opaque = reduceTransparency) else Modifier
+                            if (active) Modifier.border(0.75.dp, c.accent.copy(alpha = 0.3f), pillShape)
+                            else Modifier
                         )
                         .clickable(role = Role.Tab) { onSelect(tab) }
                         .semantics {
                             this.selected = active
                             contentDescription = tab.label
-                        },
+                        }
+                        .testTag("tab_${tab.name.lowercase()}"),
                     contentAlignment = Alignment.Center
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
                     ) {
                         Icon(
                             imageVector = icon,
                             contentDescription = null,
-                            tint = if (active) c.accent else c.labelSecondary,
+                            tint = itemTint,
                             modifier = Modifier.size(18.dp)
                         )
                         Text(
-                            text = tab.label,
+                            text = if (tab == Tab.CONVERT && queueBadgeCount > 0) {
+                                "${tab.label} ($queueBadgeCount)"
+                            } else {
+                                tab.label
+                            },
                             style = StudioType.subhead,
-                            fontSize = 14.sp,
-                            color = if (active) c.accent else c.labelSecondary
+                            fontSize = 13.sp,
+                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                            color = itemTint,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }

@@ -145,4 +145,60 @@ class ExampleUnitTest {
             tempFile.delete()
         }
     }
+
+    @Test
+    fun storageStats_storesBreakdownMetrics() {
+        val stats = com.example.domain.StorageStats(
+            libraryBytes = 5_000_000L,
+            cacheBytes = 1_200_000L,
+            availableBytes = 10_000_000_000L,
+            trackCount = 4
+        )
+        assertEquals(5_000_000L, stats.libraryBytes)
+        assertEquals(1_200_000L, stats.cacheBytes)
+        assertEquals(4, stats.trackCount)
+        assertEquals(5, com.example.ui.library.LibrarySortOrder.entries.size)
+    }
+
+    @Test
+    fun presetsAndFormats_exposeExpectedDefaults() {
+        assertEquals(6, com.example.domain.Preset.entries.size)
+        assertEquals("Music", com.example.domain.Preset.MUSIC.label)
+        assertEquals("Lossless", com.example.domain.Preset.LOSSLESS.label)
+        assertTrue(!com.example.domain.OutputFormat.WAV.hasBitrate)
+        assertTrue(com.example.domain.OutputFormat.M4A.hasBitrate)
+        assertEquals("m4a", com.example.domain.OutputFormat.ORIGINAL.resolvedExt("audio/mp4a-latm"))
+        assertEquals("audio/mp4", com.example.domain.OutputFormat.ORIGINAL.resolvedMime("audio/mp4a-latm"))
+    }
+
+    @Test
+    fun errorBannerAndCapabilities_storeDiagnosticDetails() {
+        val banner = com.example.ui.ErrorBannerState(
+            title = "Conversion failed",
+            message = "Inspect details below.",
+            detail = "• clip.mp4: Decoder error",
+            canRetry = true
+        )
+        assertEquals("• clip.mp4: Decoder error", banner.detail)
+        assertTrue(banner.canRetry)
+
+        val caps = com.example.engine.ProbedCapabilities(
+            hasAac = true,
+            hasFlac = false,
+            hasOpus = true,
+            hasMp3 = true,
+            hardwareEncoderCount = 3,
+            softwareEncoderCount = 2,
+            decoderCount = 8,
+            supportedFormats = listOf(
+                com.example.domain.OutputFormat.ORIGINAL,
+                com.example.domain.OutputFormat.M4A
+            )
+        )
+        assertEquals(3, caps.hardwareEncoderCount)
+        assertEquals(2, caps.softwareEncoderCount)
+        assertEquals(8, caps.decoderCount)
+        assertTrue(caps.hasMp3)
+        assertEquals(2, caps.supportedFormats.size)
+    }
 }

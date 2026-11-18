@@ -1,5 +1,6 @@
 package com.example.ui.library
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -12,27 +13,35 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.DriveFileMove
+import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Audiotrack
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Clear
-import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -47,19 +56,35 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.AudioEntity
 import com.example.data.AudioRepository
+import com.example.data.DuplicateDetector
 import com.example.ui.components.GroupedCard
+import com.example.ui.components.PrimaryButton
+import com.example.ui.components.StudioFilterChip
+import com.example.ui.components.StudioProgress
+import com.example.ui.components.StudioScreenHeader
+import com.example.ui.components.TextAction
+import com.example.ui.components.studioTextFieldColors
 import com.example.ui.theme.Studio
 import com.example.ui.theme.StudioType
 
 enum class LibraryFilter(val label: String) {
-    ALL("All Tracks"),
+    ALL("All"),
     FAVORITES("Favorites"),
-    WITH_TEXT("With Text/Lyrics"),
+    WITH_TEXT("Lyrics & Text"),
     DUPLICATES("Duplicates")
+}
+
+enum class LibrarySortOrder(val label: String) {
+    NEWEST("Newest First"),
+    OLDEST("Oldest First"),
+    TITLE_ASC("Title A–Z"),
+    DURATION_DESC("Longest First"),
+    SIZE_DESC("Largest First")
 }
 
 @Composable
@@ -68,27 +93,58 @@ fun LibraryScreen(
     currentlyPlayingId: Long?,
     isPlaying: Boolean,
     playbackProgress: Float,
+    bottomClearance: Dp,
     onSelectRecord: (AudioEntity) -> Unit,
     onTogglePlay: (AudioEntity) -> Unit,
     onToggleFavorite: (AudioEntity, Boolean) -> Unit,
     onShare: (AudioEntity) -> Unit,
+    onExportToMusic: (AudioEntity) -> Unit,
     onDelete: (AudioEntity) -> Unit,
+    onBatchFavorite: (Set<Long>, Boolean) -> Unit,
+    onBatchExportToMusic: (Set<Long>) -> Unit,
+    onBatchDelete: (Set<Long>) -> Unit,
     onNavigateToConvert: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val c = Studio.colors
     var searchQuery by remember { mutableStateOf("") }
     var selectedFilter by remember { mutableStateOf(LibraryFilter.ALL) }
+    var selectedFormatFilter by remember { mutableStateOf<String?>(null) }
+    var sortOrder by remember { mutableStateOf(LibrarySortOrder.NEWEST) }
+    var showSortMenu by remember { mutableStateOf(false) }
+
+    var isSelectionMode by remember { mutableStateOf(false) }
+    var selectedIds by remember { mutableStateOf(setOf<Long>()) }
 
     val duplicateIds = remember(records) {
-        com.example.data.DuplicateDetector.findDuplicates(records)
+        DuplicateDetector.findDuplicates(records)
             .flatMap { it.duplicates }
             .map { it.id }
             .toSet()
     }
 
-    val filteredRecords = remember(records, searchQuery, selectedFilter, duplicateIds) {
-        records.filter { record ->
+    val availableFormats = remember(records) {
+        records.map { it.format.uppercase() }.distinct().sorted()
+    }
+
+    val filterCounts = remember(records, duplicateIds) {
+        mapOf(
+            LibraryFilter.ALL to records.size,
+            LibraryFilter.FAVORITES to records.count { it.favorite },
+            LibraryFilter.WITH_TEXT to records.count { it.transcriptText.isNotBlank() || it.lyricsText.isNotBlank() },
+            LibraryFilter.DUPLICATES to duplicateIds.size
+        )
+    }
+
+    val filteredRecords = remember(
+        records,
+        searchQuery,
+        selectedFilter,
+        selectedFormatFilter,
+        sortOrder,
+        duplicateIds
+    ) {
+        val filtered = records.filter { record ->
             val matchesQuery = searchQuery.isBlank() ||
                 record.title.contains(searchQuery, ignoreCase = true) ||
                 record.artist.contains(searchQuery, ignoreCase = true) ||
@@ -101,7 +157,18 @@ fun LibraryScreen(
                 LibraryFilter.DUPLICATES -> record.id in duplicateIds
             }
 
-            matchesQuery && matchesFilter
+            val matchesFormat = selectedFormatFilter == null ||
+                record.format.equals(selectedFormatFilter, ignoreCase = true)
+
+            matchesQuery && matchesFilter && matchesFormat
+        }
+
+        when (sortOrder) {
+            LibrarySortOrder.NEWEST -> filtered.sortedByDescending { it.timestamp }
+            LibrarySortOrder.OLDEST -> filtered.sortedBy { it.timestamp }
+            LibrarySortOrder.TITLE_ASC -> filtered.sortedBy { it.title.lowercase() }
+            LibrarySortOrder.DURATION_DESC -> filtered.sortedByDescending { it.durationMs }
+            LibrarySortOrder.SIZE_DESC -> filtered.sortedByDescending { it.fileSizeBytes }
         }
     }
 
@@ -110,125 +177,289 @@ fun LibraryScreen(
             .fillMaxSize()
             .padding(horizontal = Studio.screenPadding)
     ) {
-        Spacer(modifier = Modifier.height(16.dp))
+        StudioScreenHeader(
+            title = "Library",
+            subtitle = "${records.size} audio track${if (records.size == 1) "" else "s"} • ${sortOrder.label}",
+            actions = {
+                if (records.isNotEmpty()) {
+                    Box {
+                        IconButton(
+                            onClick = { showSortMenu = true },
+                            modifier = Modifier.testTag("library_sort_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.Sort,
+                                contentDescription = "Sort tracks",
+                                tint = c.label
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = showSortMenu,
+                            onDismissRequest = { showSortMenu = false },
+                            containerColor = c.surfaceElevated
+                        ) {
+                            LibrarySortOrder.entries.forEach { order ->
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = order.label,
+                                            style = StudioType.subhead,
+                                            color = if (order == sortOrder) c.accent else c.label
+                                        )
+                                    },
+                                    trailingIcon = {
+                                        if (order == sortOrder) {
+                                            Icon(
+                                                imageVector = Icons.Default.Check,
+                                                contentDescription = null,
+                                                tint = c.accent,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    },
+                                    onClick = {
+                                        sortOrder = order
+                                        showSortMenu = false
+                                    }
+                                )
+                            }
+                        }
+                    }
 
-        // Title Header
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column {
-                Text(text = "Library", style = StudioType.largeTitle, color = c.label)
+                    TextAction(
+                        text = if (isSelectionMode) "Done" else "Select",
+                        onClick = {
+                            isSelectionMode = !isSelectionMode
+                            if (!isSelectionMode) selectedIds = emptySet()
+                        },
+                        modifier = Modifier.testTag("library_select_toggle")
+                    )
+                }
+            }
+        )
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        // Full-Pill Search Bar
+        OutlinedTextField(
+            value = searchQuery,
+            onValueChange = { searchQuery = it },
+            placeholder = {
                 Text(
-                    text = "${records.size} audio files on device",
-                    style = StudioType.footnote,
+                    text = "Search title, artist, or file",
+                    style = StudioType.subhead,
                     color = c.labelSecondary
                 )
+            },
+            leadingIcon = {
+                Icon(
+                    imageVector = Icons.Default.Search,
+                    contentDescription = "Search",
+                    tint = c.labelSecondary
+                )
+            },
+            trailingIcon = {
+                if (searchQuery.isNotEmpty()) {
+                    IconButton(onClick = { searchQuery = "" }) {
+                        Icon(
+                            imageVector = Icons.Default.Clear,
+                            contentDescription = "Clear search",
+                            tint = c.labelSecondary
+                        )
+                    }
+                }
+            },
+            singleLine = true,
+            shape = Studio.pill,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("library_search_input"),
+            colors = studioTextFieldColors()
+        )
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        // Horizontally Scrollable Filter Chips with Track Counts
+        LazyRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            items(LibraryFilter.entries, key = { it.name }) { filter ->
+                StudioFilterChip(
+                    label = filter.label,
+                    count = filterCounts[filter] ?: 0,
+                    selected = selectedFilter == filter && selectedFormatFilter == null,
+                    onClick = {
+                        selectedFilter = filter
+                        selectedFormatFilter = null
+                    },
+                    modifier = Modifier.testTag("filter_${filter.name.lowercase()}")
+                )
+            }
+            if (availableFormats.size > 1) {
+                items(availableFormats, key = { "fmt_$it" }) { fmt ->
+                    val fmtCount = records.count { it.format.equals(fmt, ignoreCase = true) }
+                    StudioFilterChip(
+                        label = fmt,
+                        count = fmtCount,
+                        selected = selectedFormatFilter == fmt,
+                        onClick = {
+                            selectedFormatFilter = if (selectedFormatFilter == fmt) null else fmt
+                        },
+                        modifier = Modifier.testTag("filter_format_$fmt")
+                    )
+                }
+            }
+        }
+
+        // Batch Selection Toolbar
+        AnimatedVisibility(visible = isSelectionMode) {
+            GroupedCard(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 12.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "${selectedIds.size} selected",
+                            style = StudioType.subhead,
+                            fontWeight = FontWeight.SemiBold,
+                            color = c.label
+                        )
+                        TextAction(
+                            text = if (selectedIds.size == filteredRecords.size && filteredRecords.isNotEmpty()) {
+                                "None"
+                            } else {
+                                "All"
+                            },
+                            onClick = {
+                                selectedIds = if (selectedIds.size == filteredRecords.size) {
+                                    emptySet()
+                                } else {
+                                    filteredRecords.map { it.id }.toSet()
+                                }
+                            }
+                        )
+                    }
+
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(
+                            onClick = {
+                                onBatchFavorite(selectedIds, true)
+                                isSelectionMode = false
+                                selectedIds = emptySet()
+                            },
+                            enabled = selectedIds.isNotEmpty()
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.FavoriteBorder,
+                                contentDescription = "Favorite selected",
+                                tint = if (selectedIds.isNotEmpty()) c.accent else c.labelTertiary
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                onBatchExportToMusic(selectedIds)
+                                isSelectionMode = false
+                                selectedIds = emptySet()
+                            },
+                            enabled = selectedIds.isNotEmpty()
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.DriveFileMove,
+                                contentDescription = "Export selected to Music",
+                                tint = if (selectedIds.isNotEmpty()) c.accent else c.labelTertiary
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                onBatchDelete(selectedIds)
+                                isSelectionMode = false
+                                selectedIds = emptySet()
+                            },
+                            enabled = selectedIds.isNotEmpty()
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.DeleteOutline,
+                                contentDescription = "Delete selected",
+                                tint = if (selectedIds.isNotEmpty()) c.danger else c.labelTertiary
+                            )
+                        }
+                    }
+                }
             }
         }
 
         Spacer(modifier = Modifier.height(12.dp))
 
-        // Search Bar
-        OutlinedTextField(
-            value = searchQuery,
-            onValueChange = { searchQuery = it },
-            placeholder = { Text("Search by title, artist, or file name", style = StudioType.subhead) },
-            leadingIcon = {
-                Icon(imageVector = Icons.Default.Search, contentDescription = "Search", tint = c.labelSecondary)
-            },
-            trailingIcon = {
-                if (searchQuery.isNotEmpty()) {
-                    IconButton(onClick = { searchQuery = "" }) {
-                        Icon(imageVector = Icons.Default.Clear, contentDescription = "Clear", tint = c.labelSecondary)
-                    }
-                }
-            },
-            singleLine = true,
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(Studio.pill)
-                .testTag("library_search_input"),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedTextColor = c.label,
-                unfocusedTextColor = c.label,
-                focusedContainerColor = c.surface,
-                unfocusedContainerColor = c.surface,
-                focusedBorderColor = c.accent,
-                unfocusedBorderColor = c.separator
-            )
-        )
-
-        Spacer(modifier = Modifier.height(10.dp))
-
-        // Filter Pills
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            LibraryFilter.values().forEach { filter ->
-                val active = filter == selectedFilter
-                Box(
-                    modifier = Modifier
-                        .clip(Studio.pill)
-                        .background(if (active) c.accent else c.surface)
-                        .border(0.6.dp, if (active) c.accent else c.separator, Studio.pill)
-                        .clickable { selectedFilter = filter }
-                        .padding(horizontal = 14.dp, vertical = 7.dp)
-                ) {
-                    Text(
-                        text = filter.label,
-                        style = StudioType.caption,
-                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                        color = if (active) Color.White else c.label
-                    )
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(14.dp))
-
-        // Records List
         if (filteredRecords.isEmpty()) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(bottom = 96.dp),
+                    .padding(bottom = bottomClearance),
                 contentAlignment = Alignment.Center
             ) {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.padding(horizontal = 16.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Audiotrack,
-                        contentDescription = null,
-                        tint = c.labelTertiary,
-                        modifier = Modifier.size(48.dp)
+                    Box(
+                        modifier = Modifier
+                            .size(64.dp)
+                            .clip(CircleShape)
+                            .background(c.surface)
+                            .border(0.75.dp, c.separator, CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Audiotrack,
+                            contentDescription = null,
+                            tint = c.labelSecondary,
+                            modifier = Modifier.size(28.dp)
+                        )
+                    }
+                    Text(
+                        text = if (records.isEmpty()) "No Audio Tracks Yet" else "No Matching Tracks",
+                        style = StudioType.title,
+                        color = c.label,
+                        textAlign = TextAlign.Center
                     )
                     Text(
-                        text = if (records.isEmpty()) "No converted audio files yet" else "No matching tracks",
-                        style = StudioType.headline,
-                        color = c.label
-                    )
-                    Text(
-                        text = if (records.isEmpty()) "Convert your first video to start building your library." else "Try a different search query or filter.",
-                        style = StudioType.footnote,
+                        text = if (records.isEmpty()) {
+                            "Convert a video or load a sample clip in the Convert tab to build your library."
+                        } else {
+                            "Try clearing your search query or switching filter chips."
+                        },
+                        style = StudioType.subhead,
                         color = c.labelSecondary,
                         textAlign = TextAlign.Center
                     )
                     if (records.isEmpty()) {
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Box(
-                            modifier = Modifier
-                                .clip(Studio.pill)
-                                .background(c.accent)
-                                .clickable { onNavigateToConvert() }
-                                .padding(horizontal = 20.dp, vertical = 10.dp)
-                        ) {
-                            Text(text = "Go to Converter", style = StudioType.headline, color = Color.White)
-                        }
+                        Spacer(modifier = Modifier.height(4.dp))
+                        PrimaryButton(
+                            text = "Go to Converter",
+                            onClick = onNavigateToConvert
+                        )
+                    } else {
+                        TextAction(
+                            text = "Reset Filters",
+                            onClick = {
+                                searchQuery = ""
+                                selectedFilter = LibraryFilter.ALL
+                                selectedFormatFilter = null
+                            }
+                        )
                     }
                 }
             }
@@ -236,108 +467,166 @@ fun LibraryScreen(
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
-                contentPadding = PaddingValues(bottom = 120.dp)
+                contentPadding = PaddingValues(bottom = bottomClearance + 20.dp)
             ) {
                 items(filteredRecords, key = { it.id }) { record ->
-                    val isThisPlaying = (record.id == currentlyPlayingId) && isPlaying
+                    val isThisCurrent = record.id == currentlyPlayingId
+                    val isThisPlaying = isThisCurrent && isPlaying
+                    val isSelected = record.id in selectedIds
+                    var menuExpanded by remember { mutableStateOf(false) }
 
                     GroupedCard(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { onSelectRecord(record) }
+                            .clickable {
+                                if (isSelectionMode) {
+                                    selectedIds = if (isSelected) selectedIds - record.id else selectedIds + record.id
+                                } else {
+                                    onSelectRecord(record)
+                                }
+                            }
                             .testTag("audio_card_${record.id}")
                     ) {
-                        Row(
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            // Play / Pause Circle Button
-                            Box(
-                                modifier = Modifier
-                                    .size(44.dp)
-                                    .clip(CircleShape)
-                                    .background(if (isThisPlaying) c.accent else c.surfaceElevated)
-                                    .border(0.6.dp, c.separator, CircleShape)
-                                    .clickable { onTogglePlay(record) },
-                                contentAlignment = Alignment.Center
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                Icon(
-                                    imageVector = if (isThisPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                                    contentDescription = "Play Audio",
-                                    tint = if (isThisPlaying) Color.White else c.label,
-                                    modifier = Modifier.size(24.dp)
-                                )
-                            }
-
-                            // Information Column
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = record.title,
-                                    style = StudioType.body,
-                                    color = c.label,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
+                                if (isSelectionMode) {
+                                    Checkbox(
+                                        checked = isSelected,
+                                        onCheckedChange = { checked ->
+                                            selectedIds = if (checked) selectedIds + record.id else selectedIds - record.id
+                                        },
+                                        colors = CheckboxDefaults.colors(
+                                            checkedColor = c.accent,
+                                            uncheckedColor = c.labelSecondary
+                                        )
+                                    )
+                                } else {
                                     Box(
                                         modifier = Modifier
-                                            .clip(RoundedCornerShape(4.dp))
-                                            .background(c.accent.copy(alpha = 0.12f))
-                                            .padding(horizontal = 5.dp, vertical = 1.dp)
+                                            .size(48.dp)
+                                            .clip(CircleShape)
+                                            .background(if (isThisPlaying) c.accent else c.surfaceElevated)
+                                            .border(0.75.dp, if (isThisPlaying) c.accent else c.separator, CircleShape)
+                                            .clickable { onTogglePlay(record) },
+                                        contentAlignment = Alignment.Center
                                     ) {
-                                        Text(
-                                            text = record.format.uppercase(),
-                                            style = StudioType.caption,
-                                            color = c.accent,
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 10.sp
+                                        Icon(
+                                            imageVector = if (isThisPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                            contentDescription = if (isThisPlaying) "Pause" else "Play",
+                                            tint = if (isThisPlaying) Color.White else c.label,
+                                            modifier = Modifier.size(24.dp)
                                         )
                                     }
+                                }
+
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
                                     Text(
-                                        text = AudioRepository.formatDuration(record.durationMs),
-                                        style = StudioType.footnote,
-                                        color = c.labelSecondary
+                                        text = record.title,
+                                        style = StudioType.headline,
+                                        color = c.label,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
-                                    Text(
-                                        text = "• ${AudioRepository.formatFileSize(record.fileSizeBytes)}",
-                                        style = StudioType.footnote,
-                                        color = c.labelSecondary
-                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .background(c.accentSoft)
+                                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                        ) {
+                                            Text(
+                                                text = record.format.uppercase(),
+                                                style = StudioType.mono,
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                color = c.accent
+                                            )
+                                        }
+                                        Text(
+                                            text = AudioRepository.formatDuration(record.durationMs),
+                                            style = StudioType.mono,
+                                            color = c.labelSecondary
+                                        )
+                                        Text(
+                                            text = "• ${AudioRepository.formatFileSize(record.fileSizeBytes)}",
+                                            style = StudioType.mono,
+                                            color = c.labelSecondary
+                                        )
+                                    }
+                                }
+
+                                if (!isSelectionMode) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        IconButton(onClick = { onToggleFavorite(record, !record.favorite) }) {
+                                            Icon(
+                                                imageVector = if (record.favorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                                                contentDescription = "Favorite",
+                                                tint = if (record.favorite) c.danger else c.labelTertiary,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+
+                                        Box {
+                                            IconButton(onClick = { menuExpanded = true }) {
+                                                Icon(
+                                                    imageVector = Icons.Default.MoreVert,
+                                                    contentDescription = "Track actions",
+                                                    tint = c.labelSecondary,
+                                                    modifier = Modifier.size(20.dp)
+                                                )
+                                            }
+                                            DropdownMenu(
+                                                expanded = menuExpanded,
+                                                onDismissRequest = { menuExpanded = false },
+                                                containerColor = c.surfaceElevated
+                                            ) {
+                                                DropdownMenuItem(
+                                                    text = { Text("Share Audio", style = StudioType.subhead, color = c.label) },
+                                                    leadingIcon = { Icon(Icons.Default.Share, null, tint = c.accent) },
+                                                    onClick = {
+                                                        menuExpanded = false
+                                                        onShare(record)
+                                                    }
+                                                )
+                                                DropdownMenuItem(
+                                                    text = { Text("Export to Music", style = StudioType.subhead, color = c.label) },
+                                                    leadingIcon = { Icon(Icons.AutoMirrored.Filled.DriveFileMove, null, tint = c.accent) },
+                                                    onClick = {
+                                                        menuExpanded = false
+                                                        onExportToMusic(record)
+                                                    }
+                                                )
+                                                DropdownMenuItem(
+                                                    text = { Text("Delete", style = StudioType.subhead, color = c.danger) },
+                                                    leadingIcon = { Icon(Icons.Default.DeleteOutline, null, tint = c.danger) },
+                                                    onClick = {
+                                                        menuExpanded = false
+                                                        onDelete(record)
+                                                    }
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
                             }
 
-                            // Actions Row
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                IconButton(onClick = { onToggleFavorite(record, !record.favorite) }) {
-                                    Icon(
-                                        imageVector = if (record.favorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                                        contentDescription = "Favorite",
-                                        tint = if (record.favorite) c.danger else c.labelTertiary,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                }
-                                IconButton(onClick = { onShare(record) }) {
-                                    Icon(
-                                        imageVector = Icons.Default.Share,
-                                        contentDescription = "Share",
-                                        tint = c.labelSecondary,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                                IconButton(onClick = { onDelete(record) }) {
-                                    Icon(
-                                        imageVector = Icons.Default.Delete,
-                                        contentDescription = "Delete",
-                                        tint = c.labelTertiary,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
+                            if (isThisCurrent && playbackProgress > 0f) {
+                                StudioProgress(fraction = playbackProgress)
                             }
                         }
                     }
