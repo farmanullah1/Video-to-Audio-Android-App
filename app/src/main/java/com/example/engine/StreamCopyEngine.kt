@@ -11,6 +11,8 @@ import com.example.domain.JobSpec
 import com.example.domain.MediaProbe
 import com.example.domain.OutputFormat
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
@@ -105,6 +107,7 @@ class StreamCopyEngine : AudioEngine {
             val bufferInfo = MediaCodec.BufferInfo()
 
             while (true) {
+                currentCoroutineContext().ensureActive()
                 buffer.clear()
                 val sampleSize = extractor.readSampleData(buffer, 0)
                 if (sampleSize < 0) break
@@ -144,7 +147,8 @@ class StreamCopyEngine : AudioEngine {
                 waveformPoints = waveform
             ))
         } finally {
-            try { muxer?.stop(); muxer?.release() } catch (_: Exception) {}
+            try { muxer?.stop() } catch (_: Exception) {}
+            try { muxer?.release() } catch (_: Exception) {}
             try { extractor.release() } catch (_: Exception) {}
             try { pfd.close() } catch (_: Exception) {}
         }

@@ -11,6 +11,8 @@ import com.example.domain.JobSpec
 import com.example.domain.MediaProbe
 import com.example.domain.OutputFormat
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
@@ -167,7 +169,9 @@ class MuxedAudioEngine : AudioEngine {
                 }
             }
 
+            var postEosDrainSpins = 0
             while (!encDone) {
+                currentCoroutineContext().ensureActive()
                 if (!decInputDone) {
                     val inIndex = decoder.dequeueInputBuffer(5000L)
                     if (inIndex >= 0) {
@@ -288,6 +292,12 @@ class MuxedAudioEngine : AudioEngine {
                 }
 
                 drainEncoder()
+                if (encInputEosSent && !encDone) {
+                    postEosDrainSpins++
+                    if (postEosDrainSpins > 250) {
+                        encDone = true
+                    }
+                }
             }
 
             emit(EngineEvent.Stage("Finalizing media container"))
