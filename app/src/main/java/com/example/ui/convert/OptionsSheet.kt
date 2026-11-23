@@ -43,6 +43,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.domain.OutputFormat
 import com.example.domain.Preset
+import com.example.engine.CapabilityProber
+import com.example.engine.EngineRouter
 import com.example.naming.NamingEngine
 import com.example.ui.components.GroupedCard
 import com.example.ui.components.Hairline
@@ -53,14 +55,16 @@ import com.example.ui.theme.StudioType
 
 data class GlobalConversionOptions(
     val preset: Preset = Preset.MUSIC,
-    val format: OutputFormat = OutputFormat.MP3,
+    val format: OutputFormat = OutputFormat.M4A,
     val bitrateKbps: Int = 192,
-    val sampleRateHz: Int = 44100,
+    val sampleRateHz: Int = 0, // 0 = Match Source, 22050, 44100, 48000
     val channels: Int = 2,
     val namingTemplate: String = NamingEngine.DEFAULT_TEMPLATE,
     val gainMultiplier: Float = 1.0f,
     val normalizeLoudness: Boolean = true,
     val fadeInOut: Boolean = false,
+    val noiseReduction: Boolean = false,
+    val trimSilence: Boolean = false,
     val transcribe: Boolean = false,
     val lyrics: Boolean = false
 )
@@ -74,6 +78,7 @@ fun OptionsSheet(
 ) {
     val c = Studio.colors
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val caps = remember { CapabilityProber.probe() }
 
     var preset by remember { mutableStateOf(initialOptions.preset) }
     var format by remember { mutableStateOf(initialOptions.format) }
@@ -84,6 +89,8 @@ fun OptionsSheet(
     var gainMultiplier by remember { mutableFloatStateOf(initialOptions.gainMultiplier) }
     var normalizeLoudness by remember { mutableStateOf(initialOptions.normalizeLoudness) }
     var fadeInOut by remember { mutableStateOf(initialOptions.fadeInOut) }
+    var noiseReduction by remember { mutableStateOf(initialOptions.noiseReduction) }
+    var trimSilence by remember { mutableStateOf(initialOptions.trimSilence) }
     var transcribe by remember { mutableStateOf(initialOptions.transcribe) }
     var lyrics by remember { mutableStateOf(initialOptions.lyrics) }
 
@@ -93,20 +100,22 @@ fun OptionsSheet(
             Preset.MUSIC -> {
                 format = OutputFormat.M4A
                 bitrateKbps = 192
-                sampleRateHz = 44100
+                sampleRateHz = 0
                 channels = 2
             }
             Preset.VOICE -> {
                 format = OutputFormat.M4A
                 bitrateKbps = 64
-                sampleRateHz = 44100
+                sampleRateHz = 22050
                 channels = 1
+                noiseReduction = true
             }
             Preset.PODCAST -> {
-                format = OutputFormat.MP3
+                format = if (caps.hasMp3) OutputFormat.MP3 else OutputFormat.M4A
                 bitrateKbps = 96
                 sampleRateHz = 44100
                 channels = 1
+                normalizeLoudness = true
             }
             Preset.RINGTONE -> {
                 format = OutputFormat.M4A
@@ -116,10 +125,11 @@ fun OptionsSheet(
             }
             Preset.ORIGINAL -> {
                 format = OutputFormat.ORIGINAL
+                sampleRateHz = 0
                 channels = 2
             }
             Preset.LOSSLESS -> {
-                format = OutputFormat.WAV
+                format = if (caps.hasFlac) OutputFormat.FLAC else OutputFormat.WAV
                 sampleRateHz = 48000
                 channels = 2
             }
@@ -157,7 +167,7 @@ fun OptionsSheet(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(text = "Conversion Options", style = StudioType.title, color = c.label)
-                    Text(text = "Presets, format, bitrate & audio DSP", style = StudioType.footnote, color = c.labelSecondary)
+                    Text(text = "Presets, format, sample rate & audio DSP", style = StudioType.footnote, color = c.labelSecondary)
                 }
                 IconButton(onClick = onDismiss) {
                     Icon(imageVector = Icons.Default.Close, contentDescription = "Close", tint = c.labelSecondary)
@@ -206,6 +216,7 @@ fun OptionsSheet(
                     ) {
                         OutputFormat.entries.forEach { fmt ->
                             val active = fmt == format
+                            val isFallback = EngineRouter.isFallbackToM4a(fmt, caps)
                             Box(
                                 modifier = Modifier
                                     .heightIn(min = 38.dp)
@@ -218,13 +229,20 @@ fun OptionsSheet(
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
-                                    text = fmt.label,
+                                    text = if (isFallback) "${fmt.label}*" else fmt.label,
                                     style = StudioType.caption,
                                     fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
                                     color = if (active) Color.White else c.label
                                 )
                             }
                         }
+                    }
+                    if (EngineRouter.isFallbackToM4a(format, caps)) {
+                        Text(
+                            text = "*No native ${format.name} hardware/software encoder found on this device — saves an honest M4A (AAC) file instead.",
+                            style = StudioType.caption,
+                            color = c.warning
+                        )
                     }
                 }
             }
@@ -269,8 +287,40 @@ fun OptionsSheet(
             }
 
             GroupedCard {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(text = "CHANNELS", style = StudioType.sectionLabel, color = c.labelSecondary)
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(text = "SAMPLE RATE & CHANNELS", style = StudioType.sectionLabel, color = c.labelSecondary)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf(
+                            0 to "Source",
+                            22050 to "22.05 kHz",
+                            44100 to "44.1 kHz",
+                            48000 to "48 kHz"
+                        ).forEach { (rate, label) ->
+                            val active = rate == sampleRateHz
+                            Box(
+                                modifier = Modifier
+                                    .heightIn(min = 36.dp)
+                                    .clip(Studio.pill)
+                                    .background(if (active) c.accent else c.surfaceElevated)
+                                    .border(0.75.dp, if (active) c.accent else c.separator, Studio.pill)
+                                    .clickable { sampleRateHz = rate }
+                                    .padding(horizontal = 12.dp, vertical = 7.dp)
+                                    .testTag("sample_rate_$rate"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = StudioType.caption,
+                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = if (active) Color.White else c.label
+                                )
+                            }
+                        }
+                    }
+                    Hairline()
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         listOf(1 to "Mono (1ch)", 2 to "Stereo (2ch)").forEach { (ch, label) ->
                             val active = ch == channels
@@ -344,6 +394,38 @@ fun OptionsSheet(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text(text = "Noise Gate & Clarity Filter", style = StudioType.body, color = c.label)
+                            Text(text = "80 Hz rumble cut + quiet floor gating", style = StudioType.caption, color = c.labelSecondary)
+                        }
+                        StudioSwitch(
+                            checked = noiseReduction,
+                            onCheckedChange = { noiseReduction = it },
+                            modifier = Modifier.testTag("options_noise_gate_switch")
+                        )
+                    }
+                    Hairline()
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text(text = "Auto-Trim Silence", style = StudioType.body, color = c.label)
+                            Text(text = "Strip leading & trailing dead air", style = StudioType.caption, color = c.labelSecondary)
+                        }
+                        StudioSwitch(
+                            checked = trimSilence,
+                            onCheckedChange = { trimSilence = it },
+                            modifier = Modifier.testTag("options_trim_silence_switch")
+                        )
+                    }
+                    Hairline()
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
                             Text(text = "Fade In / Out", style = StudioType.body, color = c.label)
                             Text(text = "2s smooth boundary transitions", style = StudioType.caption, color = c.labelSecondary)
                         }
@@ -364,7 +446,7 @@ fun OptionsSheet(
                     ) {
                         Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
                             Text(text = "Speech Transcription", style = StudioType.body, color = c.label)
-                            Text(text = "Attach SRT / VTT transcript starter", style = StudioType.caption, color = c.labelSecondary)
+                            Text(text = "Extract subtitles or attach SRT starter", style = StudioType.caption, color = c.labelSecondary)
                         }
                         StudioSwitch(
                             checked = transcribe,
@@ -403,6 +485,8 @@ fun OptionsSheet(
                             gainMultiplier = gainMultiplier,
                             normalizeLoudness = normalizeLoudness,
                             fadeInOut = fadeInOut,
+                            noiseReduction = noiseReduction,
+                            trimSilence = trimSilence,
                             transcribe = transcribe,
                             lyrics = lyrics
                         )

@@ -60,9 +60,17 @@ class OutputRepository(private val context: Context) {
         return try {
             val header = ByteArray(12)
             FileInputStream(file).use { it.read(header) }
-            val riff = String(header.sliceArray(0..3), Charsets.US_ASCII)
+            val prefix4 = String(header.sliceArray(0..3), Charsets.US_ASCII)
+            val prefix3 = String(header.sliceArray(0..2), Charsets.US_ASCII)
             val ftyp = if (header.size >= 8) String(header.sliceArray(4..7), Charsets.US_ASCII) else ""
-            riff == "RIFF" || ftyp == "ftyp" || file.length() > 512
+            val isMp3Sync = (header[0].toInt() and 0xFF) == 0xFF && (header[1].toInt() and 0xE0) == 0xE0
+            prefix4 == "RIFF" ||
+                prefix4 == "fLaC" ||
+                prefix4 == "OggS" ||
+                ftyp == "ftyp" ||
+                prefix3 == "ID3" ||
+                isMp3Sync ||
+                file.length() > 512
         } catch (_: Exception) {
             false
         }

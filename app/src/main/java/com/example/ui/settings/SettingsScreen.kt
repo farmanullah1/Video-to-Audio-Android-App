@@ -47,6 +47,7 @@ import com.example.domain.OutputFormat
 import com.example.domain.Preset
 import com.example.domain.StorageStats
 import com.example.engine.CapabilityProber
+import com.example.engine.EngineRouter
 import com.example.naming.NamingEngine
 import com.example.ui.components.GroupedCard
 import com.example.ui.components.Hairline
@@ -210,12 +211,14 @@ fun SettingsScreen(
 
                     Text(text = "DEFAULT OUTPUT FORMAT", style = StudioType.sectionLabel, color = c.labelSecondary)
 
+                    val capsForFormats = remember { CapabilityProber.probe() }
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         OutputFormat.entries.forEach { fmt ->
                             val active = fmt == defaultFormat
+                            val isFallback = EngineRouter.isFallbackToM4a(fmt, capsForFormats)
                             Box(
                                 modifier = Modifier
                                     .heightIn(min = 38.dp)
@@ -228,13 +231,20 @@ fun SettingsScreen(
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
-                                    text = fmt.label,
+                                    text = if (isFallback) "${fmt.label}*" else fmt.label,
                                     style = StudioType.caption,
                                     fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
                                     color = if (active) Color.White else c.label
                                 )
                             }
                         }
+                    }
+                    if (EngineRouter.isFallbackToM4a(defaultFormat, capsForFormats)) {
+                        Text(
+                            text = "*Device lacks native ${defaultFormat.name} encoder — automatically saves M4A (AAC).",
+                            style = StudioType.caption,
+                            color = c.warning
+                        )
                     }
                 }
             }
@@ -361,11 +371,11 @@ fun SettingsScreen(
                     Hairline()
                     CodecRow("M4A / AAC Encoder", if (probe.hasAac) "Hardware Accelerated" else "Software Fallback")
                     Hairline()
-                    CodecRow("MP3 Output", "Muxed Container Engine")
+                    CodecRow("MP3 Output", if (probe.hasMp3) "Native Encoder" else "M4A / AAC Fallback")
                     Hairline()
-                    CodecRow("FLAC Output", if (probe.hasFlac) "Available" else "Unsupported")
+                    CodecRow("FLAC Output", if (probe.hasFlac) "Native Lossless Stream" else "M4A / AAC Fallback")
                     Hairline()
-                    CodecRow("OGG / Opus Output", if (probe.hasOpus) "Available" else "Unsupported")
+                    CodecRow("OGG / Opus Output", if (probe.hasOpus) "Available (API 29+)" else "M4A / AAC Fallback")
                     Hairline()
                     CodecRow(
                         "System Audio Codecs",

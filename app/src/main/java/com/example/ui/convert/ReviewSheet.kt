@@ -26,14 +26,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
+import com.example.data.AudioRepository
+import com.example.domain.ConversionEstimator
 import com.example.domain.MediaProbe
 import com.example.domain.OutputFormat
+import com.example.engine.EngineRouter
 import com.example.ui.components.GroupedCard
 import com.example.ui.components.Hairline
 import com.example.ui.components.PrimaryButton
 import com.example.ui.theme.Studio
 import com.example.ui.theme.StudioType
-import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -42,23 +44,19 @@ fun ReviewSheet(
     format: OutputFormat,
     bitrateKbps: Int,
     onConfirm: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    customSettings: Map<String, ItemCustomSettings> = emptyMap(),
+    globalOptions: GlobalConversionOptions = GlobalConversionOptions(format = format, bitrateKbps = bitrateKbps)
 ) {
     val c = Studio.colors
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     val convertible = probes.filter { it.isConvertible }
     val skippedCount = probes.size - convertible.size
-    val totalDurationMs = convertible.sumOf { it.durationMs ?: 0L }
-    val totalSeconds = totalDurationMs / 1000
-    val durationFormatted = String.format(Locale.US, "%02d:%02d", totalSeconds / 60, totalSeconds % 60)
-
-    val estimatedSizeBytes = if (format == OutputFormat.WAV) {
-        totalSeconds * 44100L * 2L * 2L
-    } else {
-        totalSeconds * (bitrateKbps * 1000L / 8L)
-    }
-    val estimatedMb = String.format(Locale.US, "%.1f MB", estimatedSizeBytes / (1024.0 * 1024.0))
+    val totalDurationMs = ConversionEstimator.effectiveDurationMs(convertible, customSettings)
+    val durationFormatted = AudioRepository.formatDuration(totalDurationMs)
+    val estimatedSizeBytes = ConversionEstimator.estimateQueueBytes(convertible, customSettings, globalOptions)
+    val estimatedFormatted = AudioRepository.formatFileSize(estimatedSizeBytes)
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -103,13 +101,18 @@ fun ReviewSheet(
 
             GroupedCard {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    val isFallback = EngineRouter.isFallbackToM4a(format)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(text = "Output Format", style = StudioType.subhead, color = c.labelSecondary)
-                        Text(text = format.label, style = StudioType.headline, color = c.accent)
+                        Text(
+                            text = if (isFallback) "${format.label} (M4A fallback)" else format.label,
+                            style = StudioType.headline,
+                            color = c.accent
+                        )
                     }
                     Hairline()
                     Row(
@@ -127,7 +130,7 @@ fun ReviewSheet(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(text = "Estimated Output Size", style = StudioType.subhead, color = c.labelSecondary)
-                        Text(text = "~$estimatedMb", style = StudioType.mono, color = c.label)
+                        Text(text = "~$estimatedFormatted", style = StudioType.mono, color = c.label)
                     }
                     Hairline()
                     Row(
@@ -177,14 +180,14 @@ fun ReviewSheet(
                     modifier = Modifier.size(18.dp)
                 )
                 Text(
-                    text = "Hardware acceleration enabled. Original videos stay untouched.",
+                    text = "Hardware acceleration enabled. Original media stays untouched.",
                     style = StudioType.footnote,
                     color = c.labelSecondary
                 )
             }
 
             PrimaryButton(
-                text = "Convert ${convertible.size} Video${if (convertible.size == 1) "" else "s"}",
+                text = "Convert ${convertible.size} Item${if (convertible.size == 1) "" else "s"}",
                 enabled = convertible.isNotEmpty(),
                 onClick = {
                     onConfirm()

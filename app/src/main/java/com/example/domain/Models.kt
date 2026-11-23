@@ -70,7 +70,9 @@ data class MediaProbe(
     val container: String?,
     val videoCodec: String?,
     val audioTracks: List<AudioTrack>,
-    val probeError: String? = null
+    val probeError: String? = null,
+    val thumbnailUri: String? = null,
+    val hasSubtitles: Boolean = false
 ) {
     fun track(i: Int) = audioTracks.firstOrNull { it.index == i }
     val isConvertible: Boolean get() = probeError == null && audioTracks.isNotEmpty()

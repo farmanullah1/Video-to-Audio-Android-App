@@ -8,8 +8,12 @@ import com.example.domain.EngineEvent
 import com.example.domain.JobSpec
 import com.example.domain.MediaProbe
 import com.example.domain.OutputFormat
+import com.example.dsp.LoudnessNormalizer
+import com.example.dsp.PcmDspProcessor
 import com.example.extractor.WavWriter
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
@@ -63,18 +67,33 @@ class WavEngine : AudioEngine {
             }
 
             if (audioTrackIndex == -1 || inputFormat == null) {
-                throw IllegalStateException("No audio track detected in source video")
+                throw IllegalStateException("No audio track detected in source file")
             }
 
             val totalDurationUs = if (inputFormat.containsKey(MediaFormat.KEY_DURATION)) {
                 inputFormat.getLong(MediaFormat.KEY_DURATION)
             } else {
-                0L
+                (probe.durationMs ?: 0L) * 1000L
             }
 
-            val startUs = (spec.trim?.startMs?.times(1000L) ?: 0L).coerceIn(0L, totalDurationUs)
-            val endUs = if (spec.trim?.endMs != null && spec.trim.endMs > 0) {
-                (spec.trim.endMs * 1000L).coerceIn(startUs, totalDurationUs)
+            val initialStartMs = spec.trim?.startMs ?: 0L
+            val initialEndMs = spec.trim?.endMs?.takeIf { it > 0L } ?: (totalDurationUs / 1000L)
+            val (effectiveStartMs, effectiveEndMs) = if (spec.effects.trimSilence) {
+                emit(EngineEvent.Stage("Detecting leading & trailing silence"))
+                PcmDspProcessor.findSilenceBounds(
+                    context = context,
+                    uri = probe.uri,
+                    selectedTrackIndex = spec.selectedAudioTrackIndex,
+                    trimStartMs = initialStartMs,
+                    trimEndMs = initialEndMs
+                )
+            } else {
+                initialStartMs to initialEndMs
+            }
+
+            val startUs = (effectiveStartMs * 1000L).coerceIn(0L, totalDurationUs)
+            val endUs = if (effectiveEndMs > effectiveStartMs) {
+                (effectiveEndMs * 1000L).coerceIn(startUs, totalDurationUs)
             } else {
                 totalDurationUs
             }
@@ -90,9 +109,15 @@ class WavEngine : AudioEngine {
             decoder.configure(inputFormat, null, null, 0)
             decoder.start()
 
-            val sampleRate = if (inputFormat.containsKey(MediaFormat.KEY_SAMPLE_RATE)) inputFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE) else 44100
-            val channels = if (inputFormat.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) inputFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT) else 2
-            val totalExpectedSamples = (rangeUs * sampleRate * channels) / 1_000_000L
+            var sampleRate = if (inputFormat.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
+                inputFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE).coerceIn(8000, 192000)
+            } else 44100
+            var channels = if (inputFormat.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
+                inputFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceIn(1, 2)
+            } else 2
+            var outChannels = (spec.channels ?: channels).coerceIn(1, 2)
+            var outSampleRate = (spec.sampleRateHz?.takeIf { it > 0 } ?: sampleRate).coerceIn(8000, 192000)
+            var totalExpectedSamples = (rangeUs * outSampleRate * outChannels) / 1_000_000L
 
             fos = FileOutputStream(tempFile)
             fos.write(ByteArray(44)) // 44-byte placeholder
@@ -100,6 +125,8 @@ class WavEngine : AudioEngine {
             emit(EngineEvent.Stage("Extracting uncompressed PCM"))
 
             val bufferInfo = MediaCodec.BufferInfo()
+            val gainEnvelope = LoudnessNormalizer.SmoothedGainEnvelope()
+            val noiseGateState = PcmDspProcessor.NoiseGateState()
             var isEOS = false
             var inputEOS = false
             var totalPcmBytes = 0L
@@ -108,9 +135,10 @@ class WavEngine : AudioEngine {
             val peakSamples = mutableListOf<Float>()
             var currentBlockMax = 0
             var sampleCountInBlock = 0
-            val samplesPerBlock = max(1000, (sampleRate * channels / 10))
+            var samplesPerBlock = max(1000, (outSampleRate * outChannels / 10))
 
             while (!isEOS) {
+                currentCoroutineContext().ensureActive()
                 if (!inputEOS) {
                     val inIndex = decoder.dequeueInputBuffer(10000L)
                     if (inIndex >= 0) {
@@ -135,6 +163,20 @@ class WavEngine : AudioEngine {
                 }
 
                 var outIndex = decoder.dequeueOutputBuffer(bufferInfo, 10000L)
+                if (outIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                    val outFmt = decoder.outputFormat
+                    if (outFmt.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
+                        sampleRate = outFmt.getInteger(MediaFormat.KEY_SAMPLE_RATE).coerceIn(8000, 192000)
+                    }
+                    if (outFmt.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
+                        channels = outFmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceIn(1, 2)
+                    }
+                    outChannels = (spec.channels ?: channels).coerceIn(1, 2)
+                    outSampleRate = (spec.sampleRateHz?.takeIf { it > 0 } ?: sampleRate).coerceIn(8000, 192000)
+                    totalExpectedSamples = (rangeUs * outSampleRate * outChannels) / 1_000_000L
+                    samplesPerBlock = max(1000, (outSampleRate * outChannels / 10))
+                    outIndex = decoder.dequeueOutputBuffer(bufferInfo, 0L)
+                }
                 while (outIndex >= 0) {
                     if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
                         isEOS = true
@@ -147,18 +189,44 @@ class WavEngine : AudioEngine {
                         outBuffer.position(bufferInfo.offset)
                         outBuffer.limit(bufferInfo.offset + bufferInfo.size)
 
-                        val chunk = ByteArray(bufferInfo.size)
-                        outBuffer.get(chunk)
+                        val rawChunk = ByteArray(bufferInfo.size)
+                        outBuffer.get(rawChunk)
 
-                        // Gain and Fade processing
-                        if (spec.effects.gainMultiplier != 1.0f || spec.effects.fadeInMs > 0 || spec.effects.fadeOutMs > 0) {
+                        var chunk = LoudnessNormalizer.mixChannels(rawChunk, channels, outChannels)
+                        if (spec.effects.noiseReduction) {
+                            chunk = PcmDspProcessor.applyHighPassAndNoiseGate(
+                                pcmBytes = chunk,
+                                sampleRate = sampleRate,
+                                channels = outChannels,
+                                state = noiseGateState
+                            )
+                        }
+                        if (outSampleRate != sampleRate) {
+                            chunk = PcmDspProcessor.resample16BitPcm(
+                                pcmBytes = chunk,
+                                channels = outChannels,
+                                inRate = sampleRate,
+                                outRate = outSampleRate
+                            )
+                        }
+
+                        val effectiveGain = if (spec.effects.normalizeLoudness) {
+                            val shortBuf = ByteBuffer.wrap(chunk).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+                            val samples = ShortArray(shortBuf.limit())
+                            shortBuf.get(samples)
+                            gainEnvelope.nextGain(samples) * spec.effects.gainMultiplier
+                        } else {
+                            spec.effects.gainMultiplier
+                        }
+
+                        if (effectiveGain != 1.0f || spec.effects.fadeInMs > 0 || spec.effects.fadeOutMs > 0) {
                             applyGainAndFade(
                                 chunk = chunk,
                                 startSample = processedSamples,
                                 totalSamples = totalExpectedSamples,
-                                sampleRate = sampleRate,
-                                channels = channels,
-                                gain = spec.effects.gainMultiplier,
+                                sampleRate = outSampleRate,
+                                channels = outChannels,
+                                gain = effectiveGain,
                                 fadeInMs = spec.effects.fadeInMs,
                                 fadeOutMs = spec.effects.fadeOutMs
                             )
@@ -192,14 +260,14 @@ class WavEngine : AudioEngine {
 
             WavWriter.writeWavHeader(
                 file = tempFile,
-                sampleRate = sampleRate,
-                channels = channels,
+                sampleRate = outSampleRate,
+                channels = outChannels,
                 pcmDataLength = totalPcmBytes
             )
 
             emit(EngineEvent.Stage("WAV header finalized"))
-            val durationMs = if (sampleRate > 0 && channels > 0) {
-                (totalPcmBytes * 1000L) / (sampleRate * channels * 2L)
+            val durationMs = if (outSampleRate > 0 && outChannels > 0) {
+                (totalPcmBytes * 1000L) / (outSampleRate * outChannels * 2L)
             } else {
                 rangeUs / 1000L
             }
@@ -209,9 +277,9 @@ class WavEngine : AudioEngine {
             emit(EngineEvent.Finished(
                 tempFile = tempFile,
                 durationMs = durationMs,
-                sampleRate = sampleRate,
-                channels = channels,
-                bitrateKbps = (sampleRate * channels * 16) / 1000,
+                sampleRate = outSampleRate,
+                channels = outChannels,
+                bitrateKbps = (outSampleRate * outChannels * 16) / 1000,
                 waveformPoints = waveformString
             ))
         } finally {
@@ -244,12 +312,12 @@ class WavEngine : AudioEngine {
 
             if (fadeSamplesIn > 0 && idx < fadeSamplesIn) {
                 factor *= (idx.toFloat() / fadeSamplesIn.toFloat()).coerceIn(0f, 1f)
-            } else if (fadeSamplesOut > 0 && idx > totalSamples - fadeSamplesOut) {
-                val rem = totalSamples - idx
+            } else if (fadeSamplesOut > 0 && totalSamples > fadeSamplesOut && idx > totalSamples - fadeSamplesOut) {
+                val rem = (totalSamples - idx).coerceAtLeast(0L)
                 factor *= (rem.toFloat() / fadeSamplesOut.toFloat()).coerceIn(0f, 1f)
             }
 
-            val limited = (s * factor).coerceIn(-32768f, 32767f).toInt().toShort()
+            val limited = LoudnessNormalizer.softLimit(s * factor)
             buffer.position(buffer.position() - 2)
             buffer.putShort(limited)
             idx++

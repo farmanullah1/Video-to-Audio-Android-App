@@ -36,8 +36,9 @@ class MainActivity : ComponentActivity() {
         if (intent == null) return
         val action = intent.action
         val type = intent.type ?: ""
+        val isMediaShare = type.startsWith("video/") || type.startsWith("audio/")
 
-        if (action == Intent.ACTION_SEND && type.startsWith("video/")) {
+        if (action == Intent.ACTION_SEND && isMediaShare) {
             val uri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
             } else {
@@ -47,7 +48,7 @@ class MainActivity : ComponentActivity() {
             if (uri != null) {
                 viewModel.addVideos(listOf(uri))
             }
-        } else if (action == Intent.ACTION_SEND_MULTIPLE && type.startsWith("video/")) {
+        } else if (action == Intent.ACTION_SEND_MULTIPLE && isMediaShare) {
             val uris = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)
             } else {

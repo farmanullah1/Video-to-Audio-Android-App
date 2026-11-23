@@ -15,10 +15,13 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.AppDatabase
 import com.example.data.AudioEntity
 import com.example.data.AudioRepository
+import com.example.data.CoverArtManager
+import com.example.data.DuplicateDetector
 import com.example.data.MediaProber
 import com.example.data.OutputRepository
 import com.example.data.SettingsRepository
 import com.example.domain.AppError
+import com.example.domain.ConversionEstimator
 import com.example.domain.Effects
 import com.example.domain.EngineEvent
 import com.example.domain.JobSpec
@@ -29,19 +32,31 @@ import com.example.domain.StorageStats
 import com.example.domain.Trim
 import com.example.dsp.AudioEqualizerHelper
 import com.example.dsp.EqualizerState
+import com.example.engine.AudioMergeEngine
 import com.example.engine.EngineRouter
+import com.example.engine.MergeSource
+import com.example.engine.MergeSpec
 import com.example.export.LocalWifiServer
 import com.example.export.RingtoneAssigner
 import com.example.export.ZipPackager
 import com.example.naming.NamingEngine
+import com.example.service.AudioExtractionService
+import com.example.service.AudioPlaybackService
+import com.example.service.PlaybackBridge
+import com.example.text.SrtCodec
+import com.example.text.SubtitleExtractor
 import com.example.ui.components.Tab
 import com.example.ui.convert.GlobalConversionOptions
 import com.example.ui.convert.ItemCustomSettings
+import com.example.ui.convert.MergeCandidateItem
 import com.example.ui.theme.AppearanceMode
 import com.example.util.SampleVideoGenerator
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -50,6 +65,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileInputStream
@@ -62,10 +79,32 @@ data class ErrorBannerState(
     val canRetry: Boolean = false
 )
 
+enum class TextImportTarget { TRANSCRIPT, LYRICS }
+
+enum class RepeatMode { OFF, ALL, ONE }
+
+object PlaybackQueueHelper {
+    fun buildShuffledQueue(allIds: List<Long>, activeId: Long?): List<Long> {
+        if (allIds.isEmpty()) return emptyList()
+        if (activeId == null || activeId !in allIds) return allIds.shuffled()
+        val rest = allIds.filter { it != activeId }.shuffled()
+        return listOf(activeId) + rest
+    }
+
+    fun moveItem(list: List<Long>, fromIndex: Int, toIndex: Int): List<Long> {
+        if (fromIndex !in list.indices || toIndex !in list.indices || fromIndex == toIndex) return list
+        val mutable = list.toMutableList()
+        val item = mutable.removeAt(fromIndex)
+        mutable.add(toIndex, item)
+        return mutable
+    }
+}
+
 sealed interface ConfirmationAction {
     data object ClearQueue : ConfirmationAction
     data class DeleteRecord(val record: AudioEntity) : ConfirmationAction
     data class BatchDelete(val ids: Set<Long>) : ConfirmationAction
+    data class CleanDuplicates(val count: Int, val bytesToFree: Long) : ConfirmationAction
     data object ClearCache : ConfirmationAction
 }
 
@@ -73,7 +112,7 @@ data class StudioUiState(
     val appearanceMode: AppearanceMode = AppearanceMode.SYSTEM,
     val reduceTransparency: Boolean = false,
     val defaultPreset: Preset = Preset.MUSIC,
-    val defaultFormat: OutputFormat = OutputFormat.MP3,
+    val defaultFormat: OutputFormat = OutputFormat.M4A,
     val namingTemplate: String = NamingEngine.DEFAULT_TEMPLATE,
     val activeTab: Tab = Tab.CONVERT,
     val probes: List<MediaProbe> = emptyList(),
@@ -92,18 +131,29 @@ data class StudioUiState(
     val editingProbe: MediaProbe? = null,
     val showOptionsSheet: Boolean = false,
     val showReviewSheet: Boolean = false,
+    val mergeCandidates: List<MergeCandidateItem>? = null,
     val selectedDetailRecord: AudioEntity? = null,
     val equalizerState: EqualizerState = EqualizerState(),
     val showEqualizerSheet: Boolean = false,
+    val showQueueSheet: Boolean = false,
     val wifiShareUrl: String? = null,
     val wifiSharingRecord: AudioEntity? = null,
     val sleepTimerRemainingSeconds: Long? = null,
     val showSleepTimerDialog: Boolean = false,
     val currentlyPlayingRecord: AudioEntity? = null,
+    val playbackQueueIds: List<Long> = emptyList(),
+    val baseQueueIds: List<Long> = emptyList(),
+    val isShuffleEnabled: Boolean = false,
+    val repeatMode: RepeatMode = RepeatMode.OFF,
+    val autoPlayNext: Boolean = true,
     val isPlaying: Boolean = false,
     val playbackProgress: Float = 0f,
     val currentPositionMs: Long = 0L,
     val playbackSpeed: Float = 1.0f,
+    val playbackPitch: Float = 1.0f,
+    val trimPreviewActive: Boolean = false,
+    val trimPreviewStartMs: Long = 0L,
+    val trimPreviewEndMs: Long = 0L,
     val toastMessage: String? = null
 )
 
@@ -187,6 +237,23 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
                 refreshStorageStats(records.size)
             }
         }
+        PlaybackBridge.onPlayPause = {
+            viewModelScope.launch {
+                _uiState.value.currentlyPlayingRecord?.let { togglePlayRecord(it) }
+            }
+        }
+        PlaybackBridge.onNext = {
+            viewModelScope.launch { skipToNext() }
+        }
+        PlaybackBridge.onPrevious = {
+            viewModelScope.launch { skipToPrevious() }
+        }
+        PlaybackBridge.onSeekTo = { posMs ->
+            viewModelScope.launch { seekToMs(posMs) }
+        }
+        PlaybackBridge.onStop = {
+            viewModelScope.launch { stopPlayback() }
+        }
     }
 
     fun refreshStorageStats(trackCount: Int = libraryRecords.value.size) {
@@ -204,6 +271,9 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun openDetailRecord(record: AudioEntity?) {
+        if (_uiState.value.trimPreviewActive && record?.id != _uiState.value.selectedDetailRecord?.id) {
+            stopTrimPreview()
+        }
         _uiState.update { it.copy(selectedDetailRecord = record) }
     }
 
@@ -273,7 +343,40 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
             ConfirmationAction.ClearQueue -> clearQueue()
             is ConfirmationAction.DeleteRecord -> deleteRecord(action.record)
             is ConfirmationAction.BatchDelete -> batchDeleteRecords(action.ids)
+            is ConfirmationAction.CleanDuplicates -> cleanDuplicateTracks()
             ConfirmationAction.ClearCache -> clearTempCache()
+        }
+    }
+
+    fun requestCleanDuplicates() {
+        val groups = DuplicateDetector.findDuplicates(libraryRecords.value)
+        val count = groups.sumOf { it.duplicates.size }
+        if (count == 0) {
+            _uiState.update { it.copy(toastMessage = "No duplicate tracks detected.") }
+            return
+        }
+        val bytes = DuplicateDetector.reclaimableBytes(groups)
+        requestConfirmation(ConfirmationAction.CleanDuplicates(count, bytes))
+    }
+
+    fun cleanDuplicateTracks() {
+        viewModelScope.launch {
+            val groups = DuplicateDetector.findDuplicates(libraryRecords.value)
+            val targets = groups.flatMap { it.duplicates }
+            if (targets.isEmpty()) return@launch
+            targets.forEach { record ->
+                if (_uiState.value.currentlyPlayingRecord?.id == record.id) {
+                    stopPlayback()
+                }
+                if (_uiState.value.selectedDetailRecord?.id == record.id) {
+                    _uiState.update { it.copy(selectedDetailRecord = null) }
+                }
+                audioRepository.deleteRecord(record)
+            }
+            refreshStorageStats()
+            _uiState.update {
+                it.copy(toastMessage = "Cleaned ${targets.size} duplicate track${if (targets.size == 1) "" else "s"}.")
+            }
         }
     }
 
@@ -321,7 +424,16 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
             try {
                 val existingUris = _uiState.value.probes.map { it.uri.toString() }.toSet()
                 val uniqueUris = uris.filterNot { it.toString() in existingUris }
-                val newProbes = uniqueUris.map { uri -> MediaProber.probe(getApplication(), uri) }
+                val newProbes = coroutineScope {
+                    val semaphore = Semaphore(4)
+                    uniqueUris.map { uri ->
+                        async(Dispatchers.IO) {
+                            semaphore.withPermit {
+                                MediaProber.probe(getApplication(), uri)
+                            }
+                        }
+                    }.awaitAll()
+                }
                 val issueItems = newProbes.filter { !it.isConvertible }
                 val issueCount = issueItems.size
                 val skippedDuplicateCount = uris.size - uniqueUris.size
@@ -505,6 +617,28 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
+    fun getBatchZipBundleIntent(ids: Set<Long>, onReady: (Intent) -> Unit) {
+        if (ids.isEmpty()) return
+        val targets = libraryRecords.value.filter { it.id in ids }
+        viewModelScope.launch {
+            val result = ZipPackager.createBatchBundle(getApplication(), targets)
+            result.onSuccess { uri ->
+                val intent = Intent(Intent.ACTION_SEND).apply {
+                    type = "application/zip"
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    putExtra(Intent.EXTRA_SUBJECT, "Video to Audio Tool (${targets.size} tracks)")
+                    putExtra(Intent.EXTRA_TEXT, "Batch audio archive from Video to Audio Tool")
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                onReady(intent)
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(toastMessage = "Batch ZIP failed: ${err.localizedMessage ?: "Unknown error"}")
+                }
+            }
+        }
+    }
+
     // Conversion Execution with Recovery & Per-Item Error Tracking
     fun retryFailedConversions() {
         startConversion(onlyFailed = true)
@@ -532,7 +666,11 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
             return
         }
 
-        val estimatedRequiredBytes = probesToConvert.sumOf { (it.sizeBytes ?: (4 * 1024 * 1024L)) / 3L }
+        val estimatedRequiredBytes = ConversionEstimator.estimateQueueBytes(
+            probes = probesToConvert,
+            customSettings = _uiState.value.customSettings,
+            global = _uiState.value.globalOptions
+        ).coerceAtLeast(256 * 1024L)
         if (!outputRepository.hasSpace(estimatedRequiredBytes)) {
             _uiState.update {
                 it.copy(
@@ -555,12 +693,17 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
                     errorBanner = null
                 )
             }
+            AudioExtractionService.start(
+                getApplication(),
+                "${probesToConvert.size} track${if (probesToConvert.size == 1) "" else "s"}"
+            )
 
             var completedCount = 0
             val succeededUris = mutableSetOf<String>()
             val failedErrors = mutableMapOf<String, String>()
             val total = probesToConvert.size
 
+            try {
             for ((index, probe) in probesToConvert.withIndex()) {
                 val uriKey = probe.uri.toString()
                 val custom = _uiState.value.customSettings[uriKey]
@@ -573,7 +716,16 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
                 val artist = custom?.artist?.ifBlank { null } ?: "Video to Audio Tool"
                 val album = custom?.album ?: ""
                 val genre = custom?.genre?.ifBlank { null } ?: "General"
-                val albumArtUri = custom?.albumArtUri
+                val rawArtUri = custom?.albumArtUri ?: probe.thumbnailUri
+                val persistedArtUri = if (rawArtUri != null && !rawArtUri.startsWith("file://")) {
+                    CoverArtManager.persistPickedCover(
+                        getApplication(),
+                        Uri.parse(rawArtUri),
+                        System.currentTimeMillis()
+                    ) ?: probe.thumbnailUri
+                } else {
+                    rawArtUri
+                }
 
                 val startMs = custom?.startMs ?: 0L
                 val endMs = custom?.endMs ?: (probe.durationMs ?: 0L)
@@ -594,7 +746,7 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
                     sourceId = uriKey,
                     format = format,
                     bitrateKbps = bitrate,
-                    sampleRateHz = global.sampleRateHz,
+                    sampleRateHz = if (global.sampleRateHz > 0) global.sampleRateHz else null,
                     channels = channels,
                     selectedAudioTrackIndex = custom?.selectedTrackIndex ?: 0,
                     trim = if (startMs > 0 || (probe.durationMs != null && endMs < probe.durationMs)) {
@@ -604,7 +756,9 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
                         gainMultiplier = gain,
                         normalizeLoudness = global.normalizeLoudness,
                         fadeInMs = if (fadeInOut) 2000L else 0L,
-                        fadeOutMs = if (fadeInOut) 2000L else 0L
+                        fadeOutMs = if (fadeInOut) 2000L else 0L,
+                        noiseReduction = custom?.noiseReduction ?: global.noiseReduction,
+                        trimSilence = custom?.trimSilence ?: global.trimSilence
                     ),
                     outputBaseName = sanitizedBase,
                     artist = artist,
@@ -615,6 +769,7 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
 
                 val engine = engineRouter.select(jobSpec, probe)
                 val resolvedExt = engineRouter.resolveExtension(jobSpec, probe)
+                val resolvedMime = engineRouter.resolveMime(jobSpec, probe)
                 val tempFile = outputRepository.jobTempFile(jobId, resolvedExt)
 
                 try {
@@ -634,6 +789,11 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
                             is EngineEvent.Progress -> {
                                 val overall = (index + event.fraction) / total.toFloat()
                                 _uiState.update { it.copy(progressFraction = overall) }
+                                AudioExtractionService.update(
+                                    getApplication(),
+                                    title,
+                                    (overall * 100).toInt()
+                                )
                             }
                             is EngineEvent.Finished -> {
                                 _uiState.update {
@@ -649,7 +809,7 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
                                 val publishResult = outputRepository.publish(
                                     tempFile = tempFile,
                                     finalName = finalName,
-                                    mimeType = format.resolvedMime(probe.track(jobSpec.selectedAudioTrackIndex)?.codec),
+                                    mimeType = resolvedMime,
                                     artist = artist,
                                     album = album
                                 )
@@ -659,12 +819,33 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
                                     throw IllegalStateException(err.localizedMessage ?: AppError.OutputWriteFailed.message)
                                 }
 
+                                val extractedSubs = if (probe.hasSubtitles) {
+                                    SubtitleExtractor.extractSubtitles(
+                                        context = getApplication(),
+                                        uri = probe.uri,
+                                        trimStartMs = startMs,
+                                        trimEndMs = if (endMs > startMs) endMs else Long.MAX_VALUE
+                                    )
+                                } else {
+                                    emptyList()
+                                }
+                                val resolvedTranscript = when {
+                                    extractedSubs.isNotEmpty() -> SrtCodec.formatSrt(extractedSubs)
+                                    jobSpec.transcribe -> "[00:00.00] Speech transcription ready."
+                                    else -> ""
+                                }
+                                val resolvedLyrics = when {
+                                    extractedSubs.isNotEmpty() -> SubtitleExtractor.segmentsToLrc(extractedSubs)
+                                    jobSpec.lyrics -> "[00:00.00] Synced lyric ready for tap-to-sync."
+                                    else -> ""
+                                }
+
                                 val record = AudioEntity(
                                     title = title,
                                     artist = artist,
                                     album = album,
                                     genre = genre,
-                                    albumArtUri = albumArtUri,
+                                    albumArtUri = persistedArtUri,
                                     originalFileName = probe.displayName,
                                     outputFileName = published.file.name,
                                     filePath = published.file.absolutePath,
@@ -676,8 +857,8 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
                                     durationMs = event.durationMs,
                                     fileSizeBytes = published.file.length(),
                                     waveformPoints = event.waveformPoints,
-                                    transcriptText = if (jobSpec.transcribe) "[00:00.00] Speech transcription ready." else "",
-                                    lyricsText = if (jobSpec.lyrics) "[00:00.00] Synced lyric ready for tap-to-sync." else ""
+                                    transcriptText = resolvedTranscript,
+                                    lyricsText = resolvedLyrics
                                 )
 
                                 audioRepository.insertRecord(record)
@@ -737,12 +918,16 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
                 )
             }
             refreshStorageStats()
+            } finally {
+                AudioExtractionService.stop(getApplication())
+            }
         }
     }
 
     fun cancelConversion() {
         conversionJob?.cancel()
         conversionJob = null
+        AudioExtractionService.stop(getApplication())
         outputRepository.clearTempFiles()
         _uiState.update {
             it.copy(
@@ -754,7 +939,215 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    // Playback Engine with Hardened Error Handling
+    // Multi-Track Merging
+    fun openMergeSheetForQueue() {
+        val candidates = _uiState.value.probes.filter { it.isConvertible }.map { probe ->
+            val custom = _uiState.value.customSettings[probe.uri.toString()]
+            MergeCandidateItem(
+                key = probe.uri.toString(),
+                uri = probe.uri,
+                title = custom?.title?.ifBlank { null } ?: probe.displayName.substringBeforeLast("."),
+                durationMs = probe.durationMs ?: 0L,
+                albumArtUri = custom?.albumArtUri ?: probe.thumbnailUri,
+                artist = custom?.artist?.ifBlank { null } ?: "Video to Audio Tool",
+                trimStartMs = custom?.startMs ?: 0L,
+                trimEndMs = custom?.endMs?.takeIf { it > (custom.startMs) }
+            )
+        }
+        if (candidates.size < 2) {
+            _uiState.update { it.copy(toastMessage = "Add at least 2 convertible items to merge.") }
+            return
+        }
+        _uiState.update { it.copy(mergeCandidates = candidates) }
+    }
+
+    fun openMergeSheetForLibrary(ids: Set<Long>) {
+        val records = libraryRecords.value.filter { it.id in ids }
+        val authority = "${getApplication<Application>().packageName}.provider"
+        val candidates = records.mapNotNull { rec ->
+            val file = File(rec.filePath)
+            if (!file.exists()) null
+            else {
+                val uri = FileProvider.getUriForFile(getApplication(), authority, file)
+                MergeCandidateItem(
+                    key = "rec_${rec.id}",
+                    uri = uri,
+                    title = rec.title,
+                    durationMs = rec.durationMs,
+                    albumArtUri = rec.albumArtUri,
+                    artist = rec.artist
+                )
+            }
+        }
+        if (candidates.size < 2) {
+            _uiState.update { it.copy(toastMessage = "Select at least 2 existing tracks to merge.") }
+            return
+        }
+        _uiState.update { it.copy(mergeCandidates = candidates) }
+    }
+
+    fun dismissMergeSheet() {
+        _uiState.update { it.copy(mergeCandidates = null) }
+    }
+
+    fun executeMerge(
+        orderedItems: List<MergeCandidateItem>,
+        outputTitle: String,
+        format: OutputFormat,
+        gapMs: Long
+    ) {
+        if (_uiState.value.isConverting || orderedItems.size < 2) return
+        val global = _uiState.value.globalOptions
+        val sampleRate = if (global.sampleRateHz > 0) global.sampleRateHz else 44100
+        val channels = global.channels
+        val totalDurationMs = orderedItems.sumOf {
+            val end = it.trimEndMs ?: it.durationMs
+            (end - it.trimStartMs).coerceAtLeast(0L)
+        }
+        val estimatedBytes = ConversionEstimator.estimateMergeBytes(
+            totalDurationMs = totalDurationMs,
+            format = format,
+            bitrateKbps = global.bitrateKbps,
+            sampleRateHz = sampleRate,
+            channels = channels
+        ).coerceAtLeast(256 * 1024L)
+
+        if (!outputRepository.hasSpace(estimatedBytes)) {
+            _uiState.update {
+                it.copy(
+                    errorBanner = ErrorBannerState(
+                        title = "Low Device Storage",
+                        message = AppError.InsufficientStorage.message
+                    )
+                )
+            }
+            return
+        }
+
+        conversionJob = viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isConverting = true,
+                    progressFraction = 0f,
+                    currentStage = "Preparing track merge...",
+                    errorBanner = null
+                )
+            }
+            AudioExtractionService.start(getApplication(), outputTitle)
+
+            val jobId = UUID.randomUUID().toString()
+            val resolvedExt = EngineRouter.resolveFormatExtension(format)
+            val resolvedMime = EngineRouter.mimeForExtension(resolvedExt)
+            val tempFile = outputRepository.jobTempFile(jobId, resolvedExt)
+
+            try {
+                val mergeSpec = MergeSpec(
+                    jobId = jobId,
+                    sources = orderedItems.map {
+                        MergeSource(
+                            uri = it.uri,
+                            title = it.title,
+                            trimStartMs = it.trimStartMs,
+                            trimEndMs = it.trimEndMs
+                        )
+                    },
+                    format = format,
+                    bitrateKbps = global.bitrateKbps,
+                    sampleRateHz = sampleRate,
+                    channels = channels,
+                    gapMs = gapMs,
+                    normalizeLoudness = global.normalizeLoudness,
+                    noiseReduction = global.noiseReduction
+                )
+
+                var finishedEvent: EngineEvent.Finished? = null
+                AudioMergeEngine.run(getApplication(), mergeSpec, tempFile).collect { event ->
+                    when (event) {
+                        is EngineEvent.Stage -> {
+                            _uiState.update { it.copy(currentStage = event.stage) }
+                        }
+                        is EngineEvent.Progress -> {
+                            _uiState.update { it.copy(progressFraction = event.fraction) }
+                            AudioExtractionService.update(
+                                getApplication(),
+                                outputTitle,
+                                (event.fraction * 100).toInt()
+                            )
+                        }
+                        is EngineEvent.Finished -> {
+                            finishedEvent = event
+                        }
+                    }
+                }
+
+                val finished = finishedEvent ?: throw IllegalStateException("Merge ended unexpectedly.")
+                if (!outputRepository.verifyTemp(tempFile, finished.durationMs)) {
+                    throw IllegalStateException("Merged audio integrity check failed.")
+                }
+
+                val safeBase = outputTitle.replace(Regex("""[^\w.-]"""), "_").ifBlank { "merged_audio" }
+                val finalName = "${safeBase}_${System.currentTimeMillis()}.$resolvedExt"
+                val published = outputRepository.publish(
+                    tempFile = tempFile,
+                    finalName = finalName,
+                    mimeType = resolvedMime,
+                    artist = orderedItems.firstOrNull()?.artist ?: "Video to Audio Tool",
+                    album = "Merged Mix"
+                ).getOrThrow()
+
+                val record = AudioEntity(
+                    title = outputTitle,
+                    artist = orderedItems.firstOrNull()?.artist ?: "Video to Audio Tool",
+                    album = "Merged Mix",
+                    genre = "Mix",
+                    albumArtUri = orderedItems.firstOrNull()?.albumArtUri,
+                    originalFileName = "${orderedItems.size} merged tracks",
+                    outputFileName = published.file.name,
+                    filePath = published.file.absolutePath,
+                    uriString = published.uri.toString(),
+                    format = resolvedExt,
+                    bitrateKbps = finished.bitrateKbps,
+                    sampleRateHz = finished.sampleRate,
+                    channels = finished.channels,
+                    durationMs = finished.durationMs,
+                    fileSizeBytes = published.file.length(),
+                    waveformPoints = finished.waveformPoints
+                )
+
+                audioRepository.insertRecord(record)
+                refreshStorageStats()
+                _uiState.update {
+                    it.copy(
+                        isConverting = false,
+                        progressFraction = null,
+                        currentStage = null,
+                        activeTab = Tab.LIBRARY,
+                        toastMessage = "Merged \"$outputTitle\" saved to Library."
+                    )
+                }
+            } catch (ce: CancellationException) {
+                tempFile.delete()
+                throw ce
+            } catch (e: Exception) {
+                tempFile.delete()
+                _uiState.update {
+                    it.copy(
+                        isConverting = false,
+                        progressFraction = null,
+                        currentStage = null,
+                        errorBanner = ErrorBannerState(
+                            title = "Merge failed",
+                            message = e.localizedMessage ?: "Unable to merge selected tracks."
+                        )
+                    )
+                }
+            } finally {
+                AudioExtractionService.stop(getApplication())
+            }
+        }
+    }
+
+    // Playback Engine with Queue Auto-Next, Shuffle, Repeat, Pitch, Trim Preview & MediaSession Controls
     fun togglePlayRecord(record: AudioEntity) {
         if (_uiState.value.currentlyPlayingRecord?.id == record.id) {
             if (_uiState.value.isPlaying) {
@@ -767,14 +1160,216 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    private fun startPlayRecord(record: AudioEntity, initialPositionMs: Long = 0L) {
-        stopPlayback()
+    fun setQueueSheetVisible(visible: Boolean) {
+        if (visible && _uiState.value.playbackQueueIds.isEmpty() && libraryRecords.value.isNotEmpty()) {
+            val allIds = libraryRecords.value.map { it.id }
+            val activeId = _uiState.value.currentlyPlayingRecord?.id
+            val nextQueue = if (_uiState.value.isShuffleEnabled) {
+                PlaybackQueueHelper.buildShuffledQueue(allIds, activeId)
+            } else {
+                allIds
+            }
+            _uiState.update {
+                it.copy(
+                    baseQueueIds = allIds,
+                    playbackQueueIds = nextQueue,
+                    showQueueSheet = true
+                )
+            }
+        } else {
+            _uiState.update { it.copy(showQueueSheet = visible) }
+        }
+    }
+
+    fun playFromQueue(record: AudioEntity) {
+        val shouldUpdateDetail = _uiState.value.selectedDetailRecord != null
+        startPlayRecord(record)
+        if (shouldUpdateDetail) {
+            _uiState.update { it.copy(selectedDetailRecord = record) }
+        }
+    }
+
+    fun moveQueueItem(fromIndex: Int, toIndex: Int) {
+        _uiState.update { state ->
+            val moved = PlaybackQueueHelper.moveItem(state.playbackQueueIds, fromIndex, toIndex)
+            state.copy(
+                playbackQueueIds = moved,
+                baseQueueIds = if (!state.isShuffleEnabled) moved else state.baseQueueIds
+            )
+        }
+        syncPlaybackNotification()
+    }
+
+    fun removeFromQueue(recordId: Long) {
+        _uiState.update { state ->
+            if (state.currentlyPlayingRecord?.id == recordId || state.playbackQueueIds.size <= 1) {
+                state
+            } else {
+                state.copy(
+                    playbackQueueIds = state.playbackQueueIds.filterNot { it == recordId },
+                    baseQueueIds = state.baseQueueIds.filterNot { it == recordId }
+                )
+            }
+        }
+        syncPlaybackNotification()
+    }
+
+    fun toggleShuffle() {
+        _uiState.update { state ->
+            val records = libraryRecords.value
+            val currentBase = state.baseQueueIds.ifEmpty {
+                state.playbackQueueIds.ifEmpty { records.map { it.id } }
+            }
+            val enable = !state.isShuffleEnabled
+            val nextQueue = if (enable) {
+                PlaybackQueueHelper.buildShuffledQueue(
+                    allIds = currentBase,
+                    activeId = state.currentlyPlayingRecord?.id ?: state.selectedDetailRecord?.id
+                )
+            } else {
+                val validIds = records.map { it.id }.toSet()
+                currentBase.filter { it in validIds }.ifEmpty { records.map { it.id } }
+            }
+            state.copy(
+                isShuffleEnabled = enable,
+                baseQueueIds = currentBase,
+                playbackQueueIds = nextQueue,
+                toastMessage = if (enable) "Shuffle enabled." else "Shuffle off."
+            )
+        }
+        syncPlaybackNotification()
+    }
+
+    fun cycleRepeatMode() {
+        _uiState.update { state ->
+            val nextMode = when (state.repeatMode) {
+                RepeatMode.OFF -> RepeatMode.ALL
+                RepeatMode.ALL -> RepeatMode.ONE
+                RepeatMode.ONE -> RepeatMode.OFF
+            }
+            val label = when (nextMode) {
+                RepeatMode.OFF -> "Repeat off."
+                RepeatMode.ALL -> "Repeat all tracks."
+                RepeatMode.ONE -> "Repeat current track."
+            }
+            state.copy(repeatMode = nextMode, toastMessage = label)
+        }
+        syncPlaybackNotification()
+    }
+
+    fun toggleAutoPlayNext() {
+        _uiState.update { state ->
+            val nextVal = !state.autoPlayNext
+            state.copy(
+                autoPlayNext = nextVal,
+                toastMessage = if (nextVal) "Auto-play next enabled." else "Auto-play next paused."
+            )
+        }
+    }
+
+    fun toggleTrimPreview(record: AudioEntity, startMs: Long, endMs: Long) {
+        val state = _uiState.value
+        if (state.trimPreviewActive && state.currentlyPlayingRecord?.id == record.id && state.isPlaying) {
+            stopTrimPreview()
+            return
+        }
+        val clampedStart = startMs.coerceIn(0L, record.durationMs.coerceAtLeast(0L))
+        val clampedEnd = endMs.coerceIn(clampedStart + 300L, record.durationMs.coerceAtLeast(clampedStart + 300L))
+        _uiState.update {
+            it.copy(
+                trimPreviewActive = true,
+                trimPreviewStartMs = clampedStart,
+                trimPreviewEndMs = clampedEnd
+            )
+        }
+        startPlayRecord(record, initialPositionMs = clampedStart, keepTrimPreview = true)
+    }
+
+    fun stopTrimPreview() {
+        if (_uiState.value.trimPreviewActive) {
+            _uiState.update { it.copy(trimPreviewActive = false) }
+            pausePlayback()
+        }
+    }
+
+    fun skipToNext() {
+        val records = libraryRecords.value
+        if (records.isEmpty()) return
+        val state = _uiState.value
+        val activeId = state.currentlyPlayingRecord?.id ?: state.selectedDetailRecord?.id ?: return
+        val queueIds = state.playbackQueueIds.ifEmpty { records.map { it.id } }
+        val idx = queueIds.indexOf(activeId)
+        val nextId = when {
+            idx in 0 until queueIds.lastIndex -> queueIds[idx + 1]
+            state.repeatMode == RepeatMode.ALL && queueIds.isNotEmpty() -> queueIds.first()
+            else -> return
+        }
+        val nextRecord = records.firstOrNull { it.id == nextId } ?: return
+        val shouldUpdateDetail = state.selectedDetailRecord?.id == activeId
+        startPlayRecord(nextRecord)
+        if (shouldUpdateDetail) {
+            _uiState.update { it.copy(selectedDetailRecord = nextRecord) }
+        }
+    }
+
+    fun skipToPrevious() {
+        val state = _uiState.value
+        if (state.currentlyPlayingRecord != null && state.currentPositionMs > 3000L) {
+            seekPlayback(0f)
+            return
+        }
+        val records = libraryRecords.value
+        if (records.isEmpty()) return
+        val activeId = state.currentlyPlayingRecord?.id ?: state.selectedDetailRecord?.id ?: return
+        val queueIds = state.playbackQueueIds.ifEmpty { records.map { it.id } }
+        val idx = queueIds.indexOf(activeId)
+        val prevId = when {
+            idx > 0 -> queueIds[idx - 1]
+            state.repeatMode == RepeatMode.ALL && queueIds.isNotEmpty() -> queueIds.last()
+            else -> return
+        }
+        val prevRecord = records.firstOrNull { it.id == prevId } ?: return
+        val shouldUpdateDetail = state.selectedDetailRecord?.id == activeId
+        startPlayRecord(prevRecord)
+        if (shouldUpdateDetail) {
+            _uiState.update { it.copy(selectedDetailRecord = prevRecord) }
+        }
+    }
+
+    private fun applySpeedAndPitch(player: MediaPlayer, speed: Float, pitch: Float) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            runCatching {
+                player.playbackParams = PlaybackParams().setSpeed(speed).setPitch(pitch)
+            }
+        }
+    }
+
+    private fun startPlayRecord(
+        record: AudioEntity,
+        initialPositionMs: Long = 0L,
+        keepTrimPreview: Boolean = false
+    ) {
+        stopPlayback(clearTrimPreview = !keepTrimPreview)
         val file = File(record.filePath)
         if (!file.exists()) {
             _uiState.update {
-                it.copy(toastMessage = "Audio file is missing on device storage.")
+                it.copy(
+                    trimPreviewActive = false,
+                    toastMessage = "Audio file is missing on device storage."
+                )
             }
             return
+        }
+
+        val records = libraryRecords.value
+        val stateBefore = _uiState.value
+        val baseQueue = stateBefore.baseQueueIds.ifEmpty { records.map { it.id }.ifEmpty { listOf(record.id) } }
+        val activeQueue = if (stateBefore.playbackQueueIds.contains(record.id)) {
+            stateBefore.playbackQueueIds
+        } else if (stateBefore.isShuffleEnabled) {
+            PlaybackQueueHelper.buildShuffledQueue(baseQueue, record.id)
+        } else {
+            baseQueue
         }
 
         try {
@@ -784,6 +1379,7 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
                     _uiState.update {
                         it.copy(
                             isPlaying = false,
+                            trimPreviewActive = false,
                             toastMessage = "Playback error ($what/$extra). File may use an unsupported codec."
                         )
                     }
@@ -795,18 +1391,56 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
                 if (seekTarget > 0L) {
                     seekTo(seekTarget.toInt())
                 }
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && _uiState.value.playbackSpeed != 1.0f) {
-                    runCatching { playbackParams = playbackParams.setSpeed(_uiState.value.playbackSpeed) }
+                if (stateBefore.playbackSpeed != 1.0f || stateBefore.playbackPitch != 1.0f) {
+                    applySpeedAndPitch(this, stateBefore.playbackSpeed, stateBefore.playbackPitch)
                 }
-                runCatching { AudioEqualizerHelper.attach(this, _uiState.value.equalizerState) }
+                runCatching { AudioEqualizerHelper.attach(this, stateBefore.equalizerState) }
                 start()
                 setOnCompletionListener {
-                    _uiState.update {
-                        it.copy(
-                            isPlaying = false,
-                            playbackProgress = 0f,
-                            currentPositionMs = 0L
-                        )
+                    val currentState = _uiState.value
+                    if (currentState.trimPreviewActive) {
+                        runCatching {
+                            seekTo(currentState.trimPreviewStartMs.toInt())
+                            start()
+                        }
+                        return@setOnCompletionListener
+                    }
+
+                    if (currentState.repeatMode == RepeatMode.ONE) {
+                        runCatching {
+                            seekTo(0)
+                            start()
+                        }
+                        syncPlaybackNotification()
+                        return@setOnCompletionListener
+                    }
+
+                    val queue = currentState.playbackQueueIds
+                    val currentIdx = queue.indexOf(record.id)
+                    val nextId = if (currentState.autoPlayNext) {
+                        when {
+                            currentIdx in 0 until queue.lastIndex -> queue[currentIdx + 1]
+                            currentState.repeatMode == RepeatMode.ALL && queue.isNotEmpty() -> queue.first()
+                            else -> null
+                        }
+                    } else null
+                    val nextRecord = nextId?.let { id -> libraryRecords.value.firstOrNull { it.id == id } }
+
+                    if (nextRecord != null) {
+                        val updateDetail = currentState.selectedDetailRecord?.id == record.id
+                        startPlayRecord(nextRecord)
+                        if (updateDetail) {
+                            _uiState.update { it.copy(selectedDetailRecord = nextRecord) }
+                        }
+                    } else {
+                        _uiState.update {
+                            it.copy(
+                                isPlaying = false,
+                                playbackProgress = 0f,
+                                currentPositionMs = 0L
+                            )
+                        }
+                        syncPlaybackNotification()
                     }
                 }
             }
@@ -819,12 +1453,16 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
             _uiState.update {
                 it.copy(
                     currentlyPlayingRecord = record,
+                    baseQueueIds = baseQueue,
+                    playbackQueueIds = activeQueue,
                     isPlaying = true,
                     playbackProgress = initialProgress,
-                    currentPositionMs = clampedInitial
+                    currentPositionMs = clampedInitial,
+                    trimPreviewActive = keepTrimPreview && it.trimPreviewActive
                 )
             }
 
+            syncPlaybackNotification()
             startProgressTicker(record.durationMs)
         } catch (e: Exception) {
             stopPlayback()
@@ -836,13 +1474,21 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
 
     private fun pausePlayback() {
         runCatching { mediaPlayer?.pause() }
-        _uiState.update { it.copy(isPlaying = false) }
+        _uiState.update { it.copy(isPlaying = false, trimPreviewActive = false) }
+        syncPlaybackNotification()
     }
 
     private fun resumePlayback() {
         try {
-            mediaPlayer?.start()
+            mediaPlayer?.let { player ->
+                player.start()
+                val st = _uiState.value
+                if (st.playbackSpeed != 1.0f || st.playbackPitch != 1.0f) {
+                    applySpeedAndPitch(player, st.playbackSpeed, st.playbackPitch)
+                }
+            }
             _uiState.update { it.copy(isPlaying = true) }
+            syncPlaybackNotification()
             _uiState.value.currentlyPlayingRecord?.let { startProgressTicker(it.durationMs) }
         } catch (e: Exception) {
             stopPlayback()
@@ -866,9 +1512,18 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
             _uiState.update {
                 it.copy(playbackProgress = clamped, currentPositionMs = targetPos.toLong())
             }
+            syncPlaybackNotification()
         }.onFailure {
             _uiState.update { it.copy(toastMessage = "Unable to seek to selected position.") }
         }
+    }
+
+    private fun seekToMs(posMs: Long) {
+        val activeRecord = _uiState.value.currentlyPlayingRecord ?: return
+        val fraction = if (activeRecord.durationMs > 0L) {
+            (posMs.toFloat() / activeRecord.durationMs.toFloat()).coerceIn(0f, 1f)
+        } else 0f
+        seekPlayback(fraction)
     }
 
     fun skipPlayback(deltaMs: Long) {
@@ -882,23 +1537,29 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
             _uiState.update {
                 it.copy(currentPositionMs = target, playbackProgress = fraction)
             }
+            syncPlaybackNotification()
         }
     }
 
     fun setPlaybackSpeed(speed: Float) {
         _uiState.update { it.copy(playbackSpeed = speed) }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            runCatching {
-                mediaPlayer?.let { player ->
-                    if (player.isPlaying) {
-                        player.playbackParams = player.playbackParams.setSpeed(speed)
-                    }
-                }
+        mediaPlayer?.let { player ->
+            if (player.isPlaying) {
+                applySpeedAndPitch(player, speed, _uiState.value.playbackPitch)
             }
         }
     }
 
-    fun stopPlayback() {
+    fun setPlaybackPitch(pitch: Float) {
+        _uiState.update { it.copy(playbackPitch = pitch) }
+        mediaPlayer?.let { player ->
+            if (player.isPlaying) {
+                applySpeedAndPitch(player, _uiState.value.playbackSpeed, pitch)
+            }
+        }
+    }
+
+    fun stopPlayback(clearTrimPreview: Boolean = true) {
         playbackTickerJob?.cancel()
         playbackTickerJob = null
         runCatching { AudioEqualizerHelper.release() }
@@ -912,9 +1573,36 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
                 currentlyPlayingRecord = null,
                 isPlaying = false,
                 playbackProgress = 0f,
-                currentPositionMs = 0L
+                currentPositionMs = 0L,
+                trimPreviewActive = if (clearTrimPreview) false else it.trimPreviewActive
             )
         }
+        AudioPlaybackService.stop(getApplication())
+    }
+
+    private fun syncPlaybackNotification() {
+        val state = _uiState.value
+        val record = state.currentlyPlayingRecord
+        if (record == null) {
+            AudioPlaybackService.stop(getApplication())
+            return
+        }
+        val queue = state.playbackQueueIds
+        val idx = queue.indexOf(record.id)
+        val canPrev = idx > 0 || (state.repeatMode == RepeatMode.ALL && queue.size > 1)
+        val canNext = idx in 0 until queue.lastIndex || (state.repeatMode == RepeatMode.ALL && queue.size > 1)
+        AudioPlaybackService.updatePlayback(
+            context = getApplication(),
+            title = record.title,
+            artist = record.artist,
+            album = record.album,
+            albumArtUri = record.albumArtUri,
+            durationMs = record.durationMs,
+            positionMs = state.currentPositionMs,
+            isPlaying = state.isPlaying,
+            canPrev = canPrev,
+            canNext = canNext
+        )
     }
 
     private fun startProgressTicker(totalDurationMs: Long) {
@@ -922,11 +1610,23 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
         playbackTickerJob = viewModelScope.launch {
             while (_uiState.value.isPlaying && mediaPlayer != null) {
                 val current = runCatching { mediaPlayer?.currentPosition?.toLong() ?: 0L }.getOrDefault(0L)
-                val progress = if (totalDurationMs > 0) {
-                    (current.toFloat() / totalDurationMs.toFloat()).coerceIn(0f, 1f)
-                } else 0f
-                _uiState.update {
-                    it.copy(playbackProgress = progress, currentPositionMs = current)
+                val state = _uiState.value
+                if (state.trimPreviewActive && current >= state.trimPreviewEndMs) {
+                    val loopStart = state.trimPreviewStartMs.coerceIn(0L, totalDurationMs)
+                    runCatching { mediaPlayer?.seekTo(loopStart.toInt()) }
+                    val loopProgress = if (totalDurationMs > 0) {
+                        (loopStart.toFloat() / totalDurationMs.toFloat()).coerceIn(0f, 1f)
+                    } else 0f
+                    _uiState.update {
+                        it.copy(playbackProgress = loopProgress, currentPositionMs = loopStart)
+                    }
+                } else {
+                    val progress = if (totalDurationMs > 0) {
+                        (current.toFloat() / totalDurationMs.toFloat()).coerceIn(0f, 1f)
+                    } else 0f
+                    _uiState.update {
+                        it.copy(playbackProgress = progress, currentPositionMs = current)
+                    }
                 }
                 delay(100)
             }
@@ -1033,6 +1733,54 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
+    fun importTextFromUri(recordId: Long, target: TextImportTarget, uri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val res = runCatching {
+                getApplication<Application>().contentResolver.openInputStream(uri)?.use { stream ->
+                    val bytes = stream.readBytes()
+                    if (bytes.size > 512 * 1024) error("File exceeds 512 KB text limit.")
+                    bytes.toString(Charsets.UTF_8)
+                } ?: error("Cannot read selected file.")
+            }
+            withContext(Dispatchers.Main) {
+                res.onSuccess { text ->
+                    when (target) {
+                        TextImportTarget.TRANSCRIPT -> updateTranscript(recordId, text)
+                        TextImportTarget.LYRICS -> updateLyrics(recordId, text)
+                    }
+                }.onFailure { err ->
+                    _uiState.update {
+                        it.copy(toastMessage = "Import failed: ${err.localizedMessage ?: "Unsupported file"}")
+                    }
+                }
+            }
+        }
+    }
+
+    fun exportTextToUri(content: String, uri: Uri, label: String) {
+        if (content.isBlank()) {
+            _uiState.update { it.copy(toastMessage = "Nothing to export yet.") }
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            val res = runCatching {
+                getApplication<Application>().contentResolver.openOutputStream(uri)?.use { os ->
+                    os.write(content.toByteArray(Charsets.UTF_8))
+                } ?: error("Cannot write destination file.")
+            }
+            withContext(Dispatchers.Main) {
+                _uiState.update {
+                    it.copy(
+                        toastMessage = res.fold(
+                            onSuccess = { "$label exported successfully." },
+                            onFailure = { err -> "Export failed: ${err.localizedMessage ?: "Write error"}" }
+                        )
+                    )
+                }
+            }
+        }
+    }
+
     fun updateMetadata(id: Long, title: String, artist: String, album: String, genre: String) {
         val cleanTitle = title.trim()
         if (cleanTitle.isEmpty()) {
@@ -1053,6 +1801,39 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
                     _uiState.update { it.copy(selectedDetailRecord = updated) }
                 }
                 _uiState.update { it.copy(toastMessage = "Metadata tags saved.") }
+            }
+        }
+    }
+
+    fun updateCoverArt(recordId: Long, pickedUri: Uri?) {
+        viewModelScope.launch {
+            val record = db.audioRecordDao().getRecordById(recordId) ?: return@launch
+            val newArtUri = if (pickedUri != null) {
+                val persisted = CoverArtManager.persistPickedCover(getApplication(), pickedUri, recordId)
+                if (persisted == null) {
+                    _uiState.update { it.copy(toastMessage = "Unable to decode selected cover image.") }
+                    return@launch
+                }
+                persisted
+            } else {
+                null
+            }
+
+            if (record.albumArtUri != null && record.albumArtUri != newArtUri) {
+                CoverArtManager.deleteCoverIfInternal(getApplication(), record.albumArtUri)
+            }
+
+            val updated = record.copy(albumArtUri = newArtUri)
+            audioRepository.updateRecord(updated)
+            _uiState.update { state ->
+                state.copy(
+                    selectedDetailRecord = if (state.selectedDetailRecord?.id == recordId) updated else state.selectedDetailRecord,
+                    currentlyPlayingRecord = if (state.currentlyPlayingRecord?.id == recordId) updated else state.currentlyPlayingRecord,
+                    toastMessage = if (newArtUri != null) "Cover artwork updated." else "Cover artwork reset."
+                )
+            }
+            if (_uiState.value.currentlyPlayingRecord?.id == recordId) {
+                syncPlaybackNotification()
             }
         }
     }
@@ -1143,6 +1924,7 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
 
             val engine = engineRouter.select(jobSpec, probe)
             val resolvedExt = engineRouter.resolveExtension(jobSpec, probe)
+            val resolvedMime = engineRouter.resolveMime(jobSpec, probe)
 
             var finishedEvent: EngineEvent.Finished? = null
             engine.run(getApplication(), jobSpec, probe, tempFile).collect { event ->
@@ -1159,7 +1941,7 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
             val published = outputRepository.publish(
                 tempFile = tempFile,
                 finalName = "${baseName}_${System.currentTimeMillis()}.$resolvedExt",
-                mimeType = targetFormat.resolvedMime(probe.audioTracks.firstOrNull()?.codec),
+                mimeType = resolvedMime,
                 artist = record.artist,
                 album = record.album
             ).getOrThrow()
@@ -1396,6 +2178,13 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
 
     override fun onCleared() {
         super.onCleared()
+        PlaybackBridge.onPlayPause = null
+        PlaybackBridge.onNext = null
+        PlaybackBridge.onPrevious = null
+        PlaybackBridge.onSeekTo = null
+        PlaybackBridge.onStop = null
+        AudioPlaybackService.stop(getApplication())
+        AudioExtractionService.stop(getApplication())
         stopPlayback()
         sleepTimerJob?.cancel()
         wifiServer.stop()

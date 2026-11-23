@@ -61,6 +61,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.filled.Bedtime
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.unit.Dp
+import coil.compose.AsyncImage
+import com.example.R
+import com.example.data.AudioRepository
 import com.example.ui.theme.Studio
 import com.example.ui.theme.StudioType
 
@@ -627,5 +636,76 @@ fun StudioProgress(
                 )
             }
         }
+    }
+}
+
+@Composable
+fun AlbumCoverArt(
+    albumArtUri: String?,
+    title: String,
+    size: Dp = 48.dp,
+    cornerRadius: Dp = 14.dp,
+    modifier: Modifier = Modifier
+) {
+    val c = Studio.colors
+    val shape = RoundedCornerShape(cornerRadius)
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(shape)
+            .background(c.surfaceElevated)
+            .border(0.75.dp, c.separator, shape),
+        contentAlignment = Alignment.Center
+    ) {
+        if (!albumArtUri.isNullOrBlank()) {
+            AsyncImage(
+                model = albumArtUri,
+                contentDescription = "$title album artwork",
+                placeholder = painterResource(id = R.drawable.img_studio_cover),
+                error = painterResource(id = R.drawable.img_studio_cover),
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            Image(
+                painter = painterResource(id = R.drawable.img_studio_cover),
+                contentDescription = "$title studio cover",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+    }
+}
+
+@Composable
+fun SleepTimerChip(
+    remainingSeconds: Long,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val c = Studio.colors
+    Row(
+        modifier = modifier
+            .heightIn(min = 36.dp)
+            .clip(CircleShape)
+            .background(c.accentSoft)
+            .border(0.75.dp, c.accent.copy(alpha = 0.4f), CircleShape)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        Icon(
+            imageVector = Icons.Default.Bedtime,
+            contentDescription = "Active sleep timer",
+            tint = c.accent,
+            modifier = Modifier.size(14.dp)
+        )
+        Text(
+            text = AudioRepository.formatDuration(remainingSeconds * 1000L),
+            style = StudioType.mono,
+            fontWeight = FontWeight.SemiBold,
+            color = c.accent
+        )
     }
 }

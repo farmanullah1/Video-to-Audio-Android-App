@@ -49,9 +49,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.AudioRepository
+import com.example.domain.ConversionEstimator
 import com.example.domain.MediaProbe
 import com.example.domain.OutputFormat
+import com.example.engine.CapabilityProber
+import com.example.engine.EngineRouter
 import com.example.naming.NamingEngine
+import com.example.ui.components.AlbumCoverArt
 import com.example.ui.components.GroupedCard
 import com.example.ui.components.Hairline
 import com.example.ui.components.PrimaryButton
@@ -75,6 +79,8 @@ data class ItemCustomSettings(
     val bitrateKbps: Int,
     val gainMultiplier: Float,
     val fadeInOut: Boolean,
+    val noiseReduction: Boolean = false,
+    val trimSilence: Boolean = false,
     val transcribe: Boolean,
     val lyrics: Boolean
 )
@@ -85,10 +91,12 @@ fun ItemSheet(
     probe: MediaProbe,
     currentSettings: ItemCustomSettings,
     onSave: (ItemCustomSettings) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    globalOptions: GlobalConversionOptions = GlobalConversionOptions()
 ) {
     val c = Studio.colors
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val caps = remember { CapabilityProber.probe() }
 
     val maxDuration = remember(probe.durationMs) {
         probe.durationMs?.toFloat()?.coerceAtLeast(1000f) ?: 60_000f
@@ -115,6 +123,8 @@ fun ItemSheet(
     val bitrateKbps by remember(currentSettings.bitrateKbps) { mutableIntStateOf(currentSettings.bitrateKbps) }
     val gainMultiplier by remember(currentSettings.gainMultiplier) { mutableFloatStateOf(currentSettings.gainMultiplier) }
     var fadeInOut by remember(currentSettings.fadeInOut) { mutableStateOf(currentSettings.fadeInOut) }
+    var noiseReduction by remember(currentSettings.noiseReduction) { mutableStateOf(currentSettings.noiseReduction) }
+    var trimSilence by remember(currentSettings.trimSilence) { mutableStateOf(currentSettings.trimSilence) }
     var transcribe by remember(currentSettings.transcribe) { mutableStateOf(currentSettings.transcribe) }
     var lyrics by remember(currentSettings.lyrics) { mutableStateOf(currentSettings.lyrics) }
 
@@ -218,16 +228,47 @@ fun ItemSheet(
                 }
             }
 
-            // Per-Item Format Override
+            val estimatedItemBytes = remember(
+                probe,
+                format,
+                bitrateKbps,
+                sliderRange,
+                trackIndex,
+                globalOptions
+            ) {
+                ConversionEstimator.estimateProbeBytes(
+                    probe = probe,
+                    custom = currentSettings.copy(
+                        startMs = sliderRange.start.toLong(),
+                        endMs = sliderRange.endInclusive.toLong(),
+                        selectedTrackIndex = trackIndex,
+                        format = format,
+                        bitrateKbps = bitrateKbps
+                    ),
+                    global = globalOptions
+                )
+            }
             GroupedCard {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(text = "ITEM OUTPUT FORMAT", style = StudioType.sectionLabel, color = c.labelSecondary)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(text = "ITEM OUTPUT FORMAT", style = StudioType.sectionLabel, color = c.labelSecondary)
+                        Text(
+                            text = "Est. ~${AudioRepository.formatFileSize(estimatedItemBytes)}",
+                            style = StudioType.mono,
+                            color = c.accent
+                        )
+                    }
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         OutputFormat.entries.forEach { fmt ->
                             val active = fmt == format
+                            val isFallback = EngineRouter.isFallbackToM4a(fmt, caps)
                             Box(
                                 modifier = Modifier
                                     .heightIn(min = 36.dp)
@@ -239,13 +280,20 @@ fun ItemSheet(
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
-                                    text = fmt.label,
+                                    text = if (isFallback) "${fmt.label}*" else fmt.label,
                                     style = StudioType.caption,
                                     fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
                                     color = if (active) Color.White else c.label
                                 )
                             }
                         }
+                    }
+                    if (EngineRouter.isFallbackToM4a(format, caps)) {
+                        Text(
+                            text = "*Device lacks native ${format.name} encoder — outputs M4A (AAC).",
+                            style = StudioType.caption,
+                            color = c.warning
+                        )
                     }
                 }
             }
@@ -382,10 +430,11 @@ fun ItemSheet(
                         )
                     }
 
+                    val previewCoverUri = albumArtUri ?: probe.thumbnailUri
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 48.dp)
+                            .heightIn(min = 52.dp)
                             .clip(Studio.pill)
                             .background(c.surfaceElevated)
                             .border(0.75.dp, c.separator, Studio.pill)
@@ -394,27 +443,40 @@ fun ItemSheet(
                                     PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                                 )
                             }
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Row(
                             modifier = Modifier.weight(1f),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Icon(imageVector = Icons.Default.Image, contentDescription = null, tint = c.accent, modifier = Modifier.size(18.dp))
+                            if (previewCoverUri != null) {
+                                AlbumCoverArt(
+                                    albumArtUri = previewCoverUri,
+                                    title = title,
+                                    size = 34.dp,
+                                    cornerRadius = 8.dp
+                                )
+                            } else {
+                                Icon(imageVector = Icons.Default.Image, contentDescription = null, tint = c.accent, modifier = Modifier.size(18.dp))
+                            }
                             Text(
-                                text = if (albumArtUri != null) "Album Artwork Attached" else "Select Album Artwork",
+                                text = when {
+                                    albumArtUri != null -> "Custom Artwork Attached"
+                                    probe.thumbnailUri != null -> "Video Frame Cover (Tap to Replace)"
+                                    else -> "Select Album Artwork"
+                                },
                                 style = StudioType.subhead,
-                                color = if (albumArtUri != null) c.accent else c.label,
+                                color = if (previewCoverUri != null) c.accent else c.label,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
                         if (albumArtUri != null) {
                             Text(
-                                text = "Remove",
+                                text = "Reset",
                                 style = StudioType.caption,
                                 fontWeight = FontWeight.SemiBold,
                                 color = c.danger,
@@ -429,6 +491,36 @@ fun ItemSheet(
 
             GroupedCard {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text(text = "Noise Gate & Clarity Filter", style = StudioType.body, color = c.label)
+                            Text(text = "80 Hz rumble filter + quiet floor gate", style = StudioType.caption, color = c.labelSecondary)
+                        }
+                        StudioSwitch(
+                            checked = noiseReduction,
+                            onCheckedChange = { noiseReduction = it }
+                        )
+                    }
+                    Hairline()
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text(text = "Auto-Trim Silence", style = StudioType.body, color = c.label)
+                            Text(text = "Strip leading & trailing silence", style = StudioType.caption, color = c.labelSecondary)
+                        }
+                        StudioSwitch(
+                            checked = trimSilence,
+                            onCheckedChange = { trimSilence = it }
+                        )
+                    }
+                    Hairline()
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -497,6 +589,8 @@ fun ItemSheet(
                             bitrateKbps = bitrateKbps,
                             gainMultiplier = gainMultiplier,
                             fadeInOut = fadeInOut,
+                            noiseReduction = noiseReduction,
+                            trimSilence = trimSilence,
                             transcribe = transcribe,
                             lyrics = lyrics
                         )

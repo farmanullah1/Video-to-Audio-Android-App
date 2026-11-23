@@ -24,8 +24,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.DriveFileMove
 import androidx.compose.material.icons.automirrored.filled.Sort
+import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.Audiotrack
+import androidx.compose.material.icons.filled.CallMerge
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Favorite
@@ -62,6 +65,7 @@ import androidx.compose.ui.unit.sp
 import com.example.data.AudioEntity
 import com.example.data.AudioRepository
 import com.example.data.DuplicateDetector
+import com.example.ui.components.AlbumCoverArt
 import com.example.ui.components.GroupedCard
 import com.example.ui.components.PrimaryButton
 import com.example.ui.components.StudioFilterChip
@@ -104,6 +108,10 @@ fun LibraryScreen(
     onBatchExportToMusic: (Set<Long>) -> Unit,
     onBatchDelete: (Set<Long>) -> Unit,
     onNavigateToConvert: () -> Unit,
+    selectedRecordId: Long? = null,
+    onCleanDuplicates: () -> Unit = {},
+    onBatchShareZip: (Set<Long>) -> Unit = {},
+    onBatchMerge: (Set<Long>) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val c = Studio.colors
@@ -116,11 +124,14 @@ fun LibraryScreen(
     var isSelectionMode by remember { mutableStateOf(false) }
     var selectedIds by remember { mutableStateOf(setOf<Long>()) }
 
-    val duplicateIds = remember(records) {
+    val duplicateGroups = remember(records) {
         DuplicateDetector.findDuplicates(records)
-            .flatMap { it.duplicates }
-            .map { it.id }
-            .toSet()
+    }
+    val duplicateIds = remember(duplicateGroups) {
+        duplicateGroups.flatMap { it.duplicates }.map { it.id }.toSet()
+    }
+    val duplicateReclaimableBytes = remember(duplicateGroups) {
+        DuplicateDetector.reclaimableBytes(duplicateGroups)
     }
 
     val availableFormats = remember(records) {
@@ -369,6 +380,36 @@ fun LibraryScreen(
                         }
                         IconButton(
                             onClick = {
+                                onBatchMerge(selectedIds)
+                                isSelectionMode = false
+                                selectedIds = emptySet()
+                            },
+                            enabled = selectedIds.size >= 2,
+                            modifier = Modifier.testTag("batch_merge_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.CallMerge,
+                                contentDescription = "Merge selected tracks",
+                                tint = if (selectedIds.size >= 2) c.accent else c.labelTertiary
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                onBatchShareZip(selectedIds)
+                                isSelectionMode = false
+                                selectedIds = emptySet()
+                            },
+                            enabled = selectedIds.isNotEmpty(),
+                            modifier = Modifier.testTag("batch_zip_share_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Archive,
+                                contentDescription = "Share selected as ZIP",
+                                tint = if (selectedIds.isNotEmpty()) c.accent else c.labelTertiary
+                            )
+                        }
+                        IconButton(
+                            onClick = {
                                 onBatchExportToMusic(selectedIds)
                                 isSelectionMode = false
                                 selectedIds = emptySet()
@@ -395,6 +436,60 @@ fun LibraryScreen(
                                 tint = if (selectedIds.isNotEmpty()) c.danger else c.labelTertiary
                             )
                         }
+                    }
+                }
+            }
+        }
+
+        // One-Tap Duplicate Cleanup Strip
+        AnimatedVisibility(visible = duplicateIds.isNotEmpty() && !isSelectionMode) {
+            GroupedCard(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 10.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.CleaningServices,
+                        contentDescription = null,
+                        tint = c.accent,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "${duplicateIds.size} Duplicate Track${if (duplicateIds.size == 1) "" else "s"} Found",
+                            style = StudioType.subhead,
+                            fontWeight = FontWeight.SemiBold,
+                            color = c.label
+                        )
+                        Text(
+                            text = "Reclaim ${AudioRepository.formatFileSize(duplicateReclaimableBytes)} • Keeps highest quality",
+                            style = StudioType.caption,
+                            color = c.labelSecondary
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .heightIn(min = 36.dp)
+                            .clip(Studio.pill)
+                            .background(c.accent)
+                            .clickable(onClick = onCleanDuplicates)
+                            .padding(horizontal = 14.dp, vertical = 7.dp)
+                            .testTag("clean_duplicates_button"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "Clean",
+                            style = StudioType.caption,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White
+                        )
                     }
                 }
             }
@@ -475,9 +570,15 @@ fun LibraryScreen(
                     val isSelected = record.id in selectedIds
                     var menuExpanded by remember { mutableStateOf(false) }
 
+                    val isDetailFocused = record.id == selectedRecordId
                     GroupedCard(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .then(
+                                if (isDetailFocused) {
+                                    Modifier.border(1.5.dp, c.accent, Studio.cardShape)
+                                } else Modifier
+                            )
                             .clickable {
                                 if (isSelectionMode) {
                                     selectedIds = if (isSelected) selectedIds - record.id else selectedIds + record.id
@@ -513,18 +614,33 @@ fun LibraryScreen(
                                     Box(
                                         modifier = Modifier
                                             .size(48.dp)
-                                            .clip(CircleShape)
-                                            .background(if (isThisPlaying) c.accent else c.surfaceElevated)
-                                            .border(0.75.dp, if (isThisPlaying) c.accent else c.separator, CircleShape)
-                                            .clickable { onTogglePlay(record) },
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .clickable { onTogglePlay(record) }
+                                            .testTag("library_play_${record.id}"),
                                         contentAlignment = Alignment.Center
                                     ) {
-                                        Icon(
-                                            imageVector = if (isThisPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                                            contentDescription = if (isThisPlaying) "Pause" else "Play",
-                                            tint = if (isThisPlaying) Color.White else c.label,
-                                            modifier = Modifier.size(24.dp)
+                                        AlbumCoverArt(
+                                            albumArtUri = record.albumArtUri,
+                                            title = record.title,
+                                            size = 48.dp,
+                                            cornerRadius = 14.dp
                                         )
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .background(
+                                                    if (isThisPlaying) c.accent.copy(alpha = 0.72f)
+                                                    else Color.Black.copy(alpha = 0.36f)
+                                                ),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = if (isThisPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                                contentDescription = if (isThisPlaying) "Pause" else "Play",
+                                                tint = Color.White,
+                                                modifier = Modifier.size(22.dp)
+                                            )
+                                        }
                                     }
                                 }
 

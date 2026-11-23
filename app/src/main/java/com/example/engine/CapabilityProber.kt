@@ -50,39 +50,42 @@ object CapabilityProber {
         val encoders = encoderCodecs.map { it.mimeType.lowercase() }.toSet()
         val hasAac = encoders.any { it.contains("mp4a-latm") || it.contains("aac") }
         val hasFlac = encoders.contains(MediaFormat.MIMETYPE_AUDIO_FLAC.lowercase())
-        val hasOpus = encoders.contains(MediaFormat.MIMETYPE_AUDIO_OPUS.lowercase()) || encoders.contains("audio/opus")
+        val hasOpus = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q &&
+            (encoders.contains(MediaFormat.MIMETYPE_AUDIO_OPUS.lowercase()) || encoders.contains("audio/opus"))
+        val hasMp3 = encoders.contains(MediaFormat.MIMETYPE_AUDIO_MPEG.lowercase()) ||
+            encoders.any { it.contains("mp3") }
         return ProbedCapabilities(
             hasAac = hasAac,
             hasFlac = hasFlac,
             hasOpus = hasOpus,
-            hasMp3 = true,
+            hasMp3 = hasMp3,
             hardwareEncoderCount = encoderCodecs.count { it.isHardwareAccelerated },
             softwareEncoderCount = encoderCodecs.count { !it.isHardwareAccelerated },
             decoderCount = decoderCodecs.size,
-            supportedFormats = supportedOutputFormats()
+            supportedFormats = buildSupportedFormats(hasMp3 = hasMp3, hasFlac = hasFlac, hasOpus = hasOpus)
         )
     }
 
-    /**
-     * Determines which output formats can be produced on this specific device.
-     */
-    fun supportedOutputFormats(): List<OutputFormat> {
-        val codecs = probeSystemCodecs()
-        val encoders = codecs.filter { it.isEncoder }.map { it.mimeType.lowercase() }.toSet()
-
+    private fun buildSupportedFormats(
+        hasMp3: Boolean,
+        hasFlac: Boolean,
+        hasOpus: Boolean
+    ): List<OutputFormat> {
         val supported = mutableListOf<OutputFormat>()
-        // Original stream copy and WAV PCM are always universally supported
         supported.add(OutputFormat.ORIGINAL)
         supported.add(OutputFormat.WAV)
-        supported.add(OutputFormat.M4A) // AAC encoder is standard on Android
-        supported.add(OutputFormat.MP3) // Handled via our hardware & software pipeline
-
-        if (encoders.contains(MediaFormat.MIMETYPE_AUDIO_FLAC.lowercase())) {
-            supported.add(OutputFormat.FLAC)
-        }
-        if (encoders.contains(MediaFormat.MIMETYPE_AUDIO_VORBIS.lowercase()) || encoders.contains(MediaFormat.MIMETYPE_AUDIO_OPUS.lowercase())) {
-            supported.add(OutputFormat.OGG)
-        }
+        supported.add(OutputFormat.M4A)
+        if (hasMp3) supported.add(OutputFormat.MP3)
+        if (hasFlac) supported.add(OutputFormat.FLAC)
+        if (hasOpus) supported.add(OutputFormat.OGG)
         return supported
+    }
+
+    /**
+     * Determines which output formats can be produced natively on this specific device.
+     */
+    fun supportedOutputFormats(): List<OutputFormat> {
+        val caps = probe()
+        return caps.supportedFormats
     }
 }

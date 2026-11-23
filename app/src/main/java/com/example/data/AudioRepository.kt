@@ -44,6 +44,7 @@ class AudioRepository(private val context: Context, private val dao: AudioRecord
             val file = File(record.filePath)
             if (file.exists()) file.delete()
         } catch (_: Exception) {}
+        CoverArtManager.deleteCoverIfInternal(context, record.albumArtUri)
     }
 
     suspend fun clearAll() {
@@ -51,6 +52,8 @@ class AudioRepository(private val context: Context, private val dao: AudioRecord
         try {
             val dir = File(context.filesDir, "audio")
             if (dir.exists()) dir.deleteRecursively()
+            val covers = File(context.filesDir, "covers")
+            if (covers.exists()) covers.deleteRecursively()
         } catch (_: Exception) {}
     }
 

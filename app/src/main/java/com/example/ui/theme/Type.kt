@@ -24,29 +24,29 @@ object StudioType {
     val largeTitle = TextStyle(
         fontFamily = StudioSansFamily,
         fontWeight = FontWeight.Bold,
-        fontSize = 30.sp,
+        fontSize = 31.sp,
         lineHeight = 36.sp,
-        letterSpacing = (-0.5).sp
+        letterSpacing = (-0.6).sp
     )
     val title = TextStyle(
         fontFamily = StudioSansFamily,
         fontWeight = FontWeight.SemiBold,
         fontSize = 21.sp,
         lineHeight = 27.sp,
-        letterSpacing = (-0.3).sp
+        letterSpacing = (-0.35).sp
     )
     val headline = TextStyle(
         fontFamily = StudioSansFamily,
         fontWeight = FontWeight.SemiBold,
         fontSize = 16.sp,
         lineHeight = 22.sp,
-        letterSpacing = (-0.1).sp
+        letterSpacing = (-0.15).sp
     )
     val body = TextStyle(
         fontFamily = StudioSansFamily,
         fontWeight = FontWeight.Normal,
         fontSize = 15.sp,
-        lineHeight = 21.sp
+        lineHeight = 22.sp
     )
     val subhead = TextStyle(
         fontFamily = StudioSansFamily,
@@ -71,7 +71,7 @@ object StudioType {
         fontWeight = FontWeight.SemiBold,
         fontSize = 11.sp,
         lineHeight = 14.sp,
-        letterSpacing = 0.7.sp
+        letterSpacing = 0.85.sp
     )
     val mono = TextStyle(
         fontFamily = StudioMonoFamily,

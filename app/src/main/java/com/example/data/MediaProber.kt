@@ -37,6 +37,8 @@ object MediaProber {
 
         var durationMs: Long? = null
         var videoCodec: String? = null
+        var thumbnailUri: String? = null
+        var hasSubtitles = false
 
         if (probeError == null) {
             val retriever = MediaMetadataRetriever()
@@ -45,6 +47,10 @@ object MediaProber {
                 val dur = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
                 durationMs = dur?.toLongOrNull()
                 mime = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_MIMETYPE) ?: mime
+                val hasVideoMeta = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_VIDEO)
+                if (hasVideoMeta == "yes" || mime?.startsWith("video/") == true) {
+                    thumbnailUri = CoverArtManager.extractVideoThumbnail(context, retriever, durationMs, name)
+                }
             } catch (_: SecurityException) {
                 probeError = AppError.PermissionDenied.message
             } catch (_: Exception) {
@@ -103,6 +109,8 @@ object MediaProber {
                                 audioRelativeIdx++
                             } else if (trackMime.startsWith("video/") && videoCodec == null) {
                                 videoCodec = trackMime
+                            } else if (com.example.text.SubtitleExtractor.isSubtitleMime(trackMime)) {
+                                hasSubtitles = true
                             }
                         }
                     }
@@ -131,7 +139,9 @@ object MediaProber {
             container = name.substringAfterLast(".", "mp4"),
             videoCodec = videoCodec,
             audioTracks = audioTracks,
-            probeError = probeError
+            probeError = probeError,
+            thumbnailUri = thumbnailUri,
+            hasSubtitles = hasSubtitles
         )
     }
 }

@@ -42,8 +42,8 @@ class SettingsRepository(private val context: Context) {
 
     val defaultFormat: Flow<OutputFormat> = context.dataStore.data.map { prefs ->
         runCatching {
-            OutputFormat.valueOf(prefs[Keys.DEFAULT_FORMAT] ?: OutputFormat.MP3.name)
-        }.getOrDefault(OutputFormat.MP3)
+            OutputFormat.valueOf(prefs[Keys.DEFAULT_FORMAT] ?: OutputFormat.M4A.name)
+        }.getOrDefault(OutputFormat.M4A)
     }
 
     suspend fun setAppearance(mode: AppearanceMode) {

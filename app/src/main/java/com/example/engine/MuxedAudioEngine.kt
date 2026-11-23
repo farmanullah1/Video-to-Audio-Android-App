@@ -6,10 +6,13 @@ import android.media.MediaCodecInfo
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMuxer
+import android.os.Build
 import com.example.domain.EngineEvent
 import com.example.domain.JobSpec
 import com.example.domain.MediaProbe
 import com.example.domain.OutputFormat
+import com.example.dsp.LoudnessNormalizer
+import com.example.dsp.PcmDspProcessor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -17,6 +20,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import java.io.File
+import java.io.FileOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.abs
@@ -48,6 +52,7 @@ class MuxedAudioEngine : AudioEngine {
         var decoder: MediaCodec? = null
         var encoder: MediaCodec? = null
         var muxer: MediaMuxer? = null
+        var rawOut: FileOutputStream? = null
         var muxerStarted = false
         var muxerTrack = -1
 
@@ -71,7 +76,7 @@ class MuxedAudioEngine : AudioEngine {
             }
 
             if (audioTrackIndex == -1 || inputFormat == null) {
-                throw IllegalStateException("No audio track detected in source video")
+                throw IllegalStateException("No audio track detected in source file")
             }
 
             val totalDurationUs = if (inputFormat.containsKey(MediaFormat.KEY_DURATION)) {
@@ -80,9 +85,24 @@ class MuxedAudioEngine : AudioEngine {
                 (probe.durationMs ?: 0L) * 1000L
             }
 
-            val startUs = (spec.trim?.startMs?.times(1000L) ?: 0L).coerceIn(0L, totalDurationUs)
-            val endUs = if (spec.trim?.endMs != null && spec.trim.endMs > 0) {
-                (spec.trim.endMs * 1000L).coerceIn(startUs, totalDurationUs)
+            val initialStartMs = spec.trim?.startMs ?: 0L
+            val initialEndMs = spec.trim?.endMs?.takeIf { it > 0L } ?: (totalDurationUs / 1000L)
+            val (effectiveStartMs, effectiveEndMs) = if (spec.effects.trimSilence) {
+                emit(EngineEvent.Stage("Detecting leading & trailing silence"))
+                PcmDspProcessor.findSilenceBounds(
+                    context = context,
+                    uri = probe.uri,
+                    selectedTrackIndex = spec.selectedAudioTrackIndex,
+                    trimStartMs = initialStartMs,
+                    trimEndMs = initialEndMs
+                )
+            } else {
+                initialStartMs to initialEndMs
+            }
+
+            val startUs = (effectiveStartMs * 1000L).coerceIn(0L, totalDurationUs)
+            val endUs = if (effectiveEndMs > effectiveStartMs) {
+                (effectiveEndMs * 1000L).coerceIn(startUs, totalDurationUs)
             } else {
                 totalDurationUs
             }
@@ -93,17 +113,33 @@ class MuxedAudioEngine : AudioEngine {
                 extractor.seekTo(startUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
             }
 
-            val sourceSampleRate = if (inputFormat.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
-                inputFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+            var sampleRate = if (inputFormat.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
+                inputFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE).coerceIn(8000, 48000)
             } else 44100
-            val sourceChannels = if (inputFormat.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
-                inputFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+            var channels = if (inputFormat.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
+                inputFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceIn(1, 2)
             } else 2
-
-            // Keep encoder sample rate/channel count compatible with decoded PCM frames
-            val sampleRate = sourceSampleRate.coerceIn(8000, 48000)
-            val channels = sourceChannels.coerceIn(1, 2)
+            var outChannels = (spec.channels ?: channels).coerceIn(1, 2)
+            val requestedSampleRate = spec.sampleRateHz?.takeIf { it > 0 }?.coerceIn(8000, 48000)
             val targetBitrate = (spec.bitrateKbps ?: 192) * 1000
+
+            val caps = CapabilityProber.probe()
+            val useOggOpus = spec.format == OutputFormat.OGG &&
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+                caps.hasOpus
+            val useFlacEncoder = spec.format == OutputFormat.FLAC && caps.hasFlac
+            val useMp3Encoder = spec.format == OutputFormat.MP3 && caps.hasMp3
+            val useRawStream = useFlacEncoder || useMp3Encoder
+
+            fun resolveTargetRate(pcmRate: Int): Int {
+                return when {
+                    useOggOpus -> 48000
+                    requestedSampleRate != null -> requestedSampleRate
+                    else -> pcmRate.coerceIn(8000, 48000)
+                }
+            }
+
+            var outSampleRate = resolveTargetRate(sampleRate)
 
             val inputMime = inputFormat.getString(MediaFormat.KEY_MIME)
                 ?: throw IllegalStateException("Missing audio MIME type")
@@ -111,24 +147,77 @@ class MuxedAudioEngine : AudioEngine {
             decoder.configure(inputFormat, null, null, 0)
             decoder.start()
 
-            emit(EngineEvent.Stage("Configuring audio encoder"))
+            fun ensureEncoderReady(pcmSampleRate: Int, pcmChannels: Int) {
+                if (encoder != null) return
+                val finalRate = resolveTargetRate(pcmSampleRate)
+                val finalChannels = pcmChannels.coerceIn(1, 2)
+                outSampleRate = finalRate
 
-            val encoderMime = MediaFormat.MIMETYPE_AUDIO_AAC
-            val encodeFormat = MediaFormat.createAudioFormat(encoderMime, sampleRate, channels).apply {
-                setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
-                setInteger(MediaFormat.KEY_BIT_RATE, targetBitrate)
-                setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 64 * 1024)
+                when {
+                    useFlacEncoder -> {
+                        val flacMime = MediaFormat.MIMETYPE_AUDIO_FLAC
+                        val encFormat = MediaFormat.createAudioFormat(flacMime, finalRate, finalChannels).apply {
+                            setInteger(MediaFormat.KEY_FLAC_COMPRESSION_LEVEL, 5)
+                            setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 64 * 1024)
+                        }
+                        encoder = MediaCodec.createEncoderByType(flacMime).apply {
+                            configure(encFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+                            start()
+                        }
+                        rawOut = FileOutputStream(tempFile)
+                    }
+                    useMp3Encoder -> {
+                        val mp3Mime = MediaFormat.MIMETYPE_AUDIO_MPEG
+                        val encFormat = MediaFormat.createAudioFormat(mp3Mime, finalRate, finalChannels).apply {
+                            setInteger(MediaFormat.KEY_BIT_RATE, targetBitrate.coerceIn(32_000, 320_000))
+                            setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 64 * 1024)
+                        }
+                        encoder = MediaCodec.createEncoderByType(mp3Mime).apply {
+                            configure(encFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+                            start()
+                        }
+                        rawOut = FileOutputStream(tempFile)
+                    }
+                    useOggOpus && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q -> {
+                        val opusMime = MediaFormat.MIMETYPE_AUDIO_OPUS
+                        val encFormat = MediaFormat.createAudioFormat(opusMime, finalRate, finalChannels).apply {
+                            setInteger(MediaFormat.KEY_BIT_RATE, targetBitrate.coerceIn(24_000, 510_000))
+                            setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 64 * 1024)
+                        }
+                        encoder = MediaCodec.createEncoderByType(opusMime).apply {
+                            configure(encFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+                            start()
+                        }
+                        muxer = MediaMuxer(tempFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_OGG)
+                    }
+                    else -> {
+                        val aacMime = MediaFormat.MIMETYPE_AUDIO_AAC
+                        val encFormat = MediaFormat.createAudioFormat(aacMime, finalRate, finalChannels).apply {
+                            setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
+                            setInteger(MediaFormat.KEY_BIT_RATE, targetBitrate)
+                            setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 64 * 1024)
+                        }
+                        encoder = MediaCodec.createEncoderByType(aacMime).apply {
+                            configure(encFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+                            start()
+                        }
+                        muxer = MediaMuxer(tempFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+                    }
+                }
             }
-            encoder = MediaCodec.createEncoderByType(encoderMime)
-            encoder.configure(encodeFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-            encoder.start()
 
-            muxer = MediaMuxer(tempFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
-
-            emit(EngineEvent.Stage("Encoding audio track"))
+            val stageLabel = when {
+                useFlacEncoder -> "Encoding lossless FLAC stream"
+                useMp3Encoder -> "Encoding MP3 audio"
+                useOggOpus -> "Encoding OGG Opus stream"
+                else -> "Encoding M4A (AAC) audio"
+            }
+            emit(EngineEvent.Stage(stageLabel))
 
             val decInfo = MediaCodec.BufferInfo()
             val encInfo = MediaCodec.BufferInfo()
+            val gainEnvelope = LoudnessNormalizer.SmoothedGainEnvelope()
+            val noiseGateState = PcmDspProcessor.NoiseGateState()
             var decInputDone = false
             var decOutputDone = false
             var pendingEncoderEos = false
@@ -138,34 +227,46 @@ class MuxedAudioEngine : AudioEngine {
             val peakSamples = mutableListOf<Float>()
             var currentBlockMax = 0
             var sampleCountInBlock = 0
-            val samplesPerBlock = max(1000, (sampleRate * channels / 10))
-            val totalExpectedSamples = (rangeUs * sampleRate * channels) / 1_000_000L
+            var samplesPerBlock = max(1000, (outSampleRate * outChannels / 10))
+            var totalExpectedSamples = (rangeUs * outSampleRate * outChannels) / 1_000_000L
             var processedSamples = 0L
+            var encodedFrames = 0L
 
             fun drainEncoder() {
-                var encOutIndex = encoder.dequeueOutputBuffer(encInfo, 2000L)
+                val activeEncoder = encoder ?: return
+                var encOutIndex = activeEncoder.dequeueOutputBuffer(encInfo, 2000L)
                 while (encOutIndex >= 0 || encOutIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                     if (encOutIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
-                        if (!muxerStarted) {
-                            muxerTrack = muxer.addTrack(encoder.outputFormat)
-                            muxer.start()
-                            muxerStarted = true
+                        if (!useRawStream && !muxerStarted) {
+                            val activeMuxer = muxer
+                            if (activeMuxer != null) {
+                                muxerTrack = activeMuxer.addTrack(activeEncoder.outputFormat)
+                                activeMuxer.start()
+                                muxerStarted = true
+                            }
                         }
                     } else if (encOutIndex >= 0) {
                         if ((encInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
                             encDone = true
                         }
-                        if (encInfo.size > 0 && muxerStarted && (encInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0) {
-                            val encOutBuffer = encoder.getOutputBuffer(encOutIndex)
+                        if (encInfo.size > 0) {
+                            val encOutBuffer = activeEncoder.getOutputBuffer(encOutIndex)
                             if (encOutBuffer != null) {
                                 encOutBuffer.position(encInfo.offset)
                                 encOutBuffer.limit(encInfo.offset + encInfo.size)
-                                muxer.writeSampleData(muxerTrack, encOutBuffer, encInfo)
+                                if (useRawStream) {
+                                    // Write both CODEC_CONFIG (e.g. fLaC stream header) and audio frames
+                                    val bytes = ByteArray(encInfo.size)
+                                    encOutBuffer.get(bytes)
+                                    rawOut?.write(bytes)
+                                } else if (muxerStarted && (encInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0) {
+                                    muxer?.writeSampleData(muxerTrack, encOutBuffer, encInfo)
+                                }
                             }
                         }
-                        encoder.releaseOutputBuffer(encOutIndex, false)
+                        activeEncoder.releaseOutputBuffer(encOutIndex, false)
                     }
-                    encOutIndex = encoder.dequeueOutputBuffer(encInfo, 0L)
+                    encOutIndex = activeEncoder.dequeueOutputBuffer(encInfo, 0L)
                 }
             }
 
@@ -197,7 +298,25 @@ class MuxedAudioEngine : AudioEngine {
 
                 if (!decOutputDone) {
                     var decOutIndex = decoder.dequeueOutputBuffer(decInfo, 5000L)
+                    if (decOutIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                        val outFmt = decoder.outputFormat
+                        if (outFmt.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
+                            sampleRate = outFmt.getInteger(MediaFormat.KEY_SAMPLE_RATE).coerceIn(8000, 48000)
+                        }
+                        if (outFmt.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
+                            channels = outFmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceIn(1, 2)
+                        }
+                        outChannels = (spec.channels ?: channels).coerceIn(1, 2)
+                        outSampleRate = resolveTargetRate(sampleRate)
+                        samplesPerBlock = max(1000, (outSampleRate * outChannels / 10))
+                        totalExpectedSamples = (rangeUs * outSampleRate * outChannels) / 1_000_000L
+                        ensureEncoderReady(sampleRate, outChannels)
+                        decOutIndex = decoder.dequeueOutputBuffer(decInfo, 0L)
+                    }
+
                     while (decOutIndex >= 0) {
+                        ensureEncoderReady(sampleRate, outChannels)
+                        val activeEncoder = encoder!!
                         val decOutBuffer = decoder.getOutputBuffer(decOutIndex)
                         val isEos = (decInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0
                         val isPastStart = decInfo.presentationTimeUs >= startUs || startUs == 0L
@@ -206,15 +325,32 @@ class MuxedAudioEngine : AudioEngine {
                             decOutBuffer.position(decInfo.offset)
                             decOutBuffer.limit(decInfo.offset + decInfo.size)
 
-                            val chunk = ByteArray(decInfo.size)
-                            decOutBuffer.get(chunk)
+                            val rawChunk = ByteArray(decInfo.size)
+                            decOutBuffer.get(rawChunk)
+
+                            var chunk = LoudnessNormalizer.mixChannels(rawChunk, channels, outChannels)
+                            if (spec.effects.noiseReduction) {
+                                chunk = PcmDspProcessor.applyHighPassAndNoiseGate(
+                                    pcmBytes = chunk,
+                                    sampleRate = sampleRate,
+                                    channels = outChannels,
+                                    state = noiseGateState
+                                )
+                            }
+                            if (outSampleRate != sampleRate) {
+                                chunk = PcmDspProcessor.resample16BitPcm(
+                                    pcmBytes = chunk,
+                                    channels = outChannels,
+                                    inRate = sampleRate,
+                                    outRate = outSampleRate
+                                )
+                            }
 
                             val effectiveGain = if (spec.effects.normalizeLoudness) {
                                 val shortBuffer = ByteBuffer.wrap(chunk).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
                                 val samples = ShortArray(shortBuffer.limit())
                                 shortBuffer.get(samples)
-                                val currentLufs = com.example.dsp.LoudnessNormalizer.calculateLufs(samples)
-                                com.example.dsp.LoudnessNormalizer.calculateGainMultiplier(currentLufs) * spec.effects.gainMultiplier
+                                gainEnvelope.nextGain(samples) * spec.effects.gainMultiplier
                             } else {
                                 spec.effects.gainMultiplier
                             }
@@ -224,8 +360,8 @@ class MuxedAudioEngine : AudioEngine {
                                     chunk = chunk,
                                     startSample = processedSamples,
                                     totalSamples = totalExpectedSamples,
-                                    sampleRate = sampleRate,
-                                    channels = channels,
+                                    sampleRate = outSampleRate,
+                                    channels = outChannels,
                                     gain = effectiveGain,
                                     fadeInMs = spec.effects.fadeInMs,
                                     fadeOutMs = spec.effects.fadeOutMs
@@ -245,13 +381,12 @@ class MuxedAudioEngine : AudioEngine {
                                 }
                             }
 
-                            // Chunked feed to prevent BufferOverflowException if decoded buffer > encoder buffer
+                            val bytesPerFrame = (outChannels * 2).coerceAtLeast(2)
                             var offset = 0
-                            val relTimeUs = (decInfo.presentationTimeUs - startUs).coerceAtLeast(0L)
                             while (offset < chunk.size) {
-                                val encInIndex = encoder.dequeueInputBuffer(5000L)
+                                val encInIndex = activeEncoder.dequeueInputBuffer(5000L)
                                 if (encInIndex >= 0) {
-                                    val encInBuffer = encoder.getInputBuffer(encInIndex)!!
+                                    val encInBuffer = activeEncoder.getInputBuffer(encInIndex)!!
                                     encInBuffer.clear()
                                     val sliceLen = minOf(encInBuffer.capacity(), chunk.size - offset)
                                     encInBuffer.put(chunk, offset, sliceLen)
@@ -260,8 +395,9 @@ class MuxedAudioEngine : AudioEngine {
                                         encInputEosSent = true
                                         MediaCodec.BUFFER_FLAG_END_OF_STREAM
                                     } else 0
-                                    val sliceTimeUs = relTimeUs + ((offset.toLong() * 1_000_000L) / (sampleRate * channels * 2L).coerceAtLeast(1L))
-                                    encoder.queueInputBuffer(encInIndex, 0, sliceLen, sliceTimeUs, flags)
+                                    val sliceTimeUs = (encodedFrames * 1_000_000L) / outSampleRate.coerceAtLeast(1)
+                                    activeEncoder.queueInputBuffer(encInIndex, 0, sliceLen, sliceTimeUs, flags)
+                                    encodedFrames += (sliceLen / bytesPerFrame)
                                     offset += sliceLen
                                 } else {
                                     drainEncoder()
@@ -283,9 +419,12 @@ class MuxedAudioEngine : AudioEngine {
                 }
 
                 if (pendingEncoderEos && !encInputEosSent) {
-                    val encInIndex = encoder.dequeueInputBuffer(5000L)
+                    ensureEncoderReady(sampleRate, outChannels)
+                    val activeEncoder = encoder!!
+                    val encInIndex = activeEncoder.dequeueInputBuffer(5000L)
                     if (encInIndex >= 0) {
-                        encoder.queueInputBuffer(encInIndex, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                        val eosTimeUs = (encodedFrames * 1_000_000L) / outSampleRate.coerceAtLeast(1)
+                        activeEncoder.queueInputBuffer(encInIndex, 0, 0, eosTimeUs, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
                         encInputEosSent = true
                         pendingEncoderEos = false
                     }
@@ -300,8 +439,13 @@ class MuxedAudioEngine : AudioEngine {
                 }
             }
 
+            rawOut?.flush()
             emit(EngineEvent.Stage("Finalizing media container"))
-            val durationMs = rangeUs / 1000L
+            val durationMs = if (encodedFrames > 0L && outSampleRate > 0) {
+                (encodedFrames * 1000L) / outSampleRate
+            } else {
+                rangeUs / 1000L
+            }
 
             val maxPeak = peakSamples.maxOrNull() ?: 1.0f
             val scale = if (maxPeak > 0f) 1.0f / maxPeak else 1.0f
@@ -312,14 +456,20 @@ class MuxedAudioEngine : AudioEngine {
                 String.format(java.util.Locale.US, "%.2f", raw.coerceIn(0.08f, 1.0f))
             }.joinToString(",")
 
+            val reportedBitrate = if (useFlacEncoder) {
+                ((outSampleRate * outChannels * 16 * 0.55) / 1000.0).toInt().coerceAtLeast(400)
+            } else {
+                spec.bitrateKbps ?: 192
+            }
+
             emit(EngineEvent.Progress(1.0f))
             emit(
                 EngineEvent.Finished(
                     tempFile = tempFile,
                     durationMs = durationMs,
-                    sampleRate = sampleRate,
-                    channels = channels,
-                    bitrateKbps = spec.bitrateKbps ?: 192,
+                    sampleRate = outSampleRate,
+                    channels = outChannels,
+                    bitrateKbps = reportedBitrate,
                     waveformPoints = waveform
                 )
             )
@@ -330,6 +480,7 @@ class MuxedAudioEngine : AudioEngine {
             try { encoder?.release() } catch (_: Exception) {}
             try { if (muxerStarted) muxer?.stop() } catch (_: Exception) {}
             try { muxer?.release() } catch (_: Exception) {}
+            try { rawOut?.close() } catch (_: Exception) {}
             try { extractor.release() } catch (_: Exception) {}
             try { pfd.close() } catch (_: Exception) {}
         }
@@ -362,7 +513,7 @@ class MuxedAudioEngine : AudioEngine {
                 factor *= (rem.toFloat() / fadeSamplesOut.toFloat()).coerceIn(0f, 1f)
             }
 
-            val limited = (s * factor).coerceIn(-32768f, 32767f).toInt().toShort()
+            val limited = LoudnessNormalizer.softLimit(s * factor)
             buffer.position(buffer.position() - 2)
             buffer.putShort(limited)
             idx++
