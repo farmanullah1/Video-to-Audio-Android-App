@@ -27,7 +27,8 @@ data class AudioEntity(
     val timestamp: Long = System.currentTimeMillis(),
     val waveformPoints: String = "",
     val transcriptText: String = "",
-    val lyricsText: String = ""
+    val lyricsText: String = "",
+    val collectionName: String = ""
 ) {
     val waveformList: List<Float>
         get() = if (waveformPoints.isBlank()) emptyList() else waveformPoints.split(",").mapNotNull { it.toFloatOrNull() }

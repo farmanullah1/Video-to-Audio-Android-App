@@ -40,9 +40,13 @@ import androidx.compose.material.icons.filled.VideoFile
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -452,7 +456,7 @@ private fun QueueConvertContent(
                         }
                     }
                     items(probes, key = { it.uri.toString() }) { probe ->
-                        QueueProbeCard(
+                        SwipeableQueueProbeCard(
                             probe = probe,
                             settings = customSettings[probe.uri.toString()],
                             itemError = conversionErrors[probe.uri.toString()] ?: probe.probeError,
@@ -645,7 +649,7 @@ private fun QueueConvertContent(
 
         // Queue Items
         items(probes, key = { it.uri.toString() }) { probe ->
-            QueueProbeCard(
+            SwipeableQueueProbeCard(
                 probe = probe,
                 settings = customSettings[probe.uri.toString()],
                 itemError = conversionErrors[probe.uri.toString()] ?: probe.probeError,
@@ -847,6 +851,70 @@ private fun ActiveConversionProgressCard(
                 }
             }
         }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SwipeableQueueProbeCard(
+    probe: MediaProbe,
+    settings: ItemCustomSettings?,
+    itemError: String?,
+    isConverting: Boolean,
+    onOpenItemEdit: () -> Unit,
+    onRemoveProbe: () -> Unit
+) {
+    val c = Studio.colors
+    if (isConverting) {
+        QueueProbeCard(
+            probe = probe,
+            settings = settings,
+            itemError = itemError,
+            isConverting = true,
+            onOpenItemEdit = onOpenItemEdit,
+            onRemoveProbe = onRemoveProbe
+        )
+        return
+    }
+
+    val dismissState = rememberSwipeToDismissBoxState(
+        confirmValueChange = { target ->
+            if (target == SwipeToDismissBoxValue.EndToStart) {
+                onRemoveProbe()
+                true
+            } else false
+        }
+    )
+
+    SwipeToDismissBox(
+        state = dismissState,
+        enableDismissFromStartToEnd = false,
+        enableDismissFromEndToStart = true,
+        backgroundContent = {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(Studio.cardShape)
+                    .background(c.danger.copy(alpha = 0.16f))
+                    .padding(horizontal = 20.dp),
+                contentAlignment = Alignment.CenterEnd
+            ) {
+                Icon(
+                    imageVector = Icons.Default.DeleteOutline,
+                    contentDescription = "Remove from queue",
+                    tint = c.danger
+                )
+            }
+        }
+    ) {
+        QueueProbeCard(
+            probe = probe,
+            settings = settings,
+            itemError = itemError,
+            isConverting = false,
+            onOpenItemEdit = onOpenItemEdit,
+            onRemoveProbe = onRemoveProbe
+        )
     }
 }
 

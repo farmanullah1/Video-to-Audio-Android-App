@@ -8,12 +8,233 @@ import android.net.Uri
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.log10
 import kotlin.math.min
+import kotlin.math.pow
+import kotlin.math.sin
 import kotlin.math.sqrt
 
 object PcmDspProcessor {
+
+    private val EQ_CENTER_FREQUENCIES = floatArrayOf(60f, 230f, 910f, 3600f, 14000f)
+
+    private class BiquadStage(
+        private val b0: Double,
+        private val b1: Double,
+        private val b2: Double,
+        private val a1: Double,
+        private val a2: Double
+    ) {
+        private var x1L = 0.0
+        private var x2L = 0.0
+        private var y1L = 0.0
+        private var y2L = 0.0
+        private var x1R = 0.0
+        private var x2R = 0.0
+        private var y1R = 0.0
+        private var y2R = 0.0
+
+        fun processSample(x: Double, channel: Int): Double {
+            return if (channel == 0) {
+                val y = b0 * x + b1 * x1L + b2 * x2L - a1 * y1L - a2 * y2L
+                x2L = x1L
+                x1L = x
+                y2L = y1L
+                y1L = y
+                y
+            } else {
+                val y = b0 * x + b1 * x1R + b2 * x2R - a1 * y1R - a2 * y2R
+                x2R = x1R
+                x1R = x
+                y2R = y1R
+                y1R = y
+                y
+            }
+        }
+    }
+
+    /**
+     * Pure-Kotlin 5-band RBJ peaking EQ + optional bass boost & vocal presence stages.
+     */
+    class BiquadEqFilterChain(
+        sampleRate: Int,
+        bandLevelsDb: List<Int>,
+        bassBoostStrength: Int = 0,
+        vocalEnhancer: Boolean = false
+    ) {
+        private val stages: List<BiquadStage>
+
+        init {
+            val fs = sampleRate.coerceIn(8000, 192000).toDouble()
+            val built = mutableListOf<BiquadStage>()
+            val bassBonusDb0 = (bassBoostStrength.coerceIn(0, 1000) / 1000.0) * 6.0
+            val bassBonusDb1 = (bassBoostStrength.coerceIn(0, 1000) / 1000.0) * 3.0
+
+            EQ_CENTER_FREQUENCIES.forEachIndexed { idx, freq ->
+                var db = bandLevelsDb.getOrElse(idx) { 0 }.toDouble().coerceIn(-12.0, 12.0)
+                if (idx == 0) db = (db + bassBonusDb0).coerceIn(-12.0, 15.0)
+                if (idx == 1) db = (db + bassBonusDb1).coerceIn(-12.0, 15.0)
+                if (vocalEnhancer && idx == 0) db = (db - 2.0).coerceIn(-12.0, 12.0)
+                if (vocalEnhancer && idx == 3) db = (db + 3.0).coerceIn(-12.0, 15.0)
+                if (abs(db) >= 0.25 && freq.toDouble() < fs * 0.45) {
+                    built.add(createPeakingBiquad(fs, freq.toDouble(), q = 1.05, gainDb = db))
+                }
+            }
+            if (vocalEnhancer && 2800.0 < fs * 0.45) {
+                built.add(createPeakingBiquad(fs, 2800.0, q = 1.2, gainDb = 2.5))
+            }
+            stages = built
+        }
+
+        val isActive: Boolean get() = stages.isNotEmpty()
+
+        fun processInPlace(pcmBytes: ByteArray, channels: Int): ByteArray {
+            if (!isActive || pcmBytes.size < 2) return pcmBytes
+            val chCount = channels.coerceIn(1, 2)
+            val shortBuf = ByteBuffer.wrap(pcmBytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+            val count = shortBuf.remaining()
+            if (count == 0) return pcmBytes
+            val samples = ShortArray(count)
+            shortBuf.get(samples)
+
+            val outBuf = ByteBuffer.wrap(pcmBytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+            for (i in 0 until count) {
+                val ch = i % chCount
+                var v = samples[i].toDouble()
+                for (stage in stages) {
+                    v = stage.processSample(v, ch)
+                }
+                outBuf.put(LoudnessNormalizer.softLimit(v.toFloat()))
+            }
+            return pcmBytes
+        }
+
+        private fun createPeakingBiquad(fs: Double, f0: Double, q: Double, gainDb: Double): BiquadStage {
+            val a = 10.0.pow(gainDb / 40.0)
+            val w0 = 2.0 * PI * f0 / fs
+            val cosW0 = cos(w0)
+            val alpha = sin(w0) / (2.0 * q)
+
+            val b0 = 1.0 + alpha * a
+            val b1 = -2.0 * cosW0
+            val b2 = 1.0 - alpha * a
+            val a0 = 1.0 + alpha / a
+            val a1 = -2.0 * cosW0
+            val a2 = 1.0 - alpha / a
+
+            return BiquadStage(
+                b0 = b0 / a0,
+                b1 = b1 / a0,
+                b2 = b2 / a0,
+                a1 = a1 / a0,
+                a2 = a2 / a0
+            )
+        }
+    }
+
+    /**
+     * Stateful Hann overlap-add time-stretcher so speed changes preserve pitch cleanly.
+     */
+    class TimeStretchState(
+        sampleRate: Int,
+        private val channels: Int,
+        private val speedFactor: Float
+    ) {
+        private val winFrames = ((sampleRate * 0.030f).toInt()).coerceIn(256, 2048).let { it - (it % 2) }
+        private val halfWin = winFrames / 2
+        private val hann = FloatArray(winFrames) { idx ->
+            (0.5 * (1.0 - cos(2.0 * PI * idx / (winFrames - 1).coerceAtLeast(1)))).toFloat()
+        }
+        private val safeCh = channels.coerceIn(1, 2)
+        private val inputQueue = ArrayList<Short>(winFrames * safeCh * 2)
+        private val prevTail = FloatArray(halfWin * safeCh)
+        private var hasPrevTail = false
+
+        fun process(pcmBytes: ByteArray): ByteArray {
+            if (abs(speedFactor - 1.0f) < 0.01f || pcmBytes.size < safeCh * 2) return pcmBytes
+            val shortBuf = ByteBuffer.wrap(pcmBytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+            while (shortBuf.hasRemaining()) {
+                inputQueue.add(shortBuf.get())
+            }
+
+            val analysisHop = (halfWin * speedFactor).toInt().coerceAtLeast(16)
+            val neededShorts = winFrames * safeCh
+            val hopShorts = analysisHop * safeCh
+            val outShorts = ArrayList<Short>()
+
+            var readPos = 0
+            while (readPos + neededShorts <= inputQueue.size) {
+                for (f in 0 until halfWin) {
+                    val w0 = hann[f]
+                    val w1 = hann[f + halfWin]
+                    for (ch in 0 until safeCh) {
+                        val sNow = inputQueue[readPos + f * safeCh + ch].toFloat() * w0
+                        val mixed = if (hasPrevTail) {
+                            prevTail[f * safeCh + ch] + sNow
+                        } else {
+                            inputQueue[readPos + f * safeCh + ch].toFloat()
+                        }
+                        outShorts.add(LoudnessNormalizer.softLimit(mixed))
+                        prevTail[f * safeCh + ch] = inputQueue[readPos + (f + halfWin) * safeCh + ch].toFloat() * w1
+                    }
+                }
+                hasPrevTail = true
+                readPos += hopShorts
+            }
+
+            if (readPos > 0) {
+                inputQueue.subList(0, readPos).clear()
+            }
+
+            if (outShorts.isEmpty()) return ByteArray(0)
+            val outBytes = ByteArray(outShorts.size * 2)
+            val outBuf = ByteBuffer.wrap(outBytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+            for (s in outShorts) outBuf.put(s)
+            return outBytes
+        }
+
+        fun flush(): ByteArray {
+            if (inputQueue.isEmpty()) return ByteArray(0)
+            val outBytes = ByteArray(inputQueue.size * 2)
+            val outBuf = ByteBuffer.wrap(outBytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+            for (s in inputQueue) outBuf.put(s)
+            inputQueue.clear()
+            return outBytes
+        }
+    }
+
+    /**
+     * Applies pitch shifting via sample-rate scaling followed by pitch-preserving time stretch
+     * so target speed = [speedFactor] and target pitch = [pitchFactor].
+     */
+    fun processSpeedAndPitch(
+        pcmBytes: ByteArray,
+        sampleRate: Int,
+        channels: Int,
+        speedFactor: Float,
+        pitchFactor: Float,
+        timeStretchState: TimeStretchState?
+    ): ByteArray {
+        if (pcmBytes.isEmpty()) return pcmBytes
+        var working = pcmBytes
+        if (abs(pitchFactor - 1.0f) >= 0.01f) {
+            val virtualOutRate = (sampleRate.toFloat() / pitchFactor.coerceIn(0.5f, 2.0f)).toInt().coerceIn(4000, 192000)
+            working = resample16BitPcm(
+                pcmBytes = working,
+                channels = channels,
+                inRate = sampleRate,
+                outRate = virtualOutRate
+            )
+        }
+        return if (timeStretchState != null) {
+            timeStretchState.process(working)
+        } else {
+            working
+        }
+    }
 
     class NoiseGateState(
         var prevInL: Float = 0f,

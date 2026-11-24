@@ -37,6 +37,12 @@ interface AudioRecordDao {
     @Query("UPDATE audio_records SET lyricsText = :lyrics WHERE id = :id")
     suspend fun updateLyrics(id: Long, lyrics: String)
 
+    @Query("UPDATE audio_records SET collectionName = :collectionName WHERE id IN (:ids)")
+    suspend fun updateCollectionBatch(ids: List<Long>, collectionName: String)
+
+    @Query("UPDATE audio_records SET artist = :artist, album = :album, genre = :genre WHERE id IN (:ids)")
+    suspend fun updateTagsBatch(ids: List<Long>, artist: String, album: String, genre: String)
+
     @Delete
     suspend fun deleteRecord(record: AudioEntity)
 

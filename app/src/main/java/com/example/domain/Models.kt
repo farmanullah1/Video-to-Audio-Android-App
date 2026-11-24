@@ -94,9 +94,28 @@ data class Effects(
     val fadeInMs: Long = 0,
     val fadeOutMs: Long = 0,
     val noiseReduction: Boolean = false,
-    val trimSilence: Boolean = false
+    val trimSilence: Boolean = false,
+    val eqBands: List<Int> = emptyList(),
+    val bassBoostStrength: Int = 0,
+    val vocalEnhancer: Boolean = false,
+    val bakeSpeed: Float = 1.0f,
+    val bakePitch: Float = 1.0f
 ) {
-    fun any() = normalizeLoudness || volumeDb != 0f || gainMultiplier != 1.0f || fadeInMs > 0 || fadeOutMs > 0 || noiseReduction || trimSilence
+    fun hasBakedEq(): Boolean =
+        eqBands.any { it != 0 } || bassBoostStrength > 0 || vocalEnhancer
+
+    fun hasBakedSpeedOrPitch(): Boolean =
+        kotlin.math.abs(bakeSpeed - 1.0f) > 0.01f || kotlin.math.abs(bakePitch - 1.0f) > 0.01f
+
+    fun any() = normalizeLoudness ||
+        volumeDb != 0f ||
+        gainMultiplier != 1.0f ||
+        fadeInMs > 0 ||
+        fadeOutMs > 0 ||
+        noiseReduction ||
+        trimSilence ||
+        hasBakedEq() ||
+        hasBakedSpeedOrPitch()
 }
 
 enum class JobState {

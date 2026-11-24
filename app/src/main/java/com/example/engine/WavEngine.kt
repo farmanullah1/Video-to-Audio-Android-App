@@ -117,7 +117,9 @@ class WavEngine : AudioEngine {
             } else 2
             var outChannels = (spec.channels ?: channels).coerceIn(1, 2)
             var outSampleRate = (spec.sampleRateHz?.takeIf { it > 0 } ?: sampleRate).coerceIn(8000, 192000)
-            var totalExpectedSamples = (rangeUs * outSampleRate * outChannels) / 1_000_000L
+            val speedFactor = spec.effects.bakeSpeed.coerceIn(0.5f, 2.5f)
+            val pitchFactor = spec.effects.bakePitch.coerceIn(0.5f, 2.0f)
+            var totalExpectedSamples = ((rangeUs * outSampleRate * outChannels) / (1_000_000L * speedFactor)).toLong()
 
             fos = FileOutputStream(tempFile)
             fos.write(ByteArray(44)) // 44-byte placeholder
@@ -127,6 +129,18 @@ class WavEngine : AudioEngine {
             val bufferInfo = MediaCodec.BufferInfo()
             val gainEnvelope = LoudnessNormalizer.SmoothedGainEnvelope()
             val noiseGateState = PcmDspProcessor.NoiseGateState()
+            var eqChain: PcmDspProcessor.BiquadEqFilterChain? = if (spec.effects.hasBakedEq()) {
+                PcmDspProcessor.BiquadEqFilterChain(
+                    sampleRate = outSampleRate,
+                    bandLevelsDb = spec.effects.eqBands,
+                    bassBoostStrength = spec.effects.bassBoostStrength,
+                    vocalEnhancer = spec.effects.vocalEnhancer
+                )
+            } else null
+            val timeStretchRatio = speedFactor / pitchFactor
+            var timeStretchState: PcmDspProcessor.TimeStretchState? = if (kotlin.math.abs(timeStretchRatio - 1.0f) >= 0.01f) {
+                PcmDspProcessor.TimeStretchState(outSampleRate, outChannels, timeStretchRatio)
+            } else null
             var isEOS = false
             var inputEOS = false
             var totalPcmBytes = 0L
@@ -173,8 +187,19 @@ class WavEngine : AudioEngine {
                     }
                     outChannels = (spec.channels ?: channels).coerceIn(1, 2)
                     outSampleRate = (spec.sampleRateHz?.takeIf { it > 0 } ?: sampleRate).coerceIn(8000, 192000)
-                    totalExpectedSamples = (rangeUs * outSampleRate * outChannels) / 1_000_000L
+                    totalExpectedSamples = ((rangeUs * outSampleRate * outChannels) / (1_000_000L * speedFactor)).toLong()
                     samplesPerBlock = max(1000, (outSampleRate * outChannels / 10))
+                    if (spec.effects.hasBakedEq()) {
+                        eqChain = PcmDspProcessor.BiquadEqFilterChain(
+                            sampleRate = outSampleRate,
+                            bandLevelsDb = spec.effects.eqBands,
+                            bassBoostStrength = spec.effects.bassBoostStrength,
+                            vocalEnhancer = spec.effects.vocalEnhancer
+                        )
+                    }
+                    if (kotlin.math.abs(timeStretchRatio - 1.0f) >= 0.01f) {
+                        timeStretchState = PcmDspProcessor.TimeStretchState(outSampleRate, outChannels, timeStretchRatio)
+                    }
                     outIndex = decoder.dequeueOutputBuffer(bufferInfo, 0L)
                 }
                 while (outIndex >= 0) {
@@ -209,42 +234,55 @@ class WavEngine : AudioEngine {
                                 outRate = outSampleRate
                             )
                         }
-
-                        val effectiveGain = if (spec.effects.normalizeLoudness) {
-                            val shortBuf = ByteBuffer.wrap(chunk).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
-                            val samples = ShortArray(shortBuf.limit())
-                            shortBuf.get(samples)
-                            gainEnvelope.nextGain(samples) * spec.effects.gainMultiplier
-                        } else {
-                            spec.effects.gainMultiplier
-                        }
-
-                        if (effectiveGain != 1.0f || spec.effects.fadeInMs > 0 || spec.effects.fadeOutMs > 0) {
-                            applyGainAndFade(
-                                chunk = chunk,
-                                startSample = processedSamples,
-                                totalSamples = totalExpectedSamples,
+                        if (spec.effects.hasBakedSpeedOrPitch()) {
+                            chunk = PcmDspProcessor.processSpeedAndPitch(
+                                pcmBytes = chunk,
                                 sampleRate = outSampleRate,
                                 channels = outChannels,
-                                gain = effectiveGain,
-                                fadeInMs = spec.effects.fadeInMs,
-                                fadeOutMs = spec.effects.fadeOutMs
+                                speedFactor = speedFactor,
+                                pitchFactor = pitchFactor,
+                                timeStretchState = timeStretchState
                             )
                         }
+                        if (chunk.isNotEmpty()) {
+                            eqChain?.processInPlace(chunk, outChannels)
 
-                        fos.write(chunk)
-                        totalPcmBytes += chunk.size
-                        processedSamples += (chunk.size / 2)
+                            val effectiveGain = if (spec.effects.normalizeLoudness) {
+                                val shortBuf = ByteBuffer.wrap(chunk).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+                                val samples = ShortArray(shortBuf.limit())
+                                shortBuf.get(samples)
+                                gainEnvelope.nextGain(samples) * spec.effects.gainMultiplier
+                            } else {
+                                spec.effects.gainMultiplier
+                            }
 
-                        val shortBuffer = ByteBuffer.wrap(chunk).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
-                        while (shortBuffer.hasRemaining()) {
-                            val s = abs(shortBuffer.get().toInt())
-                            if (s > currentBlockMax) currentBlockMax = s
-                            sampleCountInBlock++
-                            if (sampleCountInBlock >= samplesPerBlock) {
-                                peakSamples.add((currentBlockMax / 32768f).coerceIn(0.05f, 1.0f))
-                                currentBlockMax = 0
-                                sampleCountInBlock = 0
+                            if (effectiveGain != 1.0f || spec.effects.fadeInMs > 0 || spec.effects.fadeOutMs > 0) {
+                                applyGainAndFade(
+                                    chunk = chunk,
+                                    startSample = processedSamples,
+                                    totalSamples = totalExpectedSamples,
+                                    sampleRate = outSampleRate,
+                                    channels = outChannels,
+                                    gain = effectiveGain,
+                                    fadeInMs = spec.effects.fadeInMs,
+                                    fadeOutMs = spec.effects.fadeOutMs
+                                )
+                            }
+
+                            fos.write(chunk)
+                            totalPcmBytes += chunk.size
+                            processedSamples += (chunk.size / 2)
+
+                            val shortBuffer = ByteBuffer.wrap(chunk).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+                            while (shortBuffer.hasRemaining()) {
+                                val s = abs(shortBuffer.get().toInt())
+                                if (s > currentBlockMax) currentBlockMax = s
+                                sampleCountInBlock++
+                                if (sampleCountInBlock >= samplesPerBlock) {
+                                    peakSamples.add((currentBlockMax / 32768f).coerceIn(0.05f, 1.0f))
+                                    currentBlockMax = 0
+                                    sampleCountInBlock = 0
+                                }
                             }
                         }
                     }
@@ -252,6 +290,13 @@ class WavEngine : AudioEngine {
                     decoder.releaseOutputBuffer(outIndex, false)
                     outIndex = decoder.dequeueOutputBuffer(bufferInfo, 0L)
                 }
+            }
+
+            val tailChunk = timeStretchState?.flush() ?: ByteArray(0)
+            if (tailChunk.isNotEmpty()) {
+                eqChain?.processInPlace(tailChunk, outChannels)
+                fos.write(tailChunk)
+                totalPcmBytes += tailChunk.size
             }
 
             fos.flush()

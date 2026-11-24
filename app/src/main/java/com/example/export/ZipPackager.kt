@@ -15,10 +15,10 @@ import java.util.zip.ZipOutputStream
 
 object ZipPackager {
 
-    suspend fun createBundle(context: Context, record: AudioEntity): Result<Uri> = withContext(Dispatchers.IO) {
+    suspend fun createBundleFile(context: Context, record: AudioEntity): Result<File> = withContext(Dispatchers.IO) {
         runCatching {
             val exportDir = File(context.cacheDir, "bundles").apply { if (!exists()) mkdirs() }
-            val cleanName = record.title.replace(Regex("""[^\w.-]"""), "_")
+            val cleanName = record.title.replace(Regex("""[^\w.-]"""), "_").ifBlank { "audio_bundle" }
             val zipFile = File(exportDir, "${cleanName}_bundle.zip")
 
             ZipOutputStream(FileOutputStream(zipFile)).use { zos ->
@@ -46,6 +46,7 @@ object ZipPackager {
                     appendLine("Artist: ${record.artist}")
                     appendLine("Album: ${record.album}")
                     appendLine("Genre: ${record.genre}")
+                    if (record.collectionName.isNotBlank()) appendLine("Collection: ${record.collectionName}")
                     appendLine("Format: ${record.format.uppercase()}")
                     appendLine("Bitrate: ${record.bitrateKbps} kbps")
                     appendLine("Sample Rate: ${record.sampleRateHz} Hz")
@@ -58,9 +59,14 @@ object ZipPackager {
                 zos.closeEntry()
             }
 
-            FileProvider.getUriForFile(context, "${context.packageName}.provider", zipFile)
+            zipFile
         }
     }
+
+    suspend fun createBundle(context: Context, record: AudioEntity): Result<Uri> =
+        createBundleFile(context, record).map { zipFile ->
+            FileProvider.getUriForFile(context, "${context.packageName}.provider", zipFile)
+        }
 
     suspend fun createBatchBundle(context: Context, records: List<AudioEntity>): Result<Uri> = withContext(Dispatchers.IO) {
         runCatching {

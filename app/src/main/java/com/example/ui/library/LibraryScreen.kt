@@ -30,14 +30,17 @@ import androidx.compose.material.icons.filled.CallMerge
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.DropdownMenu
@@ -46,6 +49,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -112,17 +116,20 @@ fun LibraryScreen(
     onCleanDuplicates: () -> Unit = {},
     onBatchShareZip: (Set<Long>) -> Unit = {},
     onBatchMerge: (Set<Long>) -> Unit = {},
+    onBatchTagAndCollection: (ids: Set<Long>, collectionName: String, artist: String, album: String, genre: String) -> Unit = { _, _, _, _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val c = Studio.colors
     var searchQuery by remember { mutableStateOf("") }
     var selectedFilter by remember { mutableStateOf(LibraryFilter.ALL) }
     var selectedFormatFilter by remember { mutableStateOf<String?>(null) }
+    var selectedCollectionFilter by remember { mutableStateOf<String?>(null) }
     var sortOrder by remember { mutableStateOf(LibrarySortOrder.NEWEST) }
     var showSortMenu by remember { mutableStateOf(false) }
 
     var isSelectionMode by remember { mutableStateOf(false) }
     var selectedIds by remember { mutableStateOf(setOf<Long>()) }
+    var showBatchTagDialog by remember { mutableStateOf(false) }
 
     val duplicateGroups = remember(records) {
         DuplicateDetector.findDuplicates(records)
@@ -136,6 +143,9 @@ fun LibraryScreen(
 
     val availableFormats = remember(records) {
         records.map { it.format.uppercase() }.distinct().sorted()
+    }
+    val availableCollections = remember(records) {
+        records.map { it.collectionName.trim() }.filter { it.isNotEmpty() }.distinct().sorted()
     }
 
     val filterCounts = remember(records, duplicateIds) {
@@ -152,6 +162,7 @@ fun LibraryScreen(
         searchQuery,
         selectedFilter,
         selectedFormatFilter,
+        selectedCollectionFilter,
         sortOrder,
         duplicateIds
     ) {
@@ -159,6 +170,7 @@ fun LibraryScreen(
             val matchesQuery = searchQuery.isBlank() ||
                 record.title.contains(searchQuery, ignoreCase = true) ||
                 record.artist.contains(searchQuery, ignoreCase = true) ||
+                record.collectionName.contains(searchQuery, ignoreCase = true) ||
                 record.outputFileName.contains(searchQuery, ignoreCase = true)
 
             val matchesFilter = when (selectedFilter) {
@@ -171,7 +183,10 @@ fun LibraryScreen(
             val matchesFormat = selectedFormatFilter == null ||
                 record.format.equals(selectedFormatFilter, ignoreCase = true)
 
-            matchesQuery && matchesFilter && matchesFormat
+            val matchesCollection = selectedCollectionFilter == null ||
+                record.collectionName.equals(selectedCollectionFilter, ignoreCase = true)
+
+            matchesQuery && matchesFilter && matchesFormat && matchesCollection
         }
 
         when (sortOrder) {
@@ -299,13 +314,28 @@ fun LibraryScreen(
                 StudioFilterChip(
                     label = filter.label,
                     count = filterCounts[filter] ?: 0,
-                    selected = selectedFilter == filter && selectedFormatFilter == null,
+                    selected = selectedFilter == filter && selectedFormatFilter == null && selectedCollectionFilter == null,
                     onClick = {
                         selectedFilter = filter
                         selectedFormatFilter = null
+                        selectedCollectionFilter = null
                     },
                     modifier = Modifier.testTag("filter_${filter.name.lowercase()}")
                 )
+            }
+            if (availableCollections.isNotEmpty()) {
+                items(availableCollections, key = { "col_$it" }) { colName ->
+                    val colCount = records.count { it.collectionName.equals(colName, ignoreCase = true) }
+                    StudioFilterChip(
+                        label = colName,
+                        count = colCount,
+                        selected = selectedCollectionFilter == colName,
+                        onClick = {
+                            selectedCollectionFilter = if (selectedCollectionFilter == colName) null else colName
+                        },
+                        modifier = Modifier.testTag("filter_collection_$colName")
+                    )
+                }
             }
             if (availableFormats.size > 1) {
                 items(availableFormats, key = { "fmt_$it" }) { fmt ->
@@ -391,6 +421,17 @@ fun LibraryScreen(
                                 imageVector = Icons.Default.CallMerge,
                                 contentDescription = "Merge selected tracks",
                                 tint = if (selectedIds.size >= 2) c.accent else c.labelTertiary
+                            )
+                        }
+                        IconButton(
+                            onClick = { showBatchTagDialog = true },
+                            enabled = selectedIds.isNotEmpty(),
+                            modifier = Modifier.testTag("batch_tag_collection_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.CreateNewFolder,
+                                contentDescription = "Move to collection or batch edit tags",
+                                tint = if (selectedIds.isNotEmpty()) c.accent else c.labelTertiary
                             )
                         }
                         IconButton(
@@ -553,6 +594,7 @@ fun LibraryScreen(
                                 searchQuery = ""
                                 selectedFilter = LibraryFilter.ALL
                                 selectedFormatFilter = null
+                                selectedCollectionFilter = null
                             }
                         )
                     }
@@ -683,6 +725,26 @@ fun LibraryScreen(
                                             style = StudioType.mono,
                                             color = c.labelSecondary
                                         )
+                                        if (record.collectionName.isNotBlank()) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Folder,
+                                                    contentDescription = null,
+                                                    tint = c.accent,
+                                                    modifier = Modifier.size(11.dp)
+                                                )
+                                                Text(
+                                                    text = record.collectionName,
+                                                    style = StudioType.caption,
+                                                    color = c.accent,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
                                     }
                                 }
 
@@ -750,4 +812,114 @@ fun LibraryScreen(
             }
         }
     }
+
+    if (showBatchTagDialog && selectedIds.isNotEmpty()) {
+        BatchCollectionTagDialog(
+            selectedCount = selectedIds.size,
+            existingCollections = availableCollections,
+            onConfirm = { collectionName, artist, album, genre ->
+                onBatchTagAndCollection(selectedIds, collectionName, artist, album, genre)
+                showBatchTagDialog = false
+                isSelectionMode = false
+                selectedIds = emptySet()
+            },
+            onDismiss = { showBatchTagDialog = false }
+        )
+    }
+}
+
+@Composable
+private fun BatchCollectionTagDialog(
+    selectedCount: Int,
+    existingCollections: List<String>,
+    onConfirm: (collectionName: String, artist: String, album: String, genre: String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val c = Studio.colors
+    var collectionName by remember { mutableStateOf("") }
+    var artist by remember { mutableStateOf("") }
+    var album by remember { mutableStateOf("") }
+    var genre by remember { mutableStateOf("") }
+    val fieldColors = studioTextFieldColors()
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = c.surfaceElevated,
+        shape = Studio.cardShape,
+        title = {
+            Text(
+                text = "Collection & Tags ($selectedCount tracks)",
+                style = StudioType.title,
+                color = c.label
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Leave any field blank to keep existing values.",
+                    style = StudioType.footnote,
+                    color = c.labelSecondary
+                )
+                OutlinedTextField(
+                    value = collectionName,
+                    onValueChange = { collectionName = it },
+                    label = { Text("Collection / Folder Name") },
+                    placeholder = { Text("e.g. Podcasts, Lectures, Demos") },
+                    singleLine = true,
+                    colors = fieldColors,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (existingCollections.isNotEmpty()) {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(existingCollections, key = { it }) { existing ->
+                            StudioFilterChip(
+                                label = existing,
+                                selected = collectionName == existing,
+                                onClick = { collectionName = existing }
+                            )
+                        }
+                    }
+                }
+                OutlinedTextField(
+                    value = artist,
+                    onValueChange = { artist = it },
+                    label = { Text("Artist (optional)") },
+                    singleLine = true,
+                    colors = fieldColors,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = album,
+                        onValueChange = { album = it },
+                        label = { Text("Album") },
+                        singleLine = true,
+                        colors = fieldColors,
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = genre,
+                        onValueChange = { genre = it },
+                        label = { Text("Genre") },
+                        singleLine = true,
+                        colors = fieldColors,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onConfirm(collectionName, artist, album, genre) },
+                modifier = Modifier.testTag("batch_tag_apply_button")
+            ) {
+                Text("Apply", style = StudioType.headline, color = c.accent)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel", style = StudioType.subhead, color = c.labelSecondary)
+            }
+        }
+    )
 }

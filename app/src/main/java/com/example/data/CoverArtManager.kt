@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.util.LruCache
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -17,6 +18,10 @@ object CoverArtManager {
 
     private const val COVERS_DIR = "covers"
     private const val MAX_DIM_PX = 512
+
+    private val sessionBitmapCache = object : LruCache<String, Bitmap>(8 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: Bitmap): Int = value.allocationByteCount.coerceAtLeast(1)
+    }
 
     fun extractVideoThumbnail(
         context: Context,
@@ -77,6 +82,7 @@ object CoverArtManager {
 
     fun deleteCoverIfInternal(context: Context, uriString: String?) {
         if (uriString.isNullOrBlank()) return
+        sessionBitmapCache.remove(uriString)
         try {
             val uri = Uri.parse(uriString)
             if (uri.scheme == "file") {
@@ -92,14 +98,22 @@ object CoverArtManager {
 
     fun loadBitmapForSession(context: Context, uriString: String?): Bitmap? {
         if (uriString.isNullOrBlank()) return null
+        sessionBitmapCache.get(uriString)?.let { cached ->
+            if (!cached.isRecycled) return cached
+            sessionBitmapCache.remove(uriString)
+        }
         return try {
             val uri = Uri.parse(uriString)
-            if (uri.scheme == "file") {
+            val decoded = if (uri.scheme == "file") {
                 val path = uri.path ?: return null
                 BitmapFactory.decodeFile(path)
             } else {
                 context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
             }
+            if (decoded != null) {
+                sessionBitmapCache.put(uriString, decoded)
+            }
+            decoded
         } catch (_: Exception) {
             null
         }

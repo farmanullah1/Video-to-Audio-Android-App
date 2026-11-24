@@ -44,8 +44,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Snackbar
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -67,6 +69,8 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.AudioEntity
 import com.example.data.AudioRepository
+import com.example.dsp.ChapterMarker
+import com.example.dsp.SilenceDetector
 import com.example.ui.components.AlbumCoverArt
 import com.example.ui.components.EqualizerSheet
 import com.example.ui.components.FloatingTabBar
@@ -109,9 +113,19 @@ fun StudioApp(
     var pendingImportState by remember { mutableStateOf<Pair<Long, TextImportTarget>?>(null) }
     var pendingExportContent by remember { mutableStateOf("") }
 
-    LaunchedEffect(uiState.toastMessage) {
+    LaunchedEffect(uiState.toastId, uiState.toastMessage) {
         uiState.toastMessage?.let { msg ->
-            snackbarHostState.showSnackbar(msg)
+            val result = snackbarHostState.showSnackbar(
+                message = msg,
+                actionLabel = if (uiState.toastCanUndo) "Undo" else null,
+                withDismissAction = uiState.toastCanUndo,
+                duration = if (uiState.toastCanUndo) SnackbarDuration.Long else SnackbarDuration.Short
+            )
+            if (result == SnackbarResult.ActionPerformed && uiState.toastCanUndo) {
+                viewModel.undoLastAction()
+            } else {
+                viewModel.finalizePendingUndo()
+            }
             viewModel.clearToast()
         }
     }
@@ -188,6 +202,17 @@ fun StudioApp(
         }
     )
 
+    val exportCueLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/plain"),
+        onResult = { uri ->
+            val content = pendingExportContent
+            pendingExportContent = ""
+            if (uri != null && content.isNotBlank()) {
+                viewModel.exportTextToUri(content, uri, "CUE chapter sheet")
+            }
+        }
+    )
+
     val launchDetailCallbacks: (AudioEntity) -> DetailActions = { record ->
         DetailActions(
             onImportText = { target ->
@@ -203,6 +228,21 @@ fun StudioApp(
                 pendingExportContent = transcript
                 val safeTitle = record.title.replace(Regex("""[^\w.-]"""), "_").ifBlank { "transcript" }
                 exportSrtLauncher.launch("$safeTitle.srt")
+            },
+            onExportChaptersCue = { markers ->
+                pendingExportContent = SilenceDetector.chaptersToCueSheet(
+                    title = record.title,
+                    fileName = record.outputFileName,
+                    formatExt = record.format,
+                    markers = markers
+                )
+                val safeTitle = record.title.replace(Regex("""[^\w.-]"""), "_").ifBlank { "chapters" }
+                exportCueLauncher.launch("$safeTitle.cue")
+            },
+            onExportChaptersSrt = { markers ->
+                pendingExportContent = SilenceDetector.chaptersToSrt(markers)
+                val safeTitle = record.title.replace(Regex("""[^\w.-]"""), "_").ifBlank { "chapters" }
+                exportSrtLauncher.launch("${safeTitle}_chapters.srt")
             }
         )
     }
@@ -352,6 +392,9 @@ fun StudioApp(
                                         (isCurrentPlaying && uiState.currentPositionMs > 3000L)
                                     val canNext = (queueIdx in 0 until queueIds.lastIndex) ||
                                         (uiState.repeatMode == RepeatMode.ALL && queueIds.size > 1)
+                                    val hasActiveFx = kotlin.math.abs(uiState.playbackSpeed - 1.0f) > 0.01f ||
+                                        kotlin.math.abs(uiState.playbackPitch - 1.0f) > 0.01f ||
+                                        (uiState.equalizerState.isEnabled && (uiState.equalizerState.bandLevels.any { it != 0 } || uiState.equalizerState.bassBoostStrength > 0 || uiState.equalizerState.vocalEnhancer))
                                     AudioDetailScreen(
                                         record = record,
                                         isPlaying = isCurrentPlaying && uiState.isPlaying,
@@ -369,6 +412,11 @@ fun StudioApp(
                                         isShuffleEnabled = uiState.isShuffleEnabled,
                                         repeatMode = uiState.repeatMode,
                                         isTrimPreviewPlaying = isCurrentPlaying && uiState.trimPreviewActive && uiState.isPlaying,
+                                        abLoopStartMs = if (isCurrentPlaying) uiState.abLoopStartMs else null,
+                                        abLoopEndMs = if (isCurrentPlaying) uiState.abLoopEndMs else null,
+                                        isAbLoopEnabled = isCurrentPlaying && uiState.isAbLoopEnabled,
+                                        manualSplitMarkersMs = uiState.manualSplitMarkersMs[record.id].orEmpty(),
+                                        hasActiveFx = hasActiveFx,
                                         onTogglePlay = { viewModel.togglePlayRecord(record) },
                                         onSeek = { viewModel.seekPlayback(it) },
                                         onSkip = { viewModel.skipPlayback(it) },
@@ -378,6 +426,18 @@ fun StudioApp(
                                         onToggleShuffle = { viewModel.toggleShuffle() },
                                         onCycleRepeat = { viewModel.cycleRepeatMode() },
                                         onOpenQueue = { viewModel.setQueueSheetVisible(true) },
+                                        onSetAbLoopStart = { viewModel.setAbLoopStart() },
+                                        onSetAbLoopEnd = { viewModel.setAbLoopEnd() },
+                                        onToggleAbLoop = { viewModel.toggleAbLoop() },
+                                        onClearAbLoop = { viewModel.clearAbLoop() },
+                                        onAddSplitMarker = { pos -> viewModel.addSplitMarker(record.id, pos, record.durationMs) },
+                                        onRemoveSplitMarker = { pos -> viewModel.removeSplitMarker(record.id, pos) },
+                                        onClearSplitMarkers = { viewModel.clearSplitMarkers(record.id) },
+                                        onSplitChapters = { chapters -> viewModel.splitTrackIntoChapters(record, chapters) },
+                                        onExportChaptersCue = textActions.onExportChaptersCue,
+                                        onExportChaptersSrt = textActions.onExportChaptersSrt,
+                                        onGenerateSpeechCues = { viewModel.generateSpeechCues(record) },
+                                        onBakePlaybackEffects = { viewModel.bakePlaybackEffects(record) },
                                         onToggleTrimPreview = { start, end -> viewModel.toggleTrimPreview(record, start, end) },
                                         onUpdateCoverArt = { uri -> viewModel.updateCoverArt(record.id, uri) },
                                         onSpeedChange = { viewModel.setPlaybackSpeed(it) },
@@ -386,8 +446,8 @@ fun StudioApp(
                                         onTrimAndSave = { start, end -> viewModel.trimAndSaveRecord(record, start, end) },
                                         onUpdateTranscript = { viewModel.updateTranscript(record.id, it) },
                                         onUpdateLyrics = { viewModel.updateLyrics(record.id, it) },
-                                        onUpdateMetadata = { title, artist, album, genre ->
-                                            viewModel.updateMetadata(record.id, title, artist, album, genre)
+                                        onUpdateMetadata = { title, artist, album, genre, collectionName ->
+                                            viewModel.updateMetadata(record.id, title, artist, album, genre, collectionName)
                                         },
                                         onOpenEqualizer = { viewModel.setEqualizerSheetVisible(true) },
                                         onOpenSleepTimer = { viewModel.setSleepTimerDialogVisible(true) },
@@ -477,7 +537,7 @@ fun StudioApp(
                                                 }
                                             },
                                             onExportToMusic = { viewModel.exportToMusic(it) },
-                                            onDelete = { viewModel.requestConfirmation(ConfirmationAction.DeleteRecord(it)) },
+                                            onDelete = { viewModel.deleteRecordWithUndo(it) },
                                             onBatchFavorite = { ids, fav -> viewModel.batchSetFavorite(ids, fav) },
                                             onBatchExportToMusic = { ids -> viewModel.batchExportToMusic(ids) },
                                             onBatchDelete = { ids -> viewModel.requestConfirmation(ConfirmationAction.BatchDelete(ids)) },
@@ -491,6 +551,9 @@ fun StudioApp(
                                                 }
                                             },
                                             onBatchMerge = { ids -> viewModel.openMergeSheetForLibrary(ids) },
+                                            onBatchTagAndCollection = { ids, col, artist, album, genre ->
+                                                viewModel.batchUpdateCollectionAndTags(ids, col, artist, album, genre)
+                                            },
                                             modifier = Modifier.weight(0.45f)
                                         )
 
@@ -513,6 +576,9 @@ fun StudioApp(
                                                     (isCurrentPlaying && uiState.currentPositionMs > 3000L)
                                                 val canNext = (queueIdx in 0 until queueIds.lastIndex) ||
                                                     (uiState.repeatMode == RepeatMode.ALL && queueIds.size > 1)
+                                                val hasActiveFx = kotlin.math.abs(uiState.playbackSpeed - 1.0f) > 0.01f ||
+                                                    kotlin.math.abs(uiState.playbackPitch - 1.0f) > 0.01f ||
+                                                    (uiState.equalizerState.isEnabled && (uiState.equalizerState.bandLevels.any { it != 0 } || uiState.equalizerState.bassBoostStrength > 0 || uiState.equalizerState.vocalEnhancer))
                                                 AudioDetailScreen(
                                                     record = activeDetail,
                                                     isPlaying = isCurrentPlaying && uiState.isPlaying,
@@ -530,6 +596,11 @@ fun StudioApp(
                                                     isShuffleEnabled = uiState.isShuffleEnabled,
                                                     repeatMode = uiState.repeatMode,
                                                     isTrimPreviewPlaying = isCurrentPlaying && uiState.trimPreviewActive && uiState.isPlaying,
+                                                    abLoopStartMs = if (isCurrentPlaying) uiState.abLoopStartMs else null,
+                                                    abLoopEndMs = if (isCurrentPlaying) uiState.abLoopEndMs else null,
+                                                    isAbLoopEnabled = isCurrentPlaying && uiState.isAbLoopEnabled,
+                                                    manualSplitMarkersMs = uiState.manualSplitMarkersMs[activeDetail.id].orEmpty(),
+                                                    hasActiveFx = hasActiveFx,
                                                     onTogglePlay = { viewModel.togglePlayRecord(activeDetail) },
                                                     onSeek = { viewModel.seekPlayback(it) },
                                                     onSkip = { viewModel.skipPlayback(it) },
@@ -539,6 +610,18 @@ fun StudioApp(
                                                     onToggleShuffle = { viewModel.toggleShuffle() },
                                                     onCycleRepeat = { viewModel.cycleRepeatMode() },
                                                     onOpenQueue = { viewModel.setQueueSheetVisible(true) },
+                                                    onSetAbLoopStart = { viewModel.setAbLoopStart() },
+                                                    onSetAbLoopEnd = { viewModel.setAbLoopEnd() },
+                                                    onToggleAbLoop = { viewModel.toggleAbLoop() },
+                                                    onClearAbLoop = { viewModel.clearAbLoop() },
+                                                    onAddSplitMarker = { pos -> viewModel.addSplitMarker(activeDetail.id, pos, activeDetail.durationMs) },
+                                                    onRemoveSplitMarker = { pos -> viewModel.removeSplitMarker(activeDetail.id, pos) },
+                                                    onClearSplitMarkers = { viewModel.clearSplitMarkers(activeDetail.id) },
+                                                    onSplitChapters = { chapters -> viewModel.splitTrackIntoChapters(activeDetail, chapters) },
+                                                    onExportChaptersCue = textActions.onExportChaptersCue,
+                                                    onExportChaptersSrt = textActions.onExportChaptersSrt,
+                                                    onGenerateSpeechCues = { viewModel.generateSpeechCues(activeDetail) },
+                                                    onBakePlaybackEffects = { viewModel.bakePlaybackEffects(activeDetail) },
                                                     onToggleTrimPreview = { start, end -> viewModel.toggleTrimPreview(activeDetail, start, end) },
                                                     onUpdateCoverArt = { uri -> viewModel.updateCoverArt(activeDetail.id, uri) },
                                                     onSpeedChange = { viewModel.setPlaybackSpeed(it) },
@@ -547,8 +630,8 @@ fun StudioApp(
                                                     onTrimAndSave = { start, end -> viewModel.trimAndSaveRecord(activeDetail, start, end) },
                                                     onUpdateTranscript = { viewModel.updateTranscript(activeDetail.id, it) },
                                                     onUpdateLyrics = { viewModel.updateLyrics(activeDetail.id, it) },
-                                                    onUpdateMetadata = { title, artist, album, genre ->
-                                                        viewModel.updateMetadata(activeDetail.id, title, artist, album, genre)
+                                                    onUpdateMetadata = { title, artist, album, genre, collectionName ->
+                                                        viewModel.updateMetadata(activeDetail.id, title, artist, album, genre, collectionName)
                                                     },
                                                     onOpenEqualizer = { viewModel.setEqualizerSheetVisible(true) },
                                                     onOpenSleepTimer = { viewModel.setSleepTimerDialogVisible(true) },
@@ -604,7 +687,7 @@ fun StudioApp(
                                             }
                                         },
                                         onExportToMusic = { viewModel.exportToMusic(it) },
-                                        onDelete = { viewModel.requestConfirmation(ConfirmationAction.DeleteRecord(it)) },
+                                        onDelete = { viewModel.deleteRecordWithUndo(it) },
                                         onBatchFavorite = { ids, fav -> viewModel.batchSetFavorite(ids, fav) },
                                         onBatchExportToMusic = { ids -> viewModel.batchExportToMusic(ids) },
                                         onBatchDelete = { ids -> viewModel.requestConfirmation(ConfirmationAction.BatchDelete(ids)) },
@@ -617,7 +700,10 @@ fun StudioApp(
                                                 }
                                             }
                                         },
-                                        onBatchMerge = { ids -> viewModel.openMergeSheetForLibrary(ids) }
+                                        onBatchMerge = { ids -> viewModel.openMergeSheetForLibrary(ids) },
+                                        onBatchTagAndCollection = { ids, col, artist, album, genre ->
+                                            viewModel.batchUpdateCollectionAndTags(ids, col, artist, album, genre)
+                                        }
                                     )
                                 }
 
@@ -800,7 +886,9 @@ fun StudioApp(
 private data class DetailActions(
     val onImportText: (TextImportTarget) -> Unit,
     val onExportLyrics: (String) -> Unit,
-    val onExportTranscript: (String) -> Unit
+    val onExportTranscript: (String) -> Unit,
+    val onExportChaptersCue: (List<ChapterMarker>) -> Unit,
+    val onExportChaptersSrt: (List<ChapterMarker>) -> Unit
 )
 
 @Composable

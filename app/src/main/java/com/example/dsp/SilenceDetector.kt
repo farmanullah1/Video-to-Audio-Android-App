@@ -274,4 +274,120 @@ object SilenceDetector {
 
         return dbList
     }
+
+    /**
+     * Scans decoded PCM RMS windows and groups active non-silent speech bursts into
+     * sequential [TranscriptSegment] SRT entries for quick speech cue timing offline.
+     */
+    suspend fun detectSpeechCues(
+        file: File,
+        totalDurationMs: Long,
+        speechThresholdDb: Double = -34.0,
+        minBridgeSilenceMs: Long = 450L,
+        minSegmentMs: Long = 350L
+    ): List<com.example.text.TranscriptSegment> = withContext(Dispatchers.IO) {
+        if (!file.exists() || totalDurationMs <= 0L) return@withContext emptyList()
+        val windowLevelsDb = runCatching {
+            if (file.extension.equals("wav", ignoreCase = true)) {
+                scanWavRmsWindows(file)
+            } else {
+                scanCodecRmsWindows(file)
+            }
+        }.getOrDefault(emptyList())
+        if (windowLevelsDb.isEmpty()) return@withContext emptyList()
+
+        val windowMs = 100L
+        val bridgeWindows = (minBridgeSilenceMs / windowMs).toInt().coerceAtLeast(1)
+
+        // Collect raw active runs, bridging brief silent dips
+        val segments = mutableListOf<com.example.text.TranscriptSegment>()
+        var activeStartIdx = -1
+        var silentDipCount = 0
+        var lastActiveIdx = -1
+
+        for (i in windowLevelsDb.indices) {
+            val isSpeech = windowLevelsDb[i] >= speechThresholdDb
+            if (isSpeech) {
+                if (activeStartIdx == -1) activeStartIdx = i
+                lastActiveIdx = i
+                silentDipCount = 0
+            } else if (activeStartIdx != -1) {
+                silentDipCount++
+                if (silentDipCount >= bridgeWindows) {
+                    val startMs = (activeStartIdx * windowMs).coerceIn(0L, totalDurationMs)
+                    val endMs = (((lastActiveIdx + 1) * windowMs) + 100L).coerceIn(startMs, totalDurationMs)
+                    if (endMs - startMs >= minSegmentMs) {
+                        val idx = segments.size + 1
+                        segments.add(
+                            com.example.text.TranscriptSegment(
+                                id = idx,
+                                startMs = startMs,
+                                endMs = endMs,
+                                text = "[Speech cue #$idx]"
+                            )
+                        )
+                    }
+                    activeStartIdx = -1
+                    silentDipCount = 0
+                    lastActiveIdx = -1
+                }
+            }
+        }
+        if (activeStartIdx != -1 && lastActiveIdx >= activeStartIdx) {
+            val startMs = (activeStartIdx * windowMs).coerceIn(0L, totalDurationMs)
+            val endMs = (((lastActiveIdx + 1) * windowMs) + 100L).coerceIn(startMs, totalDurationMs)
+            if (endMs - startMs >= minSegmentMs) {
+                val idx = segments.size + 1
+                segments.add(
+                    com.example.text.TranscriptSegment(
+                        id = idx,
+                        startMs = startMs,
+                        endMs = endMs,
+                        text = "[Speech cue #$idx]"
+                    )
+                )
+            }
+        }
+        segments
+    }
+
+    fun chaptersToCueSheet(
+        title: String,
+        fileName: String,
+        formatExt: String,
+        markers: List<ChapterMarker>
+    ): String {
+        val fileType = when (formatExt.lowercase()) {
+            "mp3" -> "MP3"
+            "m4a", "aac", "mp4", "ogg", "flac" -> "BINARY"
+            else -> "WAVE"
+        }
+        val sb = StringBuilder()
+        sb.appendLine("TITLE \"${title.replace("\"", "'")}\"")
+        sb.appendLine("FILE \"${fileName.replace("\"", "'")}\" $fileType")
+        markers.forEachIndexed { idx, marker ->
+            val trackNum = String.format(java.util.Locale.US, "%02d", idx + 1)
+            val totalSeconds = marker.startMs / 1000L
+            val minutes = totalSeconds / 60L
+            val seconds = totalSeconds % 60L
+            val frames = ((marker.startMs % 1000L) * 75L / 1000L).coerceIn(0L, 74L)
+            val cleanTitle = marker.title.replace("\"", "'")
+            sb.appendLine("  TRACK $trackNum AUDIO")
+            sb.appendLine("    TITLE \"$cleanTitle\"")
+            sb.appendLine(String.format(java.util.Locale.US, "    INDEX 01 %02d:%02d:%02d", minutes, seconds, frames))
+        }
+        return sb.toString()
+    }
+
+    fun chaptersToSrt(markers: List<ChapterMarker>): String {
+        val segments = markers.mapIndexed { idx, m ->
+            com.example.text.TranscriptSegment(
+                id = idx + 1,
+                startMs = m.startMs,
+                endMs = m.endMs.coerceAtLeast(m.startMs + 500L),
+                text = m.title
+            )
+        }
+        return com.example.text.SrtCodec.formatSrt(segments)
+    }
 }

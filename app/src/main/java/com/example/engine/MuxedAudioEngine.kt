@@ -218,6 +218,20 @@ class MuxedAudioEngine : AudioEngine {
             val encInfo = MediaCodec.BufferInfo()
             val gainEnvelope = LoudnessNormalizer.SmoothedGainEnvelope()
             val noiseGateState = PcmDspProcessor.NoiseGateState()
+            val speedFactor = spec.effects.bakeSpeed.coerceIn(0.5f, 2.5f)
+            val pitchFactor = spec.effects.bakePitch.coerceIn(0.5f, 2.0f)
+            val timeStretchRatio = speedFactor / pitchFactor
+            var eqChain: PcmDspProcessor.BiquadEqFilterChain? = if (spec.effects.hasBakedEq()) {
+                PcmDspProcessor.BiquadEqFilterChain(
+                    sampleRate = outSampleRate,
+                    bandLevelsDb = spec.effects.eqBands,
+                    bassBoostStrength = spec.effects.bassBoostStrength,
+                    vocalEnhancer = spec.effects.vocalEnhancer
+                )
+            } else null
+            var timeStretchState: PcmDspProcessor.TimeStretchState? = if (kotlin.math.abs(timeStretchRatio - 1.0f) >= 0.01f) {
+                PcmDspProcessor.TimeStretchState(outSampleRate, outChannels, timeStretchRatio)
+            } else null
             var decInputDone = false
             var decOutputDone = false
             var pendingEncoderEos = false
@@ -228,7 +242,7 @@ class MuxedAudioEngine : AudioEngine {
             var currentBlockMax = 0
             var sampleCountInBlock = 0
             var samplesPerBlock = max(1000, (outSampleRate * outChannels / 10))
-            var totalExpectedSamples = (rangeUs * outSampleRate * outChannels) / 1_000_000L
+            var totalExpectedSamples = ((rangeUs * outSampleRate * outChannels) / (1_000_000L * speedFactor)).toLong()
             var processedSamples = 0L
             var encodedFrames = 0L
 
@@ -267,6 +281,69 @@ class MuxedAudioEngine : AudioEngine {
                         activeEncoder.releaseOutputBuffer(encOutIndex, false)
                     }
                     encOutIndex = activeEncoder.dequeueOutputBuffer(encInfo, 0L)
+                }
+            }
+
+            fun feedChunkToEncoder(chunkBytes: ByteArray, sendEosAfter: Boolean) {
+                val activeEncoder = encoder ?: return
+                eqChain?.processInPlace(chunkBytes, outChannels)
+
+                val effectiveGain = if (spec.effects.normalizeLoudness) {
+                    val shortBuffer = ByteBuffer.wrap(chunkBytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+                    val samples = ShortArray(shortBuffer.limit())
+                    shortBuffer.get(samples)
+                    gainEnvelope.nextGain(samples) * spec.effects.gainMultiplier
+                } else {
+                    spec.effects.gainMultiplier
+                }
+
+                if (effectiveGain != 1.0f || spec.effects.fadeInMs > 0 || spec.effects.fadeOutMs > 0) {
+                    applyGainAndFade(
+                        chunk = chunkBytes,
+                        startSample = processedSamples,
+                        totalSamples = totalExpectedSamples,
+                        sampleRate = outSampleRate,
+                        channels = outChannels,
+                        gain = effectiveGain,
+                        fadeInMs = spec.effects.fadeInMs,
+                        fadeOutMs = spec.effects.fadeOutMs
+                    )
+                }
+                processedSamples += (chunkBytes.size / 2)
+
+                val shortBuffer = ByteBuffer.wrap(chunkBytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+                while (shortBuffer.hasRemaining()) {
+                    val s = abs(shortBuffer.get().toInt())
+                    if (s > currentBlockMax) currentBlockMax = s
+                    sampleCountInBlock++
+                    if (sampleCountInBlock >= samplesPerBlock) {
+                        peakSamples.add((currentBlockMax / 32768f).coerceIn(0.05f, 1.0f))
+                        currentBlockMax = 0
+                        sampleCountInBlock = 0
+                    }
+                }
+
+                val bytesPerFrame = (outChannels * 2).coerceAtLeast(2)
+                var offset = 0
+                while (offset < chunkBytes.size) {
+                    val encInIndex = activeEncoder.dequeueInputBuffer(5000L)
+                    if (encInIndex >= 0) {
+                        val encInBuffer = activeEncoder.getInputBuffer(encInIndex)!!
+                        encInBuffer.clear()
+                        val sliceLen = minOf(encInBuffer.capacity(), chunkBytes.size - offset)
+                        encInBuffer.put(chunkBytes, offset, sliceLen)
+                        val isLastSlice = (offset + sliceLen >= chunkBytes.size)
+                        val flags = if (sendEosAfter && isLastSlice) {
+                            encInputEosSent = true
+                            MediaCodec.BUFFER_FLAG_END_OF_STREAM
+                        } else 0
+                        val sliceTimeUs = (encodedFrames * 1_000_000L) / outSampleRate.coerceAtLeast(1)
+                        activeEncoder.queueInputBuffer(encInIndex, 0, sliceLen, sliceTimeUs, flags)
+                        encodedFrames += (sliceLen / bytesPerFrame)
+                        offset += sliceLen
+                    } else {
+                        drainEncoder()
+                    }
                 }
             }
 
@@ -309,14 +386,24 @@ class MuxedAudioEngine : AudioEngine {
                         outChannels = (spec.channels ?: channels).coerceIn(1, 2)
                         outSampleRate = resolveTargetRate(sampleRate)
                         samplesPerBlock = max(1000, (outSampleRate * outChannels / 10))
-                        totalExpectedSamples = (rangeUs * outSampleRate * outChannels) / 1_000_000L
+                        totalExpectedSamples = ((rangeUs * outSampleRate * outChannels) / (1_000_000L * speedFactor)).toLong()
+                        if (spec.effects.hasBakedEq()) {
+                            eqChain = PcmDspProcessor.BiquadEqFilterChain(
+                                sampleRate = outSampleRate,
+                                bandLevelsDb = spec.effects.eqBands,
+                                bassBoostStrength = spec.effects.bassBoostStrength,
+                                vocalEnhancer = spec.effects.vocalEnhancer
+                            )
+                        }
+                        if (kotlin.math.abs(timeStretchRatio - 1.0f) >= 0.01f) {
+                            timeStretchState = PcmDspProcessor.TimeStretchState(outSampleRate, outChannels, timeStretchRatio)
+                        }
                         ensureEncoderReady(sampleRate, outChannels)
                         decOutIndex = decoder.dequeueOutputBuffer(decInfo, 0L)
                     }
 
                     while (decOutIndex >= 0) {
                         ensureEncoderReady(sampleRate, outChannels)
-                        val activeEncoder = encoder!!
                         val decOutBuffer = decoder.getOutputBuffer(decOutIndex)
                         val isEos = (decInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0
                         val isPastStart = decInfo.presentationTimeUs >= startUs || startUs == 0L
@@ -345,69 +432,27 @@ class MuxedAudioEngine : AudioEngine {
                                     outRate = outSampleRate
                                 )
                             }
-
-                            val effectiveGain = if (spec.effects.normalizeLoudness) {
-                                val shortBuffer = ByteBuffer.wrap(chunk).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
-                                val samples = ShortArray(shortBuffer.limit())
-                                shortBuffer.get(samples)
-                                gainEnvelope.nextGain(samples) * spec.effects.gainMultiplier
-                            } else {
-                                spec.effects.gainMultiplier
-                            }
-
-                            if (effectiveGain != 1.0f || spec.effects.fadeInMs > 0 || spec.effects.fadeOutMs > 0) {
-                                applyGainAndFade(
-                                    chunk = chunk,
-                                    startSample = processedSamples,
-                                    totalSamples = totalExpectedSamples,
+                            if (spec.effects.hasBakedSpeedOrPitch()) {
+                                chunk = PcmDspProcessor.processSpeedAndPitch(
+                                    pcmBytes = chunk,
                                     sampleRate = outSampleRate,
                                     channels = outChannels,
-                                    gain = effectiveGain,
-                                    fadeInMs = spec.effects.fadeInMs,
-                                    fadeOutMs = spec.effects.fadeOutMs
+                                    speedFactor = speedFactor,
+                                    pitchFactor = pitchFactor,
+                                    timeStretchState = timeStretchState
                                 )
                             }
-                            processedSamples += (chunk.size / 2)
-
-                            val shortBuffer = ByteBuffer.wrap(chunk).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
-                            while (shortBuffer.hasRemaining()) {
-                                val s = abs(shortBuffer.get().toInt())
-                                if (s > currentBlockMax) currentBlockMax = s
-                                sampleCountInBlock++
-                                if (sampleCountInBlock >= samplesPerBlock) {
-                                    peakSamples.add((currentBlockMax / 32768f).coerceIn(0.05f, 1.0f))
-                                    currentBlockMax = 0
-                                    sampleCountInBlock = 0
-                                }
-                            }
-
-                            val bytesPerFrame = (outChannels * 2).coerceAtLeast(2)
-                            var offset = 0
-                            while (offset < chunk.size) {
-                                val encInIndex = activeEncoder.dequeueInputBuffer(5000L)
-                                if (encInIndex >= 0) {
-                                    val encInBuffer = activeEncoder.getInputBuffer(encInIndex)!!
-                                    encInBuffer.clear()
-                                    val sliceLen = minOf(encInBuffer.capacity(), chunk.size - offset)
-                                    encInBuffer.put(chunk, offset, sliceLen)
-                                    val isLastSlice = (offset + sliceLen >= chunk.size)
-                                    val flags = if (isEos && isLastSlice) {
-                                        encInputEosSent = true
-                                        MediaCodec.BUFFER_FLAG_END_OF_STREAM
-                                    } else 0
-                                    val sliceTimeUs = (encodedFrames * 1_000_000L) / outSampleRate.coerceAtLeast(1)
-                                    activeEncoder.queueInputBuffer(encInIndex, 0, sliceLen, sliceTimeUs, flags)
-                                    encodedFrames += (sliceLen / bytesPerFrame)
-                                    offset += sliceLen
-                                } else {
-                                    drainEncoder()
-                                }
+                            if (chunk.isNotEmpty()) {
+                                feedChunkToEncoder(chunk, sendEosAfter = isEos && timeStretchState == null)
                             }
                         }
 
                         if (isEos) {
                             decOutputDone = true
-                            if (!encInputEosSent) {
+                            val tail = timeStretchState?.flush() ?: ByteArray(0)
+                            if (tail.isNotEmpty()) {
+                                feedChunkToEncoder(tail, sendEosAfter = true)
+                            } else if (!encInputEosSent) {
                                 pendingEncoderEos = true
                             }
                         }

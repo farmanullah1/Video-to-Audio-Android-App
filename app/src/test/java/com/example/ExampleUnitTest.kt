@@ -417,5 +417,192 @@ class ExampleUnitTest {
         )
         assertEquals(2_880_000L, mergedEstimate)
     }
+
+    @Test
+    fun qrCodeEncoder_generatesValidSquareMatrixWithFinderPatterns() {
+        val matrix = com.example.util.QrCodeEncoder.encode("http://192.168.1.42:8080")
+        assertTrue(matrix != null)
+        val grid = matrix!!
+        assertTrue(grid.size >= 25)
+        assertEquals(grid.size, grid[0].size)
+        // Top-left finder pattern: outer ring (0,0) = dark, inner white ring (1,1) = light, center (3,3) = dark
+        assertTrue(grid[0][0])
+        assertTrue(!grid[1][1])
+        assertTrue(grid[3][3])
+        // Top-right finder pattern corner
+        assertTrue(grid[0][grid.size - 1])
+        // Bottom-left finder pattern corner
+        assertTrue(grid[grid.size - 1][0])
+    }
+
+    @Test
+    fun audioTagger_writesWavInfoAndMp3Id3Tags() {
+        val wavFile = File.createTempFile("tagged_wav", ".wav")
+        val mp3File = File.createTempFile("tagged_mp3", ".mp3")
+        try {
+            wavFile.writeBytes(ByteArray(44 + 64))
+            WavWriter.writeWavHeader(wavFile, sampleRate = 44100, channels = 2, pcmDataLength = 64L)
+            val wavOk = com.example.export.AudioTagger.writeTags(
+                file = wavFile,
+                formatExt = "wav",
+                title = "Track Title",
+                artist = "Studio Artist",
+                album = "Session Album",
+                genre = "Jazz",
+                year = "2026",
+                coverBytes = null
+            )
+            assertTrue(wavOk)
+            val wavAscii = String(wavFile.readBytes(), Charsets.US_ASCII)
+            assertTrue(wavAscii.contains("LIST"))
+            assertTrue(wavAscii.contains("INFO"))
+            assertTrue(wavAscii.contains("INAM"))
+            assertTrue(wavAscii.contains("IART"))
+
+            mp3File.writeBytes(ByteArray(128) { 0xFF.toByte() })
+            val fakeJpg = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xD9.toByte())
+            val mp3Ok = com.example.export.AudioTagger.writeTags(
+                file = mp3File,
+                formatExt = "mp3",
+                title = "MP3 Title",
+                artist = "MP3 Artist",
+                album = "MP3 Album",
+                genre = "Electronic",
+                year = "2026",
+                coverBytes = fakeJpg
+            )
+            assertTrue(mp3Ok)
+            val mp3Bytes = mp3File.readBytes()
+            val mp3Ascii = String(mp3Bytes, Charsets.US_ASCII)
+            assertTrue(mp3Ascii.startsWith("ID3"))
+            assertTrue(mp3Ascii.contains("TIT2"))
+            assertTrue(mp3Ascii.contains("TPE1"))
+            assertTrue(mp3Ascii.contains("APIC"))
+        } finally {
+            wavFile.delete()
+            mp3File.delete()
+        }
+    }
+
+    @Test
+    fun audioTagger_writesMp4IlstAndShiftsStcoWhenMoovPrecedesMdat() {
+        fun atom(type: String, payload: ByteArray): ByteArray {
+            val out = ByteArray(8 + payload.size)
+            val lenBytes = java.nio.ByteBuffer.allocate(4).order(java.nio.ByteOrder.BIG_ENDIAN).putInt(out.size).array()
+            System.arraycopy(lenBytes, 0, out, 0, 4)
+            System.arraycopy(type.toByteArray(Charsets.US_ASCII), 0, out, 4, 4)
+            System.arraycopy(payload, 0, out, 8, payload.size)
+            return out
+        }
+
+        val ftyp = atom("ftyp", ByteArray(8))
+        // Build stco FullBox: 4 bytes version/flags + 4 bytes count(1) + 4 bytes offset
+        val initialStcoOffset = 200
+        val stcoPayload = java.nio.ByteBuffer.allocate(12).order(java.nio.ByteOrder.BIG_ENDIAN)
+            .putInt(0)
+            .putInt(1)
+            .putInt(initialStcoOffset)
+            .array()
+        val stco = atom("stco", stcoPayload)
+        val stbl = atom("stbl", stco)
+        val minf = atom("minf", stbl)
+        val mdia = atom("mdia", minf)
+        val trak = atom("trak", mdia)
+        val moov = atom("moov", trak)
+        val mdat = atom("mdat", ByteArray(16))
+
+        val mp4File = File.createTempFile("tagged_m4a", ".m4a")
+        try {
+            mp4File.writeBytes(ftyp + moov + mdat)
+            val fakeJpg = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xD9.toByte())
+            val ok = com.example.export.AudioTagger.writeTags(
+                file = mp4File,
+                formatExt = "m4a",
+                title = "Podcast Ep 1",
+                artist = "Host",
+                album = "Season 2",
+                genre = "Speech",
+                year = "2026",
+                coverBytes = fakeJpg
+            )
+            assertTrue(ok)
+            val outBytes = mp4File.readBytes()
+            val outAscii = String(outBytes, Charsets.ISO_8859_1)
+            assertTrue(outAscii.contains("udta"))
+            assertTrue(outAscii.contains("ilst"))
+            assertTrue(outAscii.contains("covr"))
+
+            // Locate stco in updated bytes and verify offset increased by moov delta
+            val stcoMarkerIdx = outAscii.indexOf("stco")
+            assertTrue(stcoMarkerIdx >= 4)
+            val updatedOffset = java.nio.ByteBuffer
+                .wrap(outBytes, stcoMarkerIdx + 12, 4)
+                .order(java.nio.ByteOrder.BIG_ENDIAN)
+                .int
+            val sizeDelta = outBytes.size - (ftyp.size + moov.size + mdat.size)
+            assertTrue(sizeDelta > 0)
+            assertEquals(initialStcoOffset + sizeDelta, updatedOffset)
+        } finally {
+            mp4File.delete()
+        }
+    }
+
+    @Test
+    fun pcmDspProcessor_biquadEqAndTimeStretchProcessAudio() {
+        val sampleRate = 44100
+        val frames = 2048
+        val inBuf = java.nio.ByteBuffer.allocate(frames * 2).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        for (i in 0 until frames) {
+            val angle = 2.0 * Math.PI * 100.0 * i / sampleRate
+            inBuf.putShort((kotlin.math.sin(angle) * 8000.0).toInt().toShort())
+        }
+        val orig = inBuf.array().copyOf()
+        val eqChain = com.example.dsp.PcmDspProcessor.BiquadEqFilterChain(
+            sampleRate = sampleRate,
+            bandLevelsDb = listOf(6, 0, 0, 4, 0),
+            bassBoostStrength = 500,
+            vocalEnhancer = true
+        )
+        assertTrue(eqChain.isActive)
+        val processed = eqChain.processInPlace(orig.copyOf(), channels = 1)
+        assertEquals(orig.size, processed.size)
+        assertTrue(!orig.contentEquals(processed))
+
+        val stretcher = com.example.dsp.PcmDspProcessor.TimeStretchState(
+            sampleRate = sampleRate,
+            channels = 1,
+            speedFactor = 1.5f
+        )
+        val stretchedMain = stretcher.process(orig)
+        val stretchedTail = stretcher.flush()
+        val totalOutBytes = stretchedMain.size + stretchedTail.size
+        assertTrue(totalOutBytes > 0)
+        assertTrue(totalOutBytes < orig.size)
+    }
+
+    @Test
+    fun silenceDetector_formatsCueSheetAndChapterSrt() {
+        val markers = listOf(
+            com.example.dsp.ChapterMarker(1, 0L, 65_000L, "Intro"),
+            com.example.dsp.ChapterMarker(2, 65_000L, 140_500L, "Deep Dive")
+        )
+        val cue = com.example.dsp.SilenceDetector.chaptersToCueSheet(
+            title = "Weekly Cast",
+            fileName = "weekly.mp3",
+            formatExt = "mp3",
+            markers = markers
+        )
+        assertTrue(cue.contains("TITLE \"Weekly Cast\""))
+        assertTrue(cue.contains("FILE \"weekly.mp3\" MP3"))
+        assertTrue(cue.contains("TRACK 01 AUDIO"))
+        assertTrue(cue.contains("INDEX 01 00:00:00"))
+        assertTrue(cue.contains("TRACK 02 AUDIO"))
+        assertTrue(cue.contains("INDEX 01 01:05:00"))
+
+        val srt = com.example.dsp.SilenceDetector.chaptersToSrt(markers)
+        assertTrue(srt.contains("00:00:00,000 --> 00:01:05,000"))
+        assertTrue(srt.contains("Deep Dive"))
+    }
 }
+
 

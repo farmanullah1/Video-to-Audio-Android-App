@@ -30,9 +30,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Archive
+import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.FastRewind
@@ -41,6 +45,7 @@ import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.FileUpload
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Loop
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -84,6 +89,7 @@ import androidx.compose.ui.unit.dp
 import com.example.data.AudioEntity
 import com.example.data.AudioRepository
 import com.example.domain.OutputFormat
+import com.example.dsp.ChapterMarker
 import com.example.dsp.SilenceDetector
 import com.example.engine.CapabilityProber
 import com.example.text.LrcCodec
@@ -130,7 +136,7 @@ fun AudioDetailScreen(
     onTrimAndSave: (startMs: Long, endMs: Long) -> Unit,
     onUpdateTranscript: (String) -> Unit,
     onUpdateLyrics: (String) -> Unit,
-    onUpdateMetadata: (title: String, artist: String, album: String, genre: String) -> Unit,
+    onUpdateMetadata: (title: String, artist: String, album: String, genre: String, collectionName: String) -> Unit,
     onOpenEqualizer: () -> Unit,
     onOpenSleepTimer: () -> Unit,
     onSetRingtone: () -> Unit,
@@ -161,6 +167,23 @@ fun AudioDetailScreen(
     onToggleShuffle: () -> Unit = {},
     onCycleRepeat: () -> Unit = {},
     onOpenQueue: () -> Unit = {},
+    abLoopStartMs: Long? = null,
+    abLoopEndMs: Long? = null,
+    isAbLoopEnabled: Boolean = false,
+    onSetAbLoopStart: () -> Unit = {},
+    onSetAbLoopEnd: () -> Unit = {},
+    onToggleAbLoop: () -> Unit = {},
+    onClearAbLoop: () -> Unit = {},
+    manualSplitMarkersMs: List<Long> = emptyList(),
+    onAddSplitMarker: (Long) -> Unit = {},
+    onRemoveSplitMarker: (Long) -> Unit = {},
+    onClearSplitMarkers: () -> Unit = {},
+    onSplitChapters: (List<ChapterMarker>) -> Unit = {},
+    onExportChaptersCue: (List<ChapterMarker>) -> Unit = {},
+    onExportChaptersSrt: (List<ChapterMarker>) -> Unit = {},
+    onGenerateSpeechCues: () -> Unit = {},
+    onBakePlaybackEffects: () -> Unit = {},
+    hasActiveFx: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     BackHandler(enabled = showBackButton) { onBack() }
@@ -288,6 +311,9 @@ fun AudioDetailScreen(
                             autoPlayNext = autoPlayNext,
                             isShuffleEnabled = isShuffleEnabled,
                             repeatMode = repeatMode,
+                            abLoopStartMs = abLoopStartMs,
+                            abLoopEndMs = abLoopEndMs,
+                            isAbLoopEnabled = isAbLoopEnabled,
                             onTogglePlay = onTogglePlay,
                             onSeek = onSeek,
                             onSkip = onSkip,
@@ -299,7 +325,11 @@ fun AudioDetailScreen(
                             onOpenQueue = onOpenQueue,
                             onSpeedChange = onSpeedChange,
                             onPitchChange = onPitchChange,
-                            onOpenEqualizer = onOpenEqualizer
+                            onOpenEqualizer = onOpenEqualizer,
+                            onSetAbLoopStart = onSetAbLoopStart,
+                            onSetAbLoopEnd = onSetAbLoopEnd,
+                            onToggleAbLoop = onToggleAbLoop,
+                            onClearAbLoop = onClearAbLoop
                         )
                     }
 
@@ -324,10 +354,18 @@ fun AudioDetailScreen(
                             record = record,
                             isBusy = isBusy,
                             playbackProgress = playbackProgress,
+                            currentPositionMs = currentPositionMs,
                             isTrimPreviewPlaying = isTrimPreviewPlaying,
+                            manualSplitMarkersMs = manualSplitMarkersMs,
                             onSeek = onSeek,
                             onToggleTrimPreview = onToggleTrimPreview,
-                            onTrimAndSave = onTrimAndSave
+                            onTrimAndSave = onTrimAndSave,
+                            onAddSplitMarker = onAddSplitMarker,
+                            onRemoveSplitMarker = onRemoveSplitMarker,
+                            onClearSplitMarkers = onClearSplitMarkers,
+                            onSplitChapters = onSplitChapters,
+                            onExportChaptersCue = onExportChaptersCue,
+                            onExportChaptersSrt = onExportChaptersSrt
                         )
                     }
                 }
@@ -335,12 +373,14 @@ fun AudioDetailScreen(
                     item {
                         TextAndLyricsSection(
                             record = record,
+                            isBusy = isBusy,
                             currentPositionMs = currentPositionMs,
                             onUpdateTranscript = onUpdateTranscript,
                             onUpdateLyrics = onUpdateLyrics,
                             onImportText = onImportText,
                             onExportLyrics = onExportLyrics,
-                            onExportTranscript = onExportTranscript
+                            onExportTranscript = onExportTranscript,
+                            onGenerateSpeechCues = onGenerateSpeechCues
                         )
                     }
                 }
@@ -349,10 +389,14 @@ fun AudioDetailScreen(
                         InfoAndExportSection(
                             record = record,
                             isBusy = isBusy,
+                            hasActiveFx = hasActiveFx,
+                            playbackSpeed = playbackSpeed,
+                            playbackPitch = playbackPitch,
                             onUpdateCoverArt = onUpdateCoverArt,
                             onUpdateMetadata = onUpdateMetadata,
                             onSetRingtone = onSetRingtone,
                             onTranscodeFormat = onTranscodeFormat,
+                            onBakePlaybackEffects = onBakePlaybackEffects,
                             onShareZipBundle = onShareZipBundle,
                             onStartWifiShare = onStartWifiShare,
                             onExportToMusic = onExportToMusic,
@@ -378,6 +422,9 @@ private fun PlayerSection(
     autoPlayNext: Boolean,
     isShuffleEnabled: Boolean,
     repeatMode: RepeatMode,
+    abLoopStartMs: Long?,
+    abLoopEndMs: Long?,
+    isAbLoopEnabled: Boolean,
     onTogglePlay: () -> Unit,
     onSeek: (Float) -> Unit,
     onSkip: (Long) -> Unit,
@@ -389,7 +436,11 @@ private fun PlayerSection(
     onOpenQueue: () -> Unit,
     onSpeedChange: (Float) -> Unit,
     onPitchChange: (Float) -> Unit,
-    onOpenEqualizer: () -> Unit
+    onOpenEqualizer: () -> Unit,
+    onSetAbLoopStart: () -> Unit,
+    onSetAbLoopEnd: () -> Unit,
+    onToggleAbLoop: () -> Unit,
+    onClearAbLoop: () -> Unit
 ) {
     val c = Studio.colors
 
@@ -778,34 +829,149 @@ private fun PlayerSection(
                         )
                     }
                 }
+
+                // A–B Loop Strip
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "A–B",
+                        style = StudioType.sectionLabel,
+                        color = c.labelSecondary,
+                        modifier = Modifier.width(34.dp)
+                    )
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .clip(Studio.pill)
+                            .background(if (abLoopStartMs != null) c.accentSoft else c.surfaceElevated)
+                            .border(0.75.dp, if (abLoopStartMs != null) c.accent else c.separator, Studio.pill)
+                            .clickable { onSetAbLoopStart() }
+                            .padding(horizontal = 8.dp, vertical = 8.dp)
+                            .testTag("ab_set_a"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = abLoopStartMs?.let { "A ${AudioRepository.formatDuration(it)}" } ?: "Set A",
+                            style = StudioType.mono,
+                            color = if (abLoopStartMs != null) c.accent else c.label
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .clip(Studio.pill)
+                            .background(if (abLoopEndMs != null) c.accentSoft else c.surfaceElevated)
+                            .border(0.75.dp, if (abLoopEndMs != null) c.accent else c.separator, Studio.pill)
+                            .clickable { onSetAbLoopEnd() }
+                            .padding(horizontal = 8.dp, vertical = 8.dp)
+                            .testTag("ab_set_b"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = abLoopEndMs?.let { "B ${AudioRepository.formatDuration(it)}" } ?: "Set B",
+                            style = StudioType.mono,
+                            color = if (abLoopEndMs != null) c.accent else c.label
+                        )
+                    }
+                    Row(
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .clip(Studio.pill)
+                            .background(if (isAbLoopEnabled) c.accent else c.surfaceElevated)
+                            .border(0.75.dp, if (isAbLoopEnabled) c.accent else c.separator, Studio.pill)
+                            .clickable { onToggleAbLoop() }
+                            .padding(horizontal = 10.dp, vertical = 8.dp)
+                            .testTag("ab_loop_toggle"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Loop,
+                            contentDescription = "Toggle A-B Loop",
+                            tint = if (isAbLoopEnabled) Color.White else c.labelSecondary,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = "Loop",
+                            style = StudioType.caption,
+                            color = if (isAbLoopEnabled) Color.White else c.labelSecondary,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    if (abLoopStartMs != null || abLoopEndMs != null) {
+                        IconButton(
+                            onClick = onClearAbLoop,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("ab_clear")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Clear A-B Loop",
+                                tint = c.labelSecondary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
             }
         }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TrimAndChaptersSection(
     record: AudioEntity,
     isBusy: Boolean,
     playbackProgress: Float,
+    currentPositionMs: Long,
     isTrimPreviewPlaying: Boolean,
+    manualSplitMarkersMs: List<Long>,
     onSeek: (Float) -> Unit,
     onToggleTrimPreview: (startMs: Long, endMs: Long) -> Unit,
-    onTrimAndSave: (startMs: Long, endMs: Long) -> Unit
+    onTrimAndSave: (startMs: Long, endMs: Long) -> Unit,
+    onAddSplitMarker: (Long) -> Unit,
+    onRemoveSplitMarker: (Long) -> Unit,
+    onClearSplitMarkers: () -> Unit,
+    onSplitChapters: (List<ChapterMarker>) -> Unit,
+    onExportChaptersCue: (List<ChapterMarker>) -> Unit,
+    onExportChaptersSrt: (List<ChapterMarker>) -> Unit
 ) {
     val c = Studio.colors
     val maxDuration = record.durationMs.toFloat().coerceAtLeast(1000f)
     var sliderRange by remember(record.id, record.durationMs) { mutableStateOf(0f..maxDuration) }
 
-    var chapters by remember(record.id, record.durationMs) {
+    var detectedChapters by remember(record.id, record.durationMs) {
         mutableStateOf(SilenceDetector.detectChapters(File(record.filePath), record.durationMs))
     }
     var isScanningSilence by remember(record.id) { mutableStateOf(false) }
 
     LaunchedEffect(record.id, record.filePath, record.durationMs) {
         isScanningSilence = true
-        chapters = SilenceDetector.detectSilenceChapters(File(record.filePath), record.durationMs)
+        detectedChapters = SilenceDetector.detectSilenceChapters(File(record.filePath), record.durationMs)
         isScanningSilence = false
+    }
+
+    val effectiveChapters = remember(detectedChapters, manualSplitMarkersMs, record.durationMs) {
+        if (manualSplitMarkersMs.isNotEmpty() && record.durationMs > 0L) {
+            val points = (listOf(0L) + manualSplitMarkersMs.filter { it in 1L until record.durationMs }.sorted() + listOf(record.durationMs)).distinct()
+            points.zipWithNext().mapIndexed { idx, (start, end) ->
+                ChapterMarker(
+                    index = idx + 1,
+                    startMs = start,
+                    endMs = end,
+                    title = "Part ${idx + 1}"
+                )
+            }
+        } else {
+            detectedChapters
+        }
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -881,22 +1047,80 @@ private fun TrimAndChaptersSection(
         }
 
         GroupedCard {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(text = "CHAPTER MILESTONES", style = StudioType.sectionLabel, color = c.labelSecondary)
+                    Text(
+                        text = if (manualSplitMarkersMs.isNotEmpty()) {
+                            "MANUAL SPLIT SEGMENTS (${effectiveChapters.size})"
+                        } else {
+                            "CHAPTER MILESTONES (${effectiveChapters.size})"
+                        },
+                        style = StudioType.sectionLabel,
+                        color = c.labelSecondary
+                    )
                     if (isScanningSilence) {
                         Text(
                             text = "Scanning pauses...",
                             style = StudioType.caption,
                             color = c.accent
                         )
+                    } else if (manualSplitMarkersMs.isNotEmpty()) {
+                        TextAction(text = "Clear Markers", onClick = onClearSplitMarkers)
                     }
                 }
-                chapters.forEachIndexed { i, chapter ->
+
+                val targetPosForMarker = if (currentPositionMs in 500L..(record.durationMs - 500L)) {
+                    currentPositionMs
+                } else {
+                    (playbackProgress * record.durationMs).toLong().coerceIn(0L, record.durationMs)
+                }
+
+                SmallTextToolButton(
+                    icon = Icons.Default.Add,
+                    label = "+ Split Marker @ ${AudioRepository.formatDuration(targetPosForMarker)}",
+                    enabled = !isBusy && record.durationMs >= 1500L,
+                    onClick = { onAddSplitMarker(targetPosForMarker) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("add_split_marker_button")
+                )
+
+                if (manualSplitMarkersMs.isNotEmpty()) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        manualSplitMarkersMs.forEach { markerMs ->
+                            Row(
+                                modifier = Modifier
+                                    .clip(Studio.pill)
+                                    .background(c.accentSoft)
+                                    .clickable { onRemoveSplitMarker(markerMs) }
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = AudioRepository.formatDuration(markerMs),
+                                    style = StudioType.mono,
+                                    color = c.accent
+                                )
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = "Remove marker",
+                                    tint = c.accent,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                effectiveChapters.forEachIndexed { i, chapter ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -926,7 +1150,41 @@ private fun TrimAndChaptersSection(
                             color = c.labelSecondary
                         )
                     }
-                    if (i < chapters.lastIndex) Hairline()
+                    if (i < effectiveChapters.lastIndex) Hairline()
+                }
+
+                if (effectiveChapters.size >= 2) {
+                    PrimaryButton(
+                        text = if (isBusy) "Splitting Chapters..." else "Split into ${effectiveChapters.size} Tracks",
+                        icon = Icons.Default.ContentCut,
+                        enabled = !isBusy,
+                        onClick = { onSplitChapters(effectiveChapters) },
+                        modifier = Modifier.testTag("split_tracks_button")
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    SmallTextToolButton(
+                        icon = Icons.Default.Download,
+                        label = "Export .CUE",
+                        enabled = effectiveChapters.isNotEmpty(),
+                        onClick = { onExportChaptersCue(effectiveChapters) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("export_chapters_cue_button")
+                    )
+                    SmallTextToolButton(
+                        icon = Icons.Default.Download,
+                        label = "Export .SRT",
+                        enabled = effectiveChapters.isNotEmpty(),
+                        onClick = { onExportChaptersSrt(effectiveChapters) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("export_chapters_srt_button")
+                    )
                 }
             }
         }
@@ -936,12 +1194,14 @@ private fun TrimAndChaptersSection(
 @Composable
 private fun TextAndLyricsSection(
     record: AudioEntity,
+    isBusy: Boolean,
     currentPositionMs: Long,
     onUpdateTranscript: (String) -> Unit,
     onUpdateLyrics: (String) -> Unit,
     onImportText: (TextImportTarget) -> Unit,
     onExportLyrics: (String) -> Unit,
-    onExportTranscript: (String) -> Unit
+    onExportTranscript: (String) -> Unit,
+    onGenerateSpeechCues: () -> Unit
 ) {
     val c = Studio.colors
     var transcript by remember(record.id, record.transcriptText) { mutableStateOf(record.transcriptText) }
@@ -987,6 +1247,15 @@ private fun TextAndLyricsSection(
                             .testTag("export_transcript_button")
                     )
                 }
+                SmallTextToolButton(
+                    icon = Icons.Default.GraphicEq,
+                    label = if (isBusy) "Detecting Speech Cues..." else "Auto-Generate Speech Cues (.SRT)",
+                    enabled = !isBusy,
+                    onClick = onGenerateSpeechCues,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("generate_speech_cues_button")
+                )
                 OutlinedTextField(
                     value = transcript,
                     onValueChange = { transcript = it },
@@ -1101,12 +1370,12 @@ private fun SmallTextToolButton(
     val c = Studio.colors
     Row(
         modifier = modifier
-            .heightIn(min = 40.dp)
+            .heightIn(min = 48.dp)
             .clip(Studio.pill)
             .background(c.surfaceElevated)
             .border(0.75.dp, c.separator, Studio.pill)
             .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+            .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center
     ) {
@@ -1133,20 +1402,25 @@ private fun SmallTextToolButton(
 private fun InfoAndExportSection(
     record: AudioEntity,
     isBusy: Boolean,
+    hasActiveFx: Boolean,
+    playbackSpeed: Float,
+    playbackPitch: Float,
     onUpdateCoverArt: (Uri?) -> Unit,
-    onUpdateMetadata: (title: String, artist: String, album: String, genre: String) -> Unit,
+    onUpdateMetadata: (title: String, artist: String, album: String, genre: String, collectionName: String) -> Unit,
     onSetRingtone: () -> Unit,
     onTranscodeFormat: (OutputFormat) -> Unit,
+    onBakePlaybackEffects: () -> Unit,
     onShareZipBundle: () -> Unit,
     onStartWifiShare: () -> Unit,
     onExportToMusic: () -> Unit,
     onShare: () -> Unit
 ) {
     val c = Studio.colors
-    var title by remember(record.title) { mutableStateOf(record.title) }
-    var artist by remember(record.artist) { mutableStateOf(record.artist) }
-    var album by remember(record.album) { mutableStateOf(record.album) }
-    var genre by remember(record.genre) { mutableStateOf(record.genre) }
+    var title by remember(record.id, record.title) { mutableStateOf(record.title) }
+    var artist by remember(record.id, record.artist) { mutableStateOf(record.artist) }
+    var album by remember(record.id, record.album) { mutableStateOf(record.album) }
+    var genre by remember(record.id, record.genre) { mutableStateOf(record.genre) }
+    var collectionName by remember(record.id, record.collectionName) { mutableStateOf(record.collectionName) }
 
     val coverPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia(),
@@ -1215,7 +1489,11 @@ private fun InfoAndExportSection(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(text = "TAG EDITOR", style = StudioType.sectionLabel, color = c.labelSecondary)
-                    TextAction(text = "Save Tags", onClick = { onUpdateMetadata(title, artist, album, genre) })
+                    TextAction(
+                        text = "Save Tags",
+                        onClick = { onUpdateMetadata(title, artist, album, genre, collectionName) },
+                        modifier = Modifier.testTag("save_tags_button")
+                    )
                 }
                 OutlinedTextField(
                     value = title,
@@ -1251,6 +1529,17 @@ private fun InfoAndExportSection(
                         modifier = Modifier.weight(1f)
                     )
                 }
+                OutlinedTextField(
+                    value = collectionName,
+                    onValueChange = { collectionName = it },
+                    label = { Text("Collection / Folder") },
+                    placeholder = { Text("Optional group (e.g. Podcasts)") },
+                    singleLine = true,
+                    colors = fieldColors,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("collection_tag_input")
+                )
             }
         }
 
@@ -1261,10 +1550,10 @@ private fun InfoAndExportSection(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Icon(imageVector = Icons.Default.Transform, contentDescription = null, tint = c.accent, modifier = Modifier.size(18.dp))
-                    Text(text = "TRANSCODE FORMAT", style = StudioType.sectionLabel, color = c.labelSecondary)
+                    Text(text = "TRANSCODE & FX RENDER", style = StudioType.sectionLabel, color = c.labelSecondary)
                 }
                 Text(
-                    text = "Current: ${record.format.uppercase()}. Create a re-encoded copy in another format:",
+                    text = "Current: ${record.format.uppercase()}. Create a re-encoded copy or bake live FX:",
                     style = StudioType.footnote,
                     color = c.labelSecondary
                 )
@@ -1306,6 +1595,23 @@ private fun InfoAndExportSection(
                             }
                         }
                 }
+
+                SecondaryButton(
+                    text = if (isBusy) "Rendering FX Copy..." else "Render with Speed, Pitch & EQ",
+                    icon = Icons.Default.AutoFixHigh,
+                    enabled = !isBusy && hasActiveFx,
+                    onClick = onBakePlaybackEffects,
+                    modifier = Modifier.testTag("bake_fx_button")
+                )
+                Text(
+                    text = if (hasActiveFx) {
+                        "Active FX ready to bake: Speed ${playbackSpeed}x • Pitch ${playbackPitch}x"
+                    } else {
+                        "Adjust Speed, Pitch, or Equalizer in the Player tab to enable FX rendering."
+                    },
+                    style = StudioType.caption,
+                    color = c.labelSecondary
+                )
             }
         }
 

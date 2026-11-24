@@ -3,6 +3,7 @@ package com.example.ui.components
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -18,6 +19,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
@@ -37,8 +39,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -46,6 +51,7 @@ import androidx.compose.ui.unit.sp
 import com.example.data.AudioEntity
 import com.example.ui.theme.Studio
 import com.example.ui.theme.StudioType
+import com.example.util.QrCodeEncoder
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -58,6 +64,7 @@ fun WifiShareDialog(
     val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var copied by remember { mutableStateOf(false) }
+    val qrMatrix = remember(shareUrl) { QrCodeEncoder.encode(shareUrl) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -90,27 +97,56 @@ fun WifiShareDialog(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(text = "Local Wi-Fi Transfer", style = StudioType.title, color = c.label)
-                    Text(text = "Download on any device over the same Wi-Fi", style = StudioType.footnote, color = c.labelSecondary)
+                    Text(text = "Scan QR or open link on the same Wi-Fi", style = StudioType.footnote, color = c.labelSecondary)
                 }
                 IconButton(onClick = onDismiss) {
                     Icon(imageVector = Icons.Default.Close, contentDescription = "Close", tint = c.labelSecondary)
                 }
             }
 
-            Box(
-                modifier = Modifier
-                    .size(76.dp)
-                    .clip(CircleShape)
-                    .background(c.accentSoft)
-                    .border(0.75.dp, c.accent.copy(alpha = 0.35f), CircleShape),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Wifi,
-                    contentDescription = null,
-                    tint = c.accent,
-                    modifier = Modifier.size(36.dp)
-                )
+            if (qrMatrix != null) {
+                Box(
+                    modifier = Modifier
+                        .size(184.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(Color.White)
+                        .border(0.75.dp, c.separator, RoundedCornerShape(18.dp))
+                        .padding(14.dp)
+                        .testTag("wifi_qr_code"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Canvas(modifier = Modifier.size(156.dp)) {
+                        val gridSize = qrMatrix.size
+                        val cellPx = size.width / gridSize.toFloat()
+                        for (y in 0 until gridSize) {
+                            for (x in 0 until gridSize) {
+                                if (qrMatrix[y][x]) {
+                                    drawRect(
+                                        color = Color.Black,
+                                        topLeft = Offset(x * cellPx, y * cellPx),
+                                        size = Size(cellPx + 0.5f, cellPx + 0.5f)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                Box(
+                    modifier = Modifier
+                        .size(76.dp)
+                        .clip(CircleShape)
+                        .background(c.accentSoft)
+                        .border(0.75.dp, c.accent.copy(alpha = 0.35f), CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Wifi,
+                        contentDescription = null,
+                        tint = c.accent,
+                        modifier = Modifier.size(36.dp)
+                    )
+                }
             }
 
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -146,7 +182,7 @@ fun WifiShareDialog(
                         textAlign = TextAlign.Center
                     )
                     Text(
-                        text = "Both devices must be on the same local Wi-Fi network.",
+                        text = "Serves direct audio and .ZIP bundle (with lyrics & SRT) over local Wi-Fi.",
                         style = StudioType.footnote,
                         color = c.labelSecondary,
                         textAlign = TextAlign.Center

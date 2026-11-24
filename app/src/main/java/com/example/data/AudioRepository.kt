@@ -38,13 +38,36 @@ class AudioRepository(private val context: Context, private val dao: AudioRecord
         dao.updateLyrics(id, lyricsText)
     }
 
-    suspend fun deleteRecord(record: AudioEntity) {
+    suspend fun updateCollectionBatch(ids: Set<Long>, collectionName: String) {
+        if (ids.isEmpty()) return
+        dao.updateCollectionBatch(ids.toList(), collectionName.trim())
+    }
+
+    suspend fun updateTagsBatch(ids: Set<Long>, artist: String, album: String, genre: String) {
+        if (ids.isEmpty()) return
+        dao.updateTagsBatch(
+            ids = ids.toList(),
+            artist = artist.trim().ifEmpty { "Video to Audio Tool" },
+            album = album.trim(),
+            genre = genre.trim().ifEmpty { "General" }
+        )
+    }
+
+    suspend fun deleteRecordDbOnly(record: AudioEntity) {
         dao.deleteRecord(record)
+    }
+
+    fun deleteRecordFiles(record: AudioEntity) {
         try {
             val file = File(record.filePath)
             if (file.exists()) file.delete()
         } catch (_: Exception) {}
         CoverArtManager.deleteCoverIfInternal(context, record.albumArtUri)
+    }
+
+    suspend fun deleteRecord(record: AudioEntity) {
+        dao.deleteRecord(record)
+        deleteRecordFiles(record)
     }
 
     suspend fun clearAll() {

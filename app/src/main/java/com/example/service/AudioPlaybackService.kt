@@ -90,8 +90,9 @@ class AudioPlaybackService : Service() {
                 val isPlaying = intent.getBooleanExtra(EXTRA_IS_PLAYING, false)
                 val canPrev = intent.getBooleanExtra(EXTRA_CAN_PREV, false)
                 val canNext = intent.getBooleanExtra(EXTRA_CAN_NEXT, false)
+                val playbackSpeed = intent.getFloatExtra(EXTRA_SPEED, 1.0f).coerceIn(0.5f, 2.5f)
 
-                updateSessionMetadata(title, artist, album, albumArtUri, durationMs, positionMs, isPlaying, canPrev, canNext)
+                updateSessionMetadata(title, artist, album, albumArtUri, durationMs, positionMs, isPlaying, canPrev, canNext, playbackSpeed)
                 val notification = buildMediaNotification(title, artist, isPlaying, canPrev, canNext)
 
                 try {
@@ -118,7 +119,8 @@ class AudioPlaybackService : Service() {
         positionMs: Long,
         isPlaying: Boolean,
         canPrev: Boolean,
-        canNext: Boolean
+        canNext: Boolean,
+        playbackSpeed: Float
     ) {
         val artwork = CoverArtManager.loadBitmapForSession(this, albumArtUri)
             ?: runCatching { BitmapFactory.decodeResource(resources, R.drawable.img_studio_cover) }.getOrNull()
@@ -149,7 +151,7 @@ class AudioPlaybackService : Service() {
             .setState(
                 if (isPlaying) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED,
                 positionMs,
-                if (isPlaying) 1.0f else 0.0f
+                if (isPlaying) playbackSpeed else 0.0f
             )
             .build()
         mediaSession.setPlaybackState(state)
@@ -303,6 +305,7 @@ class AudioPlaybackService : Service() {
         private const val EXTRA_IS_PLAYING = "extra_is_playing"
         private const val EXTRA_CAN_PREV = "extra_can_prev"
         private const val EXTRA_CAN_NEXT = "extra_can_next"
+        private const val EXTRA_SPEED = "extra_speed"
 
         fun updatePlayback(
             context: Context,
@@ -314,7 +317,8 @@ class AudioPlaybackService : Service() {
             positionMs: Long,
             isPlaying: Boolean,
             canPrev: Boolean,
-            canNext: Boolean
+            canNext: Boolean,
+            playbackSpeed: Float = 1.0f
         ) {
             val intent = Intent(context, AudioPlaybackService::class.java).apply {
                 action = ACTION_UPDATE_STATE
@@ -327,6 +331,7 @@ class AudioPlaybackService : Service() {
                 putExtra(EXTRA_IS_PLAYING, isPlaying)
                 putExtra(EXTRA_CAN_PREV, canPrev)
                 putExtra(EXTRA_CAN_NEXT, canNext)
+                putExtra(EXTRA_SPEED, playbackSpeed)
             }
             try {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && isPlaying) {

@@ -79,16 +79,40 @@ class LocalWifiServer(private val context: Context) {
 
     private fun handleClient(client: Socket, record: AudioEntity) {
         try {
+            client.soTimeout = 15_000
             client.use { socket ->
                 val reader = socket.getInputStream().bufferedReader()
                 val requestLine = reader.readLine() ?: return
                 val output = socket.getOutputStream()
 
                 val file = File(record.filePath)
-                if (requestLine.startsWith("GET /download")) {
-                    serveFileDownload(output, file, record.outputFileName)
-                } else {
-                    serveHtmlLandingPage(output, record)
+                when {
+                    requestLine.startsWith("GET /bundle.zip") -> {
+                        val zipFile = kotlinx.coroutines.runBlocking {
+                            ZipPackager.createBundleFile(context, record).getOrNull()
+                        }
+                        if (zipFile != null && zipFile.exists()) {
+                            serveFileDownload(output, zipFile, zipFile.name, "application/zip")
+                        } else {
+                            serveFileDownload(
+                                output,
+                                file,
+                                record.outputFileName,
+                                com.example.engine.EngineRouter.mimeForExtension(record.format)
+                            )
+                        }
+                    }
+                    requestLine.startsWith("GET /download") -> {
+                        serveFileDownload(
+                            output,
+                            file,
+                            record.outputFileName,
+                            com.example.engine.EngineRouter.mimeForExtension(record.format)
+                        )
+                    }
+                    else -> {
+                        serveHtmlLandingPage(output, record)
+                    }
                 }
             }
         } catch (_: Exception) {}
@@ -116,12 +140,14 @@ class LocalWifiServer(private val context: Context) {
                     .icon { width: 64px; height: 64px; background: #0a84ff; color: #fff; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: 28px; margin-bottom: 16px; }
                     h2 { margin: 8px 0; font-size: 22px; }
                     p { color: #b8b8c2; font-size: 14px; margin-bottom: 24px; }
-                    .btn { display: block; background: #0a84ff; color: #fff; padding: 14px 20px; border-radius: 30px; text-decoration: none; font-weight: bold; font-size: 16px; }
+                    .btn { display: block; background: #0a84ff; color: #fff; padding: 14px 20px; border-radius: 30px; text-decoration: none; font-weight: bold; font-size: 16px; margin-bottom: 10px; }
+                    .btn-sec { display: block; background: transparent; border: 1px solid #2c2c35; color: #0a84ff; padding: 12px 20px; border-radius: 30px; text-decoration: none; font-weight: 600; font-size: 14px; }
                     .footer { font-size: 12px; color: #8e8e98; margin-top: 24px; }
                     @media (prefers-color-scheme: light) {
                         body { background: #fff; color: #0b0b0f; }
                         .card { background: #f5f5f7; border-color: #e2e2e8; }
                         .icon, .btn { background: #007aff; }
+                        .btn-sec { border-color: #d1d1d6; color: #007aff; }
                         p { color: #52525b; }
                         .footer { color: #767680; }
                     }
@@ -133,6 +159,7 @@ class LocalWifiServer(private val context: Context) {
                     <h2>$safeTitle</h2>
                     <p>$safeArtist • ${record.format.uppercase()} ($sizeFormatted)</p>
                     <a class="btn" href="/download">Download Audio File</a>
+                    <a class="btn-sec" href="/bundle.zip">Download Complete Bundle (.ZIP)</a>
                     <div class="footer">Transferred directly from Video to Audio Tool on Local Wi-Fi</div>
                 </div>
             </body>
@@ -150,16 +177,22 @@ class LocalWifiServer(private val context: Context) {
         output.flush()
     }
 
-    private fun serveFileDownload(output: OutputStream, file: File, fileName: String) {
+    private fun serveFileDownload(
+        output: OutputStream,
+        file: File,
+        fileName: String,
+        mimeType: String = "application/octet-stream"
+    ) {
         if (!file.exists()) {
             val notFound = "HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n"
             output.write(notFound.toByteArray())
             return
         }
 
+        val safeName = fileName.replace(Regex("""[^\w.-]"""), "_").ifBlank { "audio_track" }
         val header = "HTTP/1.1 200 OK\r\n" +
-            "Content-Type: application/octet-stream\r\n" +
-            "Content-Disposition: attachment; filename=\"$fileName\"\r\n" +
+            "Content-Type: $mimeType\r\n" +
+            "Content-Disposition: attachment; filename=\"$safeName\"\r\n" +
             "Content-Length: ${file.length()}\r\n" +
             "Connection: close\r\n\r\n"
 
