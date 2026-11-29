@@ -1,3 +1,9 @@
 <resources>
     <string name="app_name">Video to Audio Tool</string>
+    <string name="widget_description">Mini-player and Quick Record shortcut for Video to Audio Tool</string>
+    <string name="widget_idle_subtitle">Tap play or record voice memo</string>
+    <string name="widget_cover_desc">Track cover art</string>
+    <string name="widget_play_pause_desc">Play or pause audio</string>
+    <string name="widget_next_desc">Next track</string>
+    <string name="widget_record_desc">Quick record voice memo</string>
 </resources>

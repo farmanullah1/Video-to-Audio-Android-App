@@ -22,11 +22,14 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.CallMerge
 import androidx.compose.material.icons.automirrored.filled.DriveFileMove
+import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
+import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.automirrored.filled.Sort
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.Audiotrack
-import androidx.compose.material.icons.filled.CallMerge
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.Clear
@@ -69,9 +72,12 @@ import androidx.compose.ui.unit.sp
 import com.example.data.AudioEntity
 import com.example.data.AudioRepository
 import com.example.data.DuplicateDetector
+import com.example.data.PlaylistEntity
+import com.example.data.PlaylistWithTracks
 import com.example.ui.components.AlbumCoverArt
 import com.example.ui.components.GroupedCard
 import com.example.ui.components.PrimaryButton
+import com.example.ui.components.SecondaryButton
 import com.example.ui.components.StudioFilterChip
 import com.example.ui.components.StudioProgress
 import com.example.ui.components.StudioScreenHeader
@@ -82,6 +88,10 @@ import com.example.ui.theme.StudioType
 
 enum class LibraryFilter(val label: String) {
     ALL("All"),
+    PLAYLISTS("Playlists"),
+    VOICE_MEMOS("Voice Memos"),
+    LONG_FORM("Long 10m+"),
+    RECENT("Recent 7d"),
     FAVORITES("Favorites"),
     WITH_TEXT("Lyrics & Text"),
     DUPLICATES("Duplicates")
@@ -113,6 +123,14 @@ fun LibraryScreen(
     onBatchDelete: (Set<Long>) -> Unit,
     onNavigateToConvert: () -> Unit,
     selectedRecordId: Long? = null,
+    playlists: List<PlaylistWithTracks> = emptyList(),
+    onCreatePlaylist: (name: String, description: String, initialTrackIds: List<Long>) -> Unit = { _, _, _ -> },
+    onRenamePlaylist: (PlaylistEntity, String, String) -> Unit = { _, _, _ -> },
+    onDeletePlaylist: (Long) -> Unit = {},
+    onAddTracksToPlaylist: (playlistId: Long, trackIds: List<Long>) -> Unit = { _, _ -> },
+    onRemoveTrackFromPlaylist: (playlistId: Long, trackId: Long) -> Unit = { _, _ -> },
+    onMoveTrackInPlaylist: (playlistId: Long, fromIndex: Int, toIndex: Int) -> Unit = { _, _, _ -> },
+    onPlayPlaylist: (PlaylistWithTracks) -> Unit = {},
     onCleanDuplicates: () -> Unit = {},
     onBatchShareZip: (Set<Long>) -> Unit = {},
     onBatchMerge: (Set<Long>) -> Unit = {},
@@ -130,6 +148,9 @@ fun LibraryScreen(
     var isSelectionMode by remember { mutableStateOf(false) }
     var selectedIds by remember { mutableStateOf(setOf<Long>()) }
     var showBatchTagDialog by remember { mutableStateOf(false) }
+    var showBatchPlaylistDialog by remember { mutableStateOf(false) }
+    var showNewPlaylistDialog by remember { mutableStateOf(false) }
+    var activePlaylistId by remember { mutableStateOf<Long?>(null) }
 
     val duplicateGroups = remember(records) {
         DuplicateDetector.findDuplicates(records)
@@ -145,12 +166,26 @@ fun LibraryScreen(
         records.map { it.format.uppercase() }.distinct().sorted()
     }
     val availableCollections = remember(records) {
-        records.map { it.collectionName.trim() }.filter { it.isNotEmpty() }.distinct().sorted()
+        records.map { it.collectionName.trim() }
+            .filter { it.isNotEmpty() && !it.equals("Voice Memos", ignoreCase = true) }
+            .distinct()
+            .sorted()
     }
 
-    val filterCounts = remember(records, duplicateIds) {
+    val recentCutoffMs = remember(records.size) {
+        System.currentTimeMillis() - (7L * 24L * 60L * 60L * 1000L)
+    }
+
+    val filterCounts = remember(records, playlists, duplicateIds, recentCutoffMs) {
         mapOf(
             LibraryFilter.ALL to records.size,
+            LibraryFilter.PLAYLISTS to playlists.size,
+            LibraryFilter.VOICE_MEMOS to records.count {
+                it.collectionName.equals("Voice Memos", ignoreCase = true) ||
+                    it.artist.equals("Voice Memo", ignoreCase = true)
+            },
+            LibraryFilter.LONG_FORM to records.count { it.durationMs >= 600_000L },
+            LibraryFilter.RECENT to records.count { it.timestamp >= recentCutoffMs },
             LibraryFilter.FAVORITES to records.count { it.favorite },
             LibraryFilter.WITH_TEXT to records.count { it.transcriptText.isNotBlank() || it.lyricsText.isNotBlank() },
             LibraryFilter.DUPLICATES to duplicateIds.size
@@ -164,17 +199,24 @@ fun LibraryScreen(
         selectedFormatFilter,
         selectedCollectionFilter,
         sortOrder,
-        duplicateIds
+        duplicateIds,
+        recentCutoffMs
     ) {
         val filtered = records.filter { record ->
             val matchesQuery = searchQuery.isBlank() ||
                 record.title.contains(searchQuery, ignoreCase = true) ||
                 record.artist.contains(searchQuery, ignoreCase = true) ||
                 record.collectionName.contains(searchQuery, ignoreCase = true) ||
+                record.smartTags.contains(searchQuery, ignoreCase = true) ||
                 record.outputFileName.contains(searchQuery, ignoreCase = true)
 
             val matchesFilter = when (selectedFilter) {
-                LibraryFilter.ALL -> true
+                LibraryFilter.ALL, LibraryFilter.PLAYLISTS -> true
+                LibraryFilter.VOICE_MEMOS ->
+                    record.collectionName.equals("Voice Memos", ignoreCase = true) ||
+                        record.artist.equals("Voice Memo", ignoreCase = true)
+                LibraryFilter.LONG_FORM -> record.durationMs >= 600_000L
+                LibraryFilter.RECENT -> record.timestamp >= recentCutoffMs
                 LibraryFilter.FAVORITES -> record.favorite
                 LibraryFilter.WITH_TEXT -> record.transcriptText.isNotBlank() || record.lyricsText.isNotBlank()
                 LibraryFilter.DUPLICATES -> record.id in duplicateIds
@@ -418,15 +460,30 @@ fun LibraryScreen(
                             modifier = Modifier.testTag("batch_merge_button")
                         ) {
                             Icon(
-                                imageVector = Icons.Default.CallMerge,
+                                imageVector = Icons.AutoMirrored.Filled.CallMerge,
                                 contentDescription = "Merge selected tracks",
                                 tint = if (selectedIds.size >= 2) c.accent else c.labelTertiary
                             )
                         }
                         IconButton(
+                            onClick = { showBatchPlaylistDialog = true },
+                            enabled = selectedIds.isNotEmpty(),
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("batch_add_playlist_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.PlaylistAdd,
+                                contentDescription = "Add selected to playlist",
+                                tint = if (selectedIds.isNotEmpty()) c.accent else c.labelTertiary
+                            )
+                        }
+                        IconButton(
                             onClick = { showBatchTagDialog = true },
                             enabled = selectedIds.isNotEmpty(),
-                            modifier = Modifier.testTag("batch_tag_collection_button")
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("batch_tag_collection_button")
                         ) {
                             Icon(
                                 imageVector = Icons.Default.CreateNewFolder,
@@ -441,7 +498,9 @@ fun LibraryScreen(
                                 selectedIds = emptySet()
                             },
                             enabled = selectedIds.isNotEmpty(),
-                            modifier = Modifier.testTag("batch_zip_share_button")
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("batch_zip_share_button")
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Archive,
@@ -455,7 +514,8 @@ fun LibraryScreen(
                                 isSelectionMode = false
                                 selectedIds = emptySet()
                             },
-                            enabled = selectedIds.isNotEmpty()
+                            enabled = selectedIds.isNotEmpty(),
+                            modifier = Modifier.size(48.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.DriveFileMove,
@@ -469,7 +529,8 @@ fun LibraryScreen(
                                 isSelectionMode = false
                                 selectedIds = emptySet()
                             },
-                            enabled = selectedIds.isNotEmpty()
+                            enabled = selectedIds.isNotEmpty(),
+                            modifier = Modifier.size(48.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Default.DeleteOutline,
@@ -538,7 +599,104 @@ fun LibraryScreen(
 
         Spacer(modifier = Modifier.height(12.dp))
 
-        if (filteredRecords.isEmpty()) {
+        if (selectedFilter == LibraryFilter.PLAYLISTS && selectedFormatFilter == null && selectedCollectionFilter == null) {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                contentPadding = PaddingValues(bottom = bottomClearance + 20.dp)
+            ) {
+                item {
+                    SecondaryButton(
+                        text = "New Playlist",
+                        icon = Icons.Default.Add,
+                        onClick = { showNewPlaylistDialog = true },
+                        modifier = Modifier.testTag("create_playlist_button")
+                    )
+                }
+                if (playlists.isEmpty()) {
+                    item {
+                        GroupedCard {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(24.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.QueueMusic,
+                                    contentDescription = null,
+                                    tint = c.accent,
+                                    modifier = Modifier.size(32.dp)
+                                )
+                                Text("No Playlists Yet", style = StudioType.headline, color = c.label)
+                                Text(
+                                    text = "Create custom playlists to group lectures, podcasts, or music extracts.",
+                                    style = StudioType.subhead,
+                                    color = c.labelSecondary,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    items(playlists, key = { "pl_${it.playlist.id}" }) { plWithTracks ->
+                        GroupedCard(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { activePlaylistId = plWithTracks.playlist.id }
+                                .testTag("playlist_card_${plWithTracks.playlist.id}")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(c.accentSoft),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.QueueMusic,
+                                        contentDescription = null,
+                                        tint = c.accent
+                                    )
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = plWithTracks.playlist.name,
+                                        style = StudioType.headline,
+                                        color = c.label,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "${plWithTracks.tracks.size} track${if (plWithTracks.tracks.size == 1) "" else "s"} • ${AudioRepository.formatDuration(plWithTracks.totalDurationMs)}",
+                                        style = StudioType.caption,
+                                        color = c.labelSecondary
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { onPlayPlaylist(plWithTracks) },
+                                    modifier = Modifier.size(48.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.PlayArrow,
+                                        contentDescription = "Play playlist",
+                                        tint = c.accent
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } else if (filteredRecords.isEmpty()) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -824,6 +982,55 @@ fun LibraryScreen(
                 selectedIds = emptySet()
             },
             onDismiss = { showBatchTagDialog = false }
+        )
+    }
+
+    if (showBatchPlaylistDialog && selectedIds.isNotEmpty()) {
+        AddToPlaylistDialog(
+            playlists = playlists,
+            selectedTrackCount = selectedIds.size,
+            onPickPlaylist = { plId ->
+                onAddTracksToPlaylist(plId, selectedIds.toList())
+                showBatchPlaylistDialog = false
+                isSelectionMode = false
+                selectedIds = emptySet()
+            },
+            onCreateNewWithTracks = { newName ->
+                onCreatePlaylist(newName, "", selectedIds.toList())
+                showBatchPlaylistDialog = false
+                isSelectionMode = false
+                selectedIds = emptySet()
+            },
+            onDismiss = { showBatchPlaylistDialog = false }
+        )
+    }
+
+    if (showNewPlaylistDialog) {
+        PlaylistEditorDialog(
+            onConfirm = { name, desc ->
+                onCreatePlaylist(name, desc, emptyList())
+                showNewPlaylistDialog = false
+            },
+            onDismiss = { showNewPlaylistDialog = false }
+        )
+    }
+
+    val activePlaylist = activePlaylistId?.let { id -> playlists.firstOrNull { it.playlist.id == id } }
+    if (activePlaylist != null) {
+        PlaylistDetailSheet(
+            playlistWithTracks = activePlaylist,
+            allLibraryRecords = records,
+            onPlayAll = { onPlayPlaylist(activePlaylist) },
+            onPlayTrack = onTogglePlay,
+            onMoveTrack = { from, to -> onMoveTrackInPlaylist(activePlaylist.playlist.id, from, to) },
+            onRemoveTrack = { recId -> onRemoveTrackFromPlaylist(activePlaylist.playlist.id, recId) },
+            onAddTracks = { ids -> onAddTracksToPlaylist(activePlaylist.playlist.id, ids) },
+            onRenamePlaylist = onRenamePlaylist,
+            onDeletePlaylist = {
+                activePlaylistId = null
+                onDeletePlaylist(activePlaylist.playlist.id)
+            },
+            onDismiss = { activePlaylistId = null }
         )
     }
 }

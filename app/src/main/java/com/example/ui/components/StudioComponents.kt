@@ -99,12 +99,14 @@ fun studioTextFieldColors(): TextFieldColors {
 fun StudioSwitch(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true
 ) {
     val c = Studio.colors
     Switch(
         checked = checked,
         onCheckedChange = onCheckedChange,
+        enabled = enabled,
         modifier = modifier,
         colors = SwitchDefaults.colors(
             checkedThumbColor = Color.White,
@@ -266,12 +268,12 @@ fun StudioFilterChip(
     val c = Studio.colors
     Box(
         modifier = modifier
-            .heightIn(min = 38.dp)
+            .heightIn(min = 48.dp)
             .clip(Studio.pill)
             .background(if (selected) c.accent else c.surface)
             .border(0.75.dp, if (selected) c.accent else c.separator, Studio.pill)
             .clickable(role = Role.Tab, onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 8.dp),
+            .padding(horizontal = 16.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center
     ) {
         Row(
@@ -356,7 +358,7 @@ fun StudioErrorBanner(
             if (onDismiss != null) {
                 IconButton(
                     onClick = onDismiss,
-                    modifier = Modifier.size(36.dp)
+                    modifier = Modifier.size(48.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Default.Close,
@@ -394,10 +396,10 @@ fun StudioErrorBanner(
                 if (!detail.isNullOrBlank()) {
                     Row(
                         modifier = Modifier
-                            .heightIn(min = 36.dp)
+                            .heightIn(min = 48.dp)
                             .clip(Studio.pill)
-                            .clickable { expanded = !expanded }
-                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                            .clickable(role = Role.Button) { expanded = !expanded }
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
@@ -421,11 +423,11 @@ fun StudioErrorBanner(
                 if (onRetry != null) {
                     Row(
                         modifier = Modifier
-                            .heightIn(min = 36.dp)
+                            .heightIn(min = 48.dp)
                             .clip(Studio.pill)
                             .background(c.danger)
-                            .clickable { onRetry() }
-                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                            .clickable(role = Role.Button) { onRetry() }
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
@@ -686,12 +688,12 @@ fun SleepTimerChip(
     val c = Studio.colors
     Row(
         modifier = modifier
-            .heightIn(min = 36.dp)
+            .heightIn(min = 48.dp)
             .clip(CircleShape)
             .background(c.accentSoft)
             .border(0.75.dp, c.accent.copy(alpha = 0.4f), CircleShape)
             .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 6.dp),
+            .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp)
     ) {

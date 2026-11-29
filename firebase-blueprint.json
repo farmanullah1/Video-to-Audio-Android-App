@@ -1,0 +1,279 @@
+{
+  "entities": {
+    "CloudUserProfile": {
+      "title": "CloudUserProfile",
+      "description": "User studio preferences and cloud sync profile stored at /users/{userId}.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owning user."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Display name shown in the Cloud Sync card."
+        },
+        "accentTheme": {
+          "type": "string",
+          "description": "Selected studio accent palette key."
+        },
+        "dynamicArtworkTint": {
+          "type": "boolean",
+          "description": "Whether active artwork tints the studio accent dynamically."
+        },
+        "defaultFormat": {
+          "type": "string",
+          "description": "Default output audio format preference."
+        },
+        "defaultPreset": {
+          "type": "string",
+          "description": "Default audio mastering preset preference."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp submitted via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp submitted via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "displayName",
+        "accentTheme",
+        "dynamicArtworkTint",
+        "defaultFormat",
+        "defaultPreset",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CloudTrack": {
+      "title": "CloudTrack",
+      "description": "Synced audio track metadata, AI summary, smart tags, transcript, and lyrics.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the track owner."
+        },
+        "title": {
+          "type": "string",
+          "description": "Track title."
+        },
+        "artist": {
+          "type": "string",
+          "description": "Track artist."
+        },
+        "album": {
+          "type": "string",
+          "description": "Track album."
+        },
+        "genre": {
+          "type": "string",
+          "description": "Track genre."
+        },
+        "collectionName": {
+          "type": "string",
+          "description": "Assigned library collection name."
+        },
+        "format": {
+          "type": "string",
+          "description": "Audio container/codec extension."
+        },
+        "bitrateKbps": {
+          "type": "integer",
+          "description": "Audio bitrate in kbps."
+        },
+        "sampleRateHz": {
+          "type": "integer",
+          "description": "Sample rate in Hz."
+        },
+        "channels": {
+          "type": "integer",
+          "description": "Channel count."
+        },
+        "durationMs": {
+          "type": "integer",
+          "description": "Track duration in milliseconds."
+        },
+        "fileSizeBytes": {
+          "type": "integer",
+          "description": "Local output file size in bytes."
+        },
+        "favorite": {
+          "type": "boolean",
+          "description": "Whether the track is starred as a favorite."
+        },
+        "smartTags": {
+          "type": "array",
+          "description": "Up to 12 AI-suggested or user smart tags."
+        },
+        "aiSummary": {
+          "type": "string",
+          "description": "AI-generated chapter and content summary."
+        },
+        "transcriptText": {
+          "type": "string",
+          "description": "SRT transcript text."
+        },
+        "lyricsText": {
+          "type": "string",
+          "description": "LRC synced lyrics text."
+        },
+        "outputFileName": {
+          "type": "string",
+          "description": "Original exported filename for matching across devices."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp submitted via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp submitted via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "title",
+        "artist",
+        "album",
+        "genre",
+        "collectionName",
+        "format",
+        "bitrateKbps",
+        "sampleRateHz",
+        "channels",
+        "durationMs",
+        "fileSizeBytes",
+        "favorite",
+        "smartTags",
+        "aiSummary",
+        "transcriptText",
+        "lyricsText",
+        "outputFileName",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CloudPlaylist": {
+      "title": "CloudPlaylist",
+      "description": "User-created ordered playlist syncing track references across devices.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the playlist owner."
+        },
+        "name": {
+          "type": "string",
+          "description": "Playlist display name."
+        },
+        "description": {
+          "type": "string",
+          "description": "Optional playlist description."
+        },
+        "accentHex": {
+          "type": "string",
+          "description": "Hex accent color identifier for playlist badge."
+        },
+        "trackSyncIds": {
+          "type": "array",
+          "description": "Ordered list of track sync IDs belonging to the playlist."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp submitted via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp submitted via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "name",
+        "description",
+        "accentHex",
+        "trackSyncIds",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CloudBookmark": {
+      "title": "CloudBookmark",
+      "description": "Timestamped bookmark attached to a synced audio track.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the bookmark owner."
+        },
+        "trackSyncId": {
+          "type": "string",
+          "description": "Sync ID of the parent track."
+        },
+        "positionMs": {
+          "type": "integer",
+          "description": "Bookmark position in milliseconds."
+        },
+        "label": {
+          "type": "string",
+          "description": "Bookmark note label."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp submitted via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp submitted via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "trackSyncId",
+        "positionMs",
+        "label",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/CloudUserProfile"
+      },
+      "description": "Per-user studio preferences and cloud sync profile."
+    },
+    "/users/{userId}/tracks/{trackId}": {
+      "schema": {
+        "$ref": "#/entities/CloudTrack"
+      },
+      "description": "Per-user synced track metadata, AI chapters/summaries, smart tags, transcripts, and lyrics."
+    },
+    "/users/{userId}/playlists/{playlistId}": {
+      "schema": {
+        "$ref": "#/entities/CloudPlaylist"
+      },
+      "description": "Per-user ordered playlists."
+    },
+    "/users/{userId}/bookmarks/{bookmarkId}": {
+      "schema": {
+        "$ref": "#/entities/CloudBookmark"
+      },
+      "description": "Per-user timestamp bookmarks linked to synced tracks."
+    }
+  }
+}

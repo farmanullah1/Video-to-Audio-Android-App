@@ -30,14 +30,17 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Archive
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.FastRewind
 import androidx.compose.material.icons.filled.Favorite
@@ -46,10 +49,10 @@ import androidx.compose.material.icons.filled.FileUpload
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Loop
+import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.QueueMusic
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.RepeatOne
 import androidx.compose.material.icons.filled.RingVolume
@@ -62,12 +65,14 @@ import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Transform
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RangeSlider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -80,14 +85,18 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.example.ai.AiTrackInsights
 import com.example.data.AudioEntity
 import com.example.data.AudioRepository
+import com.example.data.BookmarkEntity
 import com.example.domain.OutputFormat
 import com.example.dsp.ChapterMarker
 import com.example.dsp.SilenceDetector
@@ -105,6 +114,7 @@ import com.example.ui.components.SleepTimerChip
 import com.example.ui.components.SpectrumVisualizer
 import com.example.ui.components.StudioFilterChip
 import com.example.ui.components.StudioProgress
+import com.example.ui.components.StudioSwitch
 import com.example.ui.components.TextAction
 import com.example.ui.components.WaveformScrubber
 import com.example.ui.components.studioTextFieldColors
@@ -184,6 +194,25 @@ fun AudioDetailScreen(
     onGenerateSpeechCues: () -> Unit = {},
     onBakePlaybackEffects: () -> Unit = {},
     hasActiveFx: Boolean = false,
+    spectrumBands: List<Float> = emptyList(),
+    bookmarks: List<BookmarkEntity> = emptyList(),
+    masteringCompress: Boolean = false,
+    masteringVocalRemover: Boolean = false,
+    onAddBookmark: (String) -> Unit = {},
+    onDeleteBookmark: (Long) -> Unit = {},
+    onMasteringCompressChange: (Boolean) -> Unit = {},
+    onMasteringVocalRemoverChange: (Boolean) -> Unit = {},
+    aiBusyTrackId: Long? = null,
+    aiStreamingTranscript: String? = null,
+    aiStatusMessage: String? = null,
+    aiErrorMessage: String? = null,
+    aiInsights: AiTrackInsights? = null,
+    onStartAiTranscription: () -> Unit = {},
+    onGenerateAiSyncedLrc: () -> Unit = {},
+    onAnalyzeAiInsights: () -> Unit = {},
+    onApplyAiInsights: (AiTrackInsights) -> Unit = {},
+    onCancelAiJob: () -> Unit = {},
+    onExportAudiogram: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     BackHandler(enabled = showBackButton) { onBack() }
@@ -329,7 +358,11 @@ fun AudioDetailScreen(
                             onSetAbLoopStart = onSetAbLoopStart,
                             onSetAbLoopEnd = onSetAbLoopEnd,
                             onToggleAbLoop = onToggleAbLoop,
-                            onClearAbLoop = onClearAbLoop
+                            onClearAbLoop = onClearAbLoop,
+                            spectrumBands = spectrumBands,
+                            bookmarks = bookmarks,
+                            onAddBookmark = onAddBookmark,
+                            onDeleteBookmark = onDeleteBookmark
                         )
                     }
 
@@ -357,6 +390,7 @@ fun AudioDetailScreen(
                             currentPositionMs = currentPositionMs,
                             isTrimPreviewPlaying = isTrimPreviewPlaying,
                             manualSplitMarkersMs = manualSplitMarkersMs,
+                            bookmarks = bookmarks,
                             onSeek = onSeek,
                             onToggleTrimPreview = onToggleTrimPreview,
                             onTrimAndSave = onTrimAndSave,
@@ -375,6 +409,16 @@ fun AudioDetailScreen(
                             record = record,
                             isBusy = isBusy,
                             currentPositionMs = currentPositionMs,
+                            aiBusyTrackId = aiBusyTrackId,
+                            aiStreamingTranscript = aiStreamingTranscript,
+                            aiStatusMessage = aiStatusMessage,
+                            aiErrorMessage = aiErrorMessage,
+                            aiInsights = aiInsights,
+                            onStartAiTranscription = onStartAiTranscription,
+                            onGenerateAiSyncedLrc = onGenerateAiSyncedLrc,
+                            onAnalyzeAiInsights = onAnalyzeAiInsights,
+                            onApplyAiInsights = onApplyAiInsights,
+                            onCancelAiJob = onCancelAiJob,
                             onUpdateTranscript = onUpdateTranscript,
                             onUpdateLyrics = onUpdateLyrics,
                             onImportText = onImportText,
@@ -392,8 +436,13 @@ fun AudioDetailScreen(
                             hasActiveFx = hasActiveFx,
                             playbackSpeed = playbackSpeed,
                             playbackPitch = playbackPitch,
+                            masteringCompress = masteringCompress,
+                            masteringVocalRemover = masteringVocalRemover,
+                            onMasteringCompressChange = onMasteringCompressChange,
+                            onMasteringVocalRemoverChange = onMasteringVocalRemoverChange,
                             onUpdateCoverArt = onUpdateCoverArt,
                             onUpdateMetadata = onUpdateMetadata,
+                            onExportAudiogram = onExportAudiogram,
                             onSetRingtone = onSetRingtone,
                             onTranscodeFormat = onTranscodeFormat,
                             onBakePlaybackEffects = onBakePlaybackEffects,
@@ -440,9 +489,16 @@ private fun PlayerSection(
     onSetAbLoopStart: () -> Unit,
     onSetAbLoopEnd: () -> Unit,
     onToggleAbLoop: () -> Unit,
-    onClearAbLoop: () -> Unit
+    onClearAbLoop: () -> Unit,
+    spectrumBands: List<Float>,
+    bookmarks: List<BookmarkEntity>,
+    onAddBookmark: (String) -> Unit,
+    onDeleteBookmark: (Long) -> Unit
 ) {
     val c = Studio.colors
+    val haptic = LocalHapticFeedback.current
+    var showBookmarkNoteDialog by remember { mutableStateOf(false) }
+    var bookmarkNoteInput by remember { mutableStateOf("") }
 
     GroupedCard {
         Column(
@@ -477,7 +533,10 @@ private fun PlayerSection(
                         size = 96.dp,
                         cornerRadius = 22.dp
                     )
-                    SpectrumVisualizer(isPlaying = isPlaying)
+                    SpectrumVisualizer(
+                        isPlaying = isPlaying,
+                        bands = spectrumBands
+                    )
                 }
             }
 
@@ -575,7 +634,10 @@ private fun PlayerSection(
                         .size(64.dp)
                         .clip(CircleShape)
                         .background(c.accent)
-                        .clickable { onTogglePlay() }
+                        .clickable {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onTogglePlay()
+                        }
                         .testTag("player_play_pause"),
                     contentAlignment = Alignment.Center
                 ) {
@@ -798,7 +860,7 @@ private fun PlayerSection(
                         horizontalArrangement = Arrangement.Center
                     ) {
                         Icon(
-                            imageVector = Icons.Default.QueueMusic,
+                            imageVector = Icons.AutoMirrored.Filled.QueueMusic,
                             contentDescription = "Open Playback Queue",
                             tint = c.accent,
                             modifier = Modifier.size(15.dp)
@@ -849,7 +911,10 @@ private fun PlayerSection(
                             .clip(Studio.pill)
                             .background(if (abLoopStartMs != null) c.accentSoft else c.surfaceElevated)
                             .border(0.75.dp, if (abLoopStartMs != null) c.accent else c.separator, Studio.pill)
-                            .clickable { onSetAbLoopStart() }
+                            .clickable {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSetAbLoopStart()
+                            }
                             .padding(horizontal = 8.dp, vertical = 8.dp)
                             .testTag("ab_set_a"),
                         contentAlignment = Alignment.Center
@@ -867,7 +932,10 @@ private fun PlayerSection(
                             .clip(Studio.pill)
                             .background(if (abLoopEndMs != null) c.accentSoft else c.surfaceElevated)
                             .border(0.75.dp, if (abLoopEndMs != null) c.accent else c.separator, Studio.pill)
-                            .clickable { onSetAbLoopEnd() }
+                            .clickable {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSetAbLoopEnd()
+                            }
                             .padding(horizontal = 8.dp, vertical = 8.dp)
                             .testTag("ab_set_b"),
                         contentAlignment = Alignment.Center
@@ -884,7 +952,10 @@ private fun PlayerSection(
                             .clip(Studio.pill)
                             .background(if (isAbLoopEnabled) c.accent else c.surfaceElevated)
                             .border(0.75.dp, if (isAbLoopEnabled) c.accent else c.separator, Studio.pill)
-                            .clickable { onToggleAbLoop() }
+                            .clickable {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onToggleAbLoop()
+                            }
                             .padding(horizontal = 10.dp, vertical = 8.dp)
                             .testTag("ab_loop_toggle"),
                         verticalAlignment = Alignment.CenterVertically,
@@ -905,7 +976,10 @@ private fun PlayerSection(
                     }
                     if (abLoopStartMs != null || abLoopEndMs != null) {
                         IconButton(
-                            onClick = onClearAbLoop,
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onClearAbLoop()
+                            },
                             modifier = Modifier
                                 .size(48.dp)
                                 .testTag("ab_clear")
@@ -919,8 +993,196 @@ private fun PlayerSection(
                         }
                     }
                 }
+
+                // Timestamped Bookmarks Strip
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (bookmarks.isEmpty()) "BOOKMARKS" else "BOOKMARKS (${bookmarks.size})",
+                            style = StudioType.sectionLabel,
+                            color = c.labelSecondary
+                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .clip(Studio.pill)
+                                    .background(c.surfaceElevated)
+                                    .border(0.75.dp, c.separator, Studio.pill)
+                                    .clickable {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        bookmarkNoteInput = ""
+                                        showBookmarkNoteDialog = true
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 8.dp)
+                                    .testTag("add_bookmark_note_button"),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Edit,
+                                    contentDescription = "Add bookmark with note",
+                                    tint = c.labelSecondary,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = "Note",
+                                    style = StudioType.caption,
+                                    color = c.label,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .clip(Studio.pill)
+                                    .background(c.accentSoft)
+                                    .border(0.75.dp, c.accent.copy(alpha = 0.3f), Studio.pill)
+                                    .clickable {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        onAddBookmark("")
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                                    .testTag("add_bookmark_button"),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Bookmark,
+                                    contentDescription = "Pin timestamp bookmark",
+                                    tint = c.accent,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Text(
+                                    text = "+ Pin @ ${AudioRepository.formatDuration(currentPositionMs)}",
+                                    style = StudioType.caption,
+                                    color = c.accent,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                    }
+
+                    if (bookmarks.isNotEmpty()) {
+                        LazyRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            items(bookmarks, key = { it.id }) { bm ->
+                                val timeText = AudioRepository.formatDuration(bm.positionMs)
+                                val chipLabel = if (bm.label.isNotBlank() && !bm.label.startsWith("Pin @")) {
+                                    "$timeText · ${bm.label}"
+                                } else {
+                                    timeText
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .clip(Studio.pill)
+                                        .background(c.surfaceElevated)
+                                        .border(0.75.dp, c.separator, Studio.pill)
+                                        .clickable {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            val frac = if (record.durationMs > 0L) {
+                                                (bm.positionMs.toFloat() / record.durationMs.toFloat()).coerceIn(0f, 1f)
+                                            } else 0f
+                                            onSeek(frac)
+                                        }
+                                        .padding(start = 10.dp, top = 4.dp, end = 4.dp, bottom = 4.dp)
+                                        .testTag("bookmark_chip_${bm.id}"),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Bookmark,
+                                        contentDescription = null,
+                                        tint = c.accent,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Text(
+                                        text = chipLabel,
+                                        style = StudioType.mono,
+                                        color = c.label,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    IconButton(
+                                        onClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onDeleteBookmark(bm.id)
+                                        },
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .testTag("delete_bookmark_${bm.id}")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Close,
+                                            contentDescription = "Delete bookmark",
+                                            tint = c.labelSecondary,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
+    }
+
+    if (showBookmarkNoteDialog) {
+        AlertDialog(
+            onDismissRequest = { showBookmarkNoteDialog = false },
+            containerColor = c.surfaceElevated,
+            title = {
+                Text(
+                    text = "Pin Bookmark @ ${AudioRepository.formatDuration(currentPositionMs)}",
+                    style = StudioType.title,
+                    color = c.label
+                )
+            },
+            text = {
+                OutlinedTextField(
+                    value = bookmarkNoteInput,
+                    onValueChange = { if (it.length <= 40) bookmarkNoteInput = it },
+                    label = { Text("Optional Note") },
+                    placeholder = { Text("e.g. Intro hook, Key quote") },
+                    singleLine = true,
+                    colors = studioTextFieldColors(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("bookmark_note_input")
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onAddBookmark(bookmarkNoteInput.trim())
+                        showBookmarkNoteDialog = false
+                    },
+                    modifier = Modifier.testTag("confirm_bookmark_note_button")
+                ) {
+                    Text("Pin Bookmark", color = c.accent)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showBookmarkNoteDialog = false }) {
+                    Text("Cancel", color = c.labelSecondary)
+                }
+            }
+        )
     }
 }
 
@@ -933,6 +1195,7 @@ private fun TrimAndChaptersSection(
     currentPositionMs: Long,
     isTrimPreviewPlaying: Boolean,
     manualSplitMarkersMs: List<Long>,
+    bookmarks: List<BookmarkEntity>,
     onSeek: (Float) -> Unit,
     onToggleTrimPreview: (startMs: Long, endMs: Long) -> Unit,
     onTrimAndSave: (startMs: Long, endMs: Long) -> Unit,
@@ -944,6 +1207,7 @@ private fun TrimAndChaptersSection(
     onExportChaptersSrt: (List<ChapterMarker>) -> Unit
 ) {
     val c = Studio.colors
+    val haptic = LocalHapticFeedback.current
     val maxDuration = record.durationMs.toFloat().coerceAtLeast(1000f)
     var sliderRange by remember(record.id, record.durationMs) { mutableStateOf(0f..maxDuration) }
 
@@ -1003,6 +1267,54 @@ private fun TrimAndChaptersSection(
                         inactiveTrackColor = c.separator
                     )
                 )
+
+                if (bookmarks.isNotEmpty()) {
+                    LazyRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        items(bookmarks, key = { it.id }) { bm ->
+                            val timeStr = AudioRepository.formatDuration(bm.positionMs)
+                            val label = if (bm.label.isNotBlank() && !bm.label.startsWith("Pin @")) {
+                                "$timeStr · ${bm.label}"
+                            } else {
+                                timeStr
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .clip(Studio.pill)
+                                    .background(c.accentSoft)
+                                    .border(0.75.dp, c.accent.copy(alpha = 0.25f), Studio.pill)
+                                    .clickable {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        val frac = if (record.durationMs > 0L) {
+                                            (bm.positionMs.toFloat() / record.durationMs.toFloat()).coerceIn(0f, 1f)
+                                        } else 0f
+                                        onSeek(frac)
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 8.dp)
+                                    .testTag("trim_bookmark_chip_${bm.id}"),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Bookmark,
+                                    contentDescription = "Seek to bookmark",
+                                    tint = c.accent,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Text(
+                                    text = label,
+                                    style = StudioType.mono,
+                                    color = c.accent,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1083,7 +1395,10 @@ private fun TrimAndChaptersSection(
                     icon = Icons.Default.Add,
                     label = "+ Split Marker @ ${AudioRepository.formatDuration(targetPosForMarker)}",
                     enabled = !isBusy && record.durationMs >= 1500L,
-                    onClick = { onAddSplitMarker(targetPosForMarker) },
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onAddSplitMarker(targetPosForMarker)
+                    },
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("add_split_marker_button")
@@ -1097,10 +1412,11 @@ private fun TrimAndChaptersSection(
                         manualSplitMarkersMs.forEach { markerMs ->
                             Row(
                                 modifier = Modifier
+                                    .heightIn(min = 48.dp)
                                     .clip(Studio.pill)
                                     .background(c.accentSoft)
                                     .clickable { onRemoveSplitMarker(markerMs) }
-                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
@@ -1158,7 +1474,10 @@ private fun TrimAndChaptersSection(
                         text = if (isBusy) "Splitting Chapters..." else "Split into ${effectiveChapters.size} Tracks",
                         icon = Icons.Default.ContentCut,
                         enabled = !isBusy,
-                        onClick = { onSplitChapters(effectiveChapters) },
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onSplitChapters(effectiveChapters)
+                        },
                         modifier = Modifier.testTag("split_tracks_button")
                     )
                 }
@@ -1191,11 +1510,22 @@ private fun TrimAndChaptersSection(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TextAndLyricsSection(
     record: AudioEntity,
     isBusy: Boolean,
     currentPositionMs: Long,
+    aiBusyTrackId: Long?,
+    aiStreamingTranscript: String?,
+    aiStatusMessage: String?,
+    aiErrorMessage: String?,
+    aiInsights: AiTrackInsights?,
+    onStartAiTranscription: () -> Unit,
+    onGenerateAiSyncedLrc: () -> Unit,
+    onAnalyzeAiInsights: () -> Unit,
+    onApplyAiInsights: (AiTrackInsights) -> Unit,
+    onCancelAiJob: () -> Unit,
     onUpdateTranscript: (String) -> Unit,
     onUpdateLyrics: (String) -> Unit,
     onImportText: (TextImportTarget) -> Unit,
@@ -1204,12 +1534,175 @@ private fun TextAndLyricsSection(
     onGenerateSpeechCues: () -> Unit
 ) {
     val c = Studio.colors
+    val haptic = LocalHapticFeedback.current
     var transcript by remember(record.id, record.transcriptText) { mutableStateOf(record.transcriptText) }
     var lyrics by remember(record.id, record.lyricsText) { mutableStateOf(record.lyricsText) }
 
     val fieldColors = studioTextFieldColors()
+    val isAiRunningForThisTrack = aiBusyTrackId == record.id
+    val isAnyAiBusy = aiBusyTrackId != null
 
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        GroupedCard {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.AutoAwesome,
+                            contentDescription = null,
+                            tint = c.accent,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = "AI STUDIO INTELLIGENCE",
+                            style = StudioType.sectionLabel,
+                            color = c.labelSecondary
+                        )
+                    }
+                    if (isAiRunningForThisTrack) {
+                        TextAction(
+                            text = "Cancel",
+                            danger = true,
+                            onClick = onCancelAiJob,
+                            modifier = Modifier.testTag("cancel_ai_job_button")
+                        )
+                    }
+                }
+
+                if (isAiRunningForThisTrack) {
+                    StudioProgress(fraction = null)
+                    Text(
+                        text = aiStatusMessage ?: "Processing audio with AI...",
+                        style = StudioType.footnote,
+                        color = c.accent
+                    )
+                    if (!aiStreamingTranscript.isNullOrBlank()) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 60.dp, max = 140.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(c.surfaceElevated)
+                                .border(0.75.dp, c.separator, RoundedCornerShape(12.dp))
+                                .padding(10.dp)
+                        ) {
+                            Text(
+                                text = aiStreamingTranscript.takeLast(500),
+                                style = StudioType.mono,
+                                color = c.label
+                            )
+                        }
+                    }
+                }
+
+                if (!aiErrorMessage.isNullOrBlank()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(c.danger.copy(alpha = 0.1f))
+                            .border(0.75.dp, c.danger.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+                            .padding(10.dp)
+                    ) {
+                        Text(
+                            text = aiErrorMessage,
+                            style = StudioType.footnote,
+                            color = c.danger
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    SmallTextToolButton(
+                        icon = Icons.Default.AutoAwesome,
+                        label = "AI Transcribe (.SRT)",
+                        enabled = !isBusy && !isAnyAiBusy,
+                        onClick = onStartAiTranscription,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("ai_transcribe_srt_button")
+                    )
+                    SmallTextToolButton(
+                        icon = Icons.Default.Sync,
+                        label = "AI Sync Lyrics (.LRC)",
+                        enabled = !isBusy && !isAnyAiBusy,
+                        onClick = onGenerateAiSyncedLrc,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("ai_sync_lrc_button")
+                    )
+                }
+
+                SmallTextToolButton(
+                    icon = Icons.Default.AutoFixHigh,
+                    label = "Analyze Summary, Smart Tags & Chapters",
+                    enabled = !isBusy && !isAnyAiBusy,
+                    onClick = onAnalyzeAiInsights,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("ai_analyze_insights_button")
+                )
+
+                val displaySummary = aiInsights?.summary?.takeIf { it.isNotBlank() } ?: record.aiSummary
+                val displayTags = aiInsights?.smartTags?.takeIf { it.isNotEmpty() } ?: record.smartTagList
+                if (displaySummary.isNotBlank() || displayTags.isNotEmpty()) {
+                    Hairline()
+                    if (displaySummary.isNotBlank()) {
+                        Text(
+                            text = displaySummary,
+                            style = StudioType.footnote,
+                            color = c.label
+                        )
+                    }
+                    if (displayTags.isNotEmpty()) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            displayTags.forEach { tag ->
+                                Box(
+                                    modifier = Modifier
+                                        .clip(Studio.pill)
+                                        .background(c.accentSoft)
+                                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                                ) {
+                                    Text(
+                                        text = "#$tag",
+                                        style = StudioType.caption,
+                                        color = c.accent,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    if (aiInsights != null) {
+                        SecondaryButton(
+                            text = "Apply AI Title, Tags & ${aiInsights.chapters.size} Chapters",
+                            icon = Icons.Default.AutoAwesome,
+                            onClick = { onApplyAiInsights(aiInsights) },
+                            modifier = Modifier.testTag("apply_ai_insights_button")
+                        )
+                    }
+                }
+            }
+        }
+
         GroupedCard {
             Column(
                 modifier = Modifier
@@ -1318,6 +1811,7 @@ private fun TextAndLyricsSection(
                         .background(c.accentSoft)
                         .border(0.75.dp, c.accent.copy(alpha = 0.35f), Studio.pill)
                         .clickable {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             val formattedTag = LrcCodec.formatTimestamp(currentPositionMs)
                             val lines = lyrics.lines().toMutableList()
                             val unSyncedIndex = lines.indexOfFirst { !it.trim().startsWith("[") && it.isNotBlank() }
@@ -1405,8 +1899,13 @@ private fun InfoAndExportSection(
     hasActiveFx: Boolean,
     playbackSpeed: Float,
     playbackPitch: Float,
+    masteringCompress: Boolean,
+    masteringVocalRemover: Boolean,
+    onMasteringCompressChange: (Boolean) -> Unit,
+    onMasteringVocalRemoverChange: (Boolean) -> Unit,
     onUpdateCoverArt: (Uri?) -> Unit,
     onUpdateMetadata: (title: String, artist: String, album: String, genre: String, collectionName: String) -> Unit,
+    onExportAudiogram: () -> Unit,
     onSetRingtone: () -> Unit,
     onTranscodeFormat: (OutputFormat) -> Unit,
     onBakePlaybackEffects: () -> Unit,
@@ -1416,6 +1915,7 @@ private fun InfoAndExportSection(
     onShare: () -> Unit
 ) {
     val c = Studio.colors
+    val haptic = LocalHapticFeedback.current
     var title by remember(record.id, record.title) { mutableStateOf(record.title) }
     var artist by remember(record.id, record.artist) { mutableStateOf(record.artist) }
     var album by remember(record.id, record.album) { mutableStateOf(record.album) }
@@ -1578,12 +2078,12 @@ private fun InfoAndExportSection(
                         .forEach { targetFmt ->
                             Box(
                                 modifier = Modifier
-                                    .heightIn(min = 40.dp)
+                                    .heightIn(min = 48.dp)
                                     .clip(Studio.pill)
                                     .background(c.surfaceElevated)
                                     .border(0.75.dp, c.separator, Studio.pill)
                                     .clickable(enabled = !isBusy) { onTranscodeFormat(targetFmt) }
-                                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
@@ -1596,22 +2096,152 @@ private fun InfoAndExportSection(
                         }
                 }
 
+                Hairline()
+
+                Text(text = "MASTERING DSP", style = StudioType.sectionLabel, color = c.labelSecondary)
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onMasteringCompressChange(!masteringCompress)
+                        }
+                        .padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text(text = "Dynamic Range Compressor", style = StudioType.subhead, color = c.label)
+                        Text(
+                            text = "Soft-knee leveling for consistent loudness",
+                            style = StudioType.caption,
+                            color = c.labelSecondary
+                        )
+                    }
+                    StudioSwitch(
+                        checked = masteringCompress,
+                        onCheckedChange = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onMasteringCompressChange(it)
+                        },
+                        modifier = Modifier.testTag("detail_compressor_switch")
+                    )
+                }
+
+                val supportsStereoVocalRemover = record.channels >= 2
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable(enabled = supportsStereoVocalRemover) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onMasteringVocalRemoverChange(!masteringVocalRemover)
+                        }
+                        .padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text(
+                            text = "Stereo Vocal Remover (Karaoke)",
+                            style = StudioType.subhead,
+                            color = if (supportsStereoVocalRemover) c.label else c.labelTertiary
+                        )
+                        Text(
+                            text = if (supportsStereoVocalRemover) {
+                                "Attenuates centered vocals while keeping bass"
+                            } else {
+                                "Requires stereo audio (disabled for mono tracks)"
+                            },
+                            style = StudioType.caption,
+                            color = c.labelSecondary
+                        )
+                    }
+                    StudioSwitch(
+                        checked = supportsStereoVocalRemover && masteringVocalRemover,
+                        enabled = supportsStereoVocalRemover,
+                        onCheckedChange = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onMasteringVocalRemoverChange(it)
+                        },
+                        modifier = Modifier.testTag("detail_vocal_remover_switch")
+                    )
+                }
+
                 SecondaryButton(
-                    text = if (isBusy) "Rendering FX Copy..." else "Render with Speed, Pitch & EQ",
+                    text = if (isBusy) "Rendering FX Copy..." else "Render with Mastering & FX",
                     icon = Icons.Default.AutoFixHigh,
                     enabled = !isBusy && hasActiveFx,
-                    onClick = onBakePlaybackEffects,
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onBakePlaybackEffects()
+                    },
                     modifier = Modifier.testTag("bake_fx_button")
                 )
                 Text(
                     text = if (hasActiveFx) {
-                        "Active FX ready to bake: Speed ${playbackSpeed}x • Pitch ${playbackPitch}x"
+                        "Active FX ready to bake: Speed ${playbackSpeed}x • Pitch ${playbackPitch}x" +
+                            (if (masteringCompress) " • Compressor" else "") +
+                            (if (supportsStereoVocalRemover && masteringVocalRemover) " • Vocal Remover" else "")
                     } else {
-                        "Adjust Speed, Pitch, or Equalizer in the Player tab to enable FX rendering."
+                        "Adjust Speed, Pitch, Equalizer, or toggle Mastering DSP above to render an FX copy."
                     },
                     style = StudioType.caption,
                     color = c.labelSecondary
                 )
+            }
+        }
+
+        if (record.aiSummary.isNotBlank() || record.smartTagList.isNotEmpty()) {
+            GroupedCard {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.AutoAwesome,
+                            contentDescription = null,
+                            tint = c.accent,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(text = "AI SUMMARY & TAGS", style = StudioType.sectionLabel, color = c.labelSecondary)
+                    }
+                    if (record.aiSummary.isNotBlank()) {
+                        Text(text = record.aiSummary, style = StudioType.footnote, color = c.label)
+                    }
+                    if (record.smartTagList.isNotEmpty()) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            record.smartTagList.forEach { tag ->
+                                Box(
+                                    modifier = Modifier
+                                        .clip(Studio.pill)
+                                        .background(c.accentSoft)
+                                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                                ) {
+                                    Text(
+                                        text = "#$tag",
+                                        style = StudioType.caption,
+                                        color = c.accent,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
 
@@ -1624,6 +2254,13 @@ private fun InfoAndExportSection(
             ) {
                 Text(text = "EXPORT & SHARING", style = StudioType.sectionLabel, color = c.labelSecondary)
 
+                ExportActionTile(
+                    icon = Icons.Default.Movie,
+                    title = "Export Audiogram Video (MP4)",
+                    subtitle = "Hardware H.264 video with artwork & live waveform",
+                    onClick = onExportAudiogram,
+                    modifier = Modifier.testTag("export_audiogram_button")
+                )
                 ExportActionTile(
                     icon = Icons.Default.RingVolume,
                     title = "Set as Ringtone / Alert",
@@ -1666,11 +2303,12 @@ private fun ExportActionTile(
     icon: ImageVector,
     title: String,
     subtitle: String,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val c = Studio.colors
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .heightIn(min = 56.dp)
             .clip(RoundedCornerShape(16.dp))

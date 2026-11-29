@@ -218,6 +218,8 @@ class MuxedAudioEngine : AudioEngine {
             val encInfo = MediaCodec.BufferInfo()
             val gainEnvelope = LoudnessNormalizer.SmoothedGainEnvelope()
             val noiseGateState = PcmDspProcessor.NoiseGateState()
+            val compressorState = PcmDspProcessor.SoftKneeCompressorState()
+            val vocalRemoverState = PcmDspProcessor.VocalRemoverState()
             val speedFactor = spec.effects.bakeSpeed.coerceIn(0.5f, 2.5f)
             val pitchFactor = spec.effects.bakePitch.coerceIn(0.5f, 2.0f)
             val timeStretchRatio = speedFactor / pitchFactor
@@ -430,6 +432,22 @@ class MuxedAudioEngine : AudioEngine {
                                     channels = outChannels,
                                     inRate = sampleRate,
                                     outRate = outSampleRate
+                                )
+                            }
+                            if (spec.effects.vocalRemover) {
+                                chunk = PcmDspProcessor.applyStereoVocalRemover(
+                                    pcmBytes = chunk,
+                                    sampleRate = outSampleRate,
+                                    channels = outChannels,
+                                    state = vocalRemoverState
+                                )
+                            }
+                            if (spec.effects.compressDynamics) {
+                                chunk = PcmDspProcessor.applyDynamicCompressor(
+                                    pcmBytes = chunk,
+                                    sampleRate = outSampleRate,
+                                    channels = outChannels,
+                                    state = compressorState
                                 )
                             }
                             if (spec.effects.hasBakedSpeedOrPitch()) {

@@ -4,14 +4,28 @@ import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.domain.OutputFormat
 import com.example.dsp.EqualizerState
 import com.example.ui.RepeatMode
 import com.example.ui.theme.AppearanceMode
+import com.example.ui.theme.StudioAccentPalette
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+
+enum class CaptureWorkflowMode(val label: String, val subtitle: String) {
+    SAVE_TO_LIBRARY("Save to Library", "Save voice memos directly and stay in Studio"),
+    OPEN_EDITOR("Open Editor", "Open recorded tracks in the player & editor right away"),
+    ASK_EACH_TIME("Ask Each Time", "Choose Save, Edit, or Add to Queue after stopping")
+}
+
+enum class ShareWorkflowMode(val label: String, val subtitle: String) {
+    ADD_TO_QUEUE("Add to Queue", "Queue shared videos or audio for conversion"),
+    AUTO_OPEN_AUDIO("Auto-Open Audio", "Import shared audio straight into Library & Editor"),
+    ASK_EACH_TIME("Ask Each Time", "Ask whether to Convert or Import when files are shared")
+}
 
 private val Context.dataStore by preferencesDataStore("studio_settings")
 
@@ -20,6 +34,10 @@ class SettingsRepository(private val context: Context) {
     private object Keys {
         val APPEARANCE = stringPreferencesKey("appearance_mode")
         val REDUCE_MOTION = booleanPreferencesKey("reduce_motion")
+        val ACCENT_PALETTE = stringPreferencesKey("accent_palette")
+        val DYNAMIC_ARTWORK_TINT = booleanPreferencesKey("dynamic_artwork_tint")
+        val ONBOARDING_DISMISSED = booleanPreferencesKey("onboarding_dismissed")
+        val LAST_CLOUD_SYNC_MS = longPreferencesKey("last_cloud_sync_ms")
         val NAMING_TEMPLATE = stringPreferencesKey("naming_template")
         val DEFAULT_PRESET = stringPreferencesKey("default_preset")
         val DEFAULT_FORMAT = stringPreferencesKey("default_format")
@@ -31,6 +49,8 @@ class SettingsRepository(private val context: Context) {
         val PLAYBACK_SHUFFLE = booleanPreferencesKey("playback_shuffle")
         val PLAYBACK_REPEAT = stringPreferencesKey("playback_repeat")
         val PLAYBACK_AUTO_NEXT = booleanPreferencesKey("playback_auto_next")
+        val CAPTURE_WORKFLOW = stringPreferencesKey("capture_workflow_mode")
+        val SHARE_WORKFLOW = stringPreferencesKey("share_workflow_mode")
     }
 
     val appearance: Flow<AppearanceMode> = context.dataStore.data.map { prefs ->
@@ -41,6 +61,23 @@ class SettingsRepository(private val context: Context) {
 
     val reduceMotion: Flow<Boolean> = context.dataStore.data.map { prefs ->
         prefs[Keys.REDUCE_MOTION] ?: false
+    }
+
+    val accentPalette: Flow<StudioAccentPalette> = context.dataStore.data.map { prefs ->
+        val raw = prefs[Keys.ACCENT_PALETTE] ?: StudioAccentPalette.AZURE.name
+        StudioAccentPalette.entries.firstOrNull { it.name == raw } ?: StudioAccentPalette.AZURE
+    }
+
+    val dynamicArtworkTint: Flow<Boolean> = context.dataStore.data.map { prefs ->
+        prefs[Keys.DYNAMIC_ARTWORK_TINT] ?: true
+    }
+
+    val onboardingDismissed: Flow<Boolean> = context.dataStore.data.map { prefs ->
+        prefs[Keys.ONBOARDING_DISMISSED] ?: false
+    }
+
+    val lastCloudSyncMs: Flow<Long> = context.dataStore.data.map { prefs ->
+        prefs[Keys.LAST_CLOUD_SYNC_MS] ?: 0L
     }
 
     val namingTemplate: Flow<String> = context.dataStore.data.map { prefs ->
@@ -88,12 +125,40 @@ class SettingsRepository(private val context: Context) {
         prefs[Keys.PLAYBACK_AUTO_NEXT] ?: true
     }
 
+    val captureWorkflowMode: Flow<CaptureWorkflowMode> = context.dataStore.data.map { prefs ->
+        runCatching {
+            CaptureWorkflowMode.valueOf(prefs[Keys.CAPTURE_WORKFLOW] ?: CaptureWorkflowMode.ASK_EACH_TIME.name)
+        }.getOrDefault(CaptureWorkflowMode.ASK_EACH_TIME)
+    }
+
+    val shareWorkflowMode: Flow<ShareWorkflowMode> = context.dataStore.data.map { prefs ->
+        runCatching {
+            ShareWorkflowMode.valueOf(prefs[Keys.SHARE_WORKFLOW] ?: ShareWorkflowMode.ASK_EACH_TIME.name)
+        }.getOrDefault(ShareWorkflowMode.ASK_EACH_TIME)
+    }
+
     suspend fun setAppearance(mode: AppearanceMode) {
         context.dataStore.edit { it[Keys.APPEARANCE] = mode.name }
     }
 
     suspend fun setReduceMotion(enabled: Boolean) {
         context.dataStore.edit { it[Keys.REDUCE_MOTION] = enabled }
+    }
+
+    suspend fun setAccentPalette(palette: StudioAccentPalette) {
+        context.dataStore.edit { it[Keys.ACCENT_PALETTE] = palette.name }
+    }
+
+    suspend fun setDynamicArtworkTint(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.DYNAMIC_ARTWORK_TINT] = enabled }
+    }
+
+    suspend fun setOnboardingDismissed(dismissed: Boolean) {
+        context.dataStore.edit { it[Keys.ONBOARDING_DISMISSED] = dismissed }
+    }
+
+    suspend fun setLastCloudSyncMs(timestampMs: Long) {
+        context.dataStore.edit { it[Keys.LAST_CLOUD_SYNC_MS] = timestampMs }
     }
 
     suspend fun setNamingTemplate(template: String) {
@@ -128,5 +193,13 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setAutoPlayNext(enabled: Boolean) {
         context.dataStore.edit { it[Keys.PLAYBACK_AUTO_NEXT] = enabled }
+    }
+
+    suspend fun setCaptureWorkflowMode(mode: CaptureWorkflowMode) {
+        context.dataStore.edit { it[Keys.CAPTURE_WORKFLOW] = mode.name }
+    }
+
+    suspend fun setShareWorkflowMode(mode: ShareWorkflowMode) {
+        context.dataStore.edit { it[Keys.SHARE_WORKFLOW] = mode.name }
     }
 }

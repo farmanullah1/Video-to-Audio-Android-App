@@ -236,6 +236,125 @@ object PcmDspProcessor {
         }
     }
 
+    class SoftKneeCompressorState(
+        var envelope: Float = 0f
+    )
+
+    /**
+     * Soft-knee RMS dynamic range compressor (-18 dBFS threshold, 3.5:1 ratio, auto makeup).
+     */
+    fun applyDynamicCompressor(
+        pcmBytes: ByteArray,
+        sampleRate: Int,
+        channels: Int,
+        state: SoftKneeCompressorState,
+        thresholdDb: Float = -18f,
+        ratio: Float = 3.5f,
+        kneeDb: Float = 6f,
+        makeupGainDb: Float = 3.5f
+    ): ByteArray {
+        if (pcmBytes.size < 2 || sampleRate <= 0) return pcmBytes
+        val safeCh = channels.coerceIn(1, 2)
+        val shortBuf = ByteBuffer.wrap(pcmBytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+        val count = shortBuf.remaining()
+        if (count == 0) return pcmBytes
+        val samples = ShortArray(count)
+        shortBuf.get(samples)
+
+        val attackCoeff = kotlin.math.exp(-1.0 / (0.010 * sampleRate)).toFloat()
+        val releaseCoeff = kotlin.math.exp(-1.0 / (0.120 * sampleRate)).toFloat()
+        val makeupLinear = 10.0.pow(makeupGainDb / 20.0).toFloat()
+        val halfKnee = kneeDb / 2f
+
+        val outBytes = ByteArray(pcmBytes.size)
+        val outBuf = ByteBuffer.wrap(outBytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+
+        var i = 0
+        while (i < count) {
+            val framePeak = if (safeCh == 2 && i + 1 < count) {
+                maxOf(abs(samples[i].toFloat()), abs(samples[i + 1].toFloat())) / 32768f
+            } else {
+                abs(samples[i].toFloat()) / 32768f
+            }
+            val coeff = if (framePeak > state.envelope) attackCoeff else releaseCoeff
+            state.envelope = coeff * state.envelope + (1f - coeff) * framePeak
+
+            val envDb = if (state.envelope <= 1e-6f) -100f else (20f * log10(state.envelope.toDouble()).toFloat())
+            val over = envDb - thresholdDb
+            val targetDb = when {
+                over <= -halfKnee -> envDb
+                over >= halfKnee -> thresholdDb + over / ratio
+                else -> {
+                    val x = over + halfKnee
+                    envDb + ((1f / ratio) - 1f) * (x * x) / (2f * kneeDb)
+                }
+            }
+            val gainDb = (targetDb - envDb)
+            val linearGain = 10.0.pow(gainDb / 20.0).toFloat() * makeupLinear
+
+            for (c in 0 until safeCh) {
+                if (i + c < count) {
+                    outBuf.put(LoudnessNormalizer.softLimit(samples[i + c].toFloat() * linearGain))
+                }
+            }
+            i += safeCh
+        }
+        return outBytes
+    }
+
+    class VocalRemoverState(
+        var lowL: Float = 0f,
+        var lowR: Float = 0f
+    )
+
+    /**
+     * Stereo mid/side center vocal attenuation while preserving low-end bass (< 180 Hz).
+     */
+    fun applyStereoVocalRemover(
+        pcmBytes: ByteArray,
+        sampleRate: Int,
+        channels: Int,
+        state: VocalRemoverState,
+        strength: Float = 0.92f
+    ): ByteArray {
+        if (channels != 2 || pcmBytes.size < 4 || sampleRate <= 0) return pcmBytes
+        val dt = 1f / sampleRate.toFloat()
+        val rc = 1f / (2f * PI.toFloat() * 180f)
+        val alpha = dt / (rc + dt)
+        val safeStrength = strength.coerceIn(0f, 1f)
+
+        val shortBuf = ByteBuffer.wrap(pcmBytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+        val count = shortBuf.remaining()
+        if (count < 2) return pcmBytes
+        val samples = ShortArray(count)
+        shortBuf.get(samples)
+
+        val outBytes = ByteArray(pcmBytes.size)
+        val outBuf = ByteBuffer.wrap(outBytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+
+        var i = 0
+        while (i + 1 < count) {
+            val l = samples[i].toFloat()
+            val r = samples[i + 1].toFloat()
+            state.lowL += alpha * (l - state.lowL)
+            state.lowR += alpha * (r - state.lowR)
+
+            val highL = l - state.lowL
+            val highR = r - state.lowR
+            val centerHigh = 0.5f * (highL + highR)
+
+            val outL = state.lowL + (highL - safeStrength * centerHigh)
+            val outR = state.lowR + (highR - safeStrength * centerHigh)
+            outBuf.put(LoudnessNormalizer.softLimit(outL))
+            outBuf.put(LoudnessNormalizer.softLimit(outR))
+            i += 2
+        }
+        if (i < count) {
+            outBuf.put(samples[i])
+        }
+        return outBytes
+    }
+
     class NoiseGateState(
         var prevInL: Float = 0f,
         var prevOutL: Float = 0f,

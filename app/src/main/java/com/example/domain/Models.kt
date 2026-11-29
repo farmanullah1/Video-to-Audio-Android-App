@@ -99,13 +99,17 @@ data class Effects(
     val bassBoostStrength: Int = 0,
     val vocalEnhancer: Boolean = false,
     val bakeSpeed: Float = 1.0f,
-    val bakePitch: Float = 1.0f
+    val bakePitch: Float = 1.0f,
+    val compressDynamics: Boolean = false,
+    val vocalRemover: Boolean = false
 ) {
     fun hasBakedEq(): Boolean =
         eqBands.any { it != 0 } || bassBoostStrength > 0 || vocalEnhancer
 
     fun hasBakedSpeedOrPitch(): Boolean =
         kotlin.math.abs(bakeSpeed - 1.0f) > 0.01f || kotlin.math.abs(bakePitch - 1.0f) > 0.01f
+
+    fun hasMasteringFx(): Boolean = compressDynamics || vocalRemover
 
     fun any() = normalizeLoudness ||
         volumeDb != 0f ||
@@ -115,7 +119,8 @@ data class Effects(
         noiseReduction ||
         trimSilence ||
         hasBakedEq() ||
-        hasBakedSpeedOrPitch()
+        hasBakedSpeedOrPitch() ||
+        hasMasteringFx()
 }
 
 enum class JobState {

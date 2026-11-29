@@ -19,12 +19,16 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.max
+import kotlin.math.sin
 
 data class MergeSource(
     val uri: Uri,
@@ -41,16 +45,58 @@ data class MergeSpec(
     val sampleRateHz: Int = 44100,
     val channels: Int = 2,
     val gapMs: Long = 0L,
+    val crossfadeMs: Long = 0L,
     val normalizeLoudness: Boolean = true,
-    val noiseReduction: Boolean = false
+    val noiseReduction: Boolean = false,
+    val compressDynamics: Boolean = false,
+    val vocalRemover: Boolean = false
 )
 
 /**
  * Concatenates multiple audio or video files sequentially into a single unified track
  * by decoding each source to 16-bit PCM, resampling + channel-matching to uniform parameters,
- * inserting optional silence gaps, and writing to WAV, FLAC, MP3, OGG Opus, or AAC M4A.
+ * inserting optional silence gaps or equal-power crossfades, applying mastering DSP, and writing
+ * to WAV, FLAC, MP3, OGG Opus, or AAC M4A.
  */
 object AudioMergeEngine {
+
+    /**
+     * Equal-power crossfade overlap between outgoing track tail and incoming track head
+     * in 16-bit little-endian interleaved PCM.
+     */
+    internal fun mixCrossfadeOverlap(
+        tailSlice: ByteArray,
+        headSlice: ByteArray,
+        totalCrossfadeFrames: Int,
+        frameOffset: Int,
+        channels: Int
+    ): ByteArray {
+        val safeCh = channels.coerceIn(1, 2)
+        val bytesPerFrame = safeCh * 2
+        val frames = minOf(tailSlice.size, headSlice.size) / bytesPerFrame
+        if (frames <= 0 || totalCrossfadeFrames <= 0) return headSlice
+
+        val tailShorts = ByteBuffer.wrap(tailSlice).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+        val headShorts = ByteBuffer.wrap(headSlice).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+        val outBytes = ByteArray(frames * bytesPerFrame)
+        val outShorts = ByteBuffer.wrap(outBytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+
+        val denom = totalCrossfadeFrames.coerceAtLeast(1).toDouble()
+        for (f in 0 until frames) {
+            val t = ((frameOffset + f).toDouble() / denom).coerceIn(0.0, 1.0)
+            val angle = t * (PI / 2.0)
+            val fadeOutGain = cos(angle)
+            val fadeInGain = sin(angle)
+            for (c in 0 until safeCh) {
+                val idx = f * safeCh + c
+                val tailSample = tailShorts.get(idx).toDouble()
+                val headSample = headShorts.get(idx).toDouble()
+                val mixed = tailSample * fadeOutGain + headSample * fadeInGain
+                outShorts.put(LoudnessNormalizer.softLimit(mixed.toFloat()))
+            }
+        }
+        return outBytes
+    }
 
     fun run(
         context: Context,
@@ -93,7 +139,18 @@ object AudioMergeEngine {
         val encInfo = MediaCodec.BufferInfo()
         val gainEnvelope = LoudnessNormalizer.SmoothedGainEnvelope()
         val noiseGateState = PcmDspProcessor.NoiseGateState()
+        val compressorState = PcmDspProcessor.SoftKneeCompressorState()
+        val vocalRemoverState = PcmDspProcessor.VocalRemoverState()
         val bytesPerOutFrame = (outChannels * 2).coerceAtLeast(2)
+
+        val effectiveCrossfadeMs = if (spec.gapMs == 0L) spec.crossfadeMs.coerceIn(0L, 5000L) else 0L
+        val crossfadeFrames = ((outSampleRate * effectiveCrossfadeMs) / 1000L).toInt()
+        val crossfadeCapacityBytes = crossfadeFrames * bytesPerOutFrame
+
+        var pendingTail = ByteArray(0)
+        var pendingTailOffsetBytes = 0
+        var crossfadeTotalFrames = 0
+        var crossfadeFramePos = 0
 
         fun drainEncoder(markEosFlag: Boolean = false): Boolean {
             val activeEncoder = encoder ?: return true
@@ -243,6 +300,60 @@ object AudioMergeEngine {
                 currentCoroutineContext().ensureActive()
                 emit(EngineEvent.Stage("Merging [${idx + 1}/$totalSources] ${source.title}"))
 
+                val isLastSource = idx == spec.sources.lastIndex
+                val holdBuffer = ByteArrayOutputStream()
+
+                fun pushProcessedChunk(rawOutChunk: ByteArray) {
+                    if (rawOutChunk.isEmpty()) return
+                    var working = rawOutChunk
+
+                    // Blend head against previous source's held tail if crossfade is active
+                    if (crossfadeCapacityBytes > 0 && pendingTailOffsetBytes < pendingTail.size) {
+                        val availOverlap = ((pendingTail.size - pendingTailOffsetBytes) / bytesPerOutFrame) * bytesPerOutFrame
+                        val availChunk = (working.size / bytesPerOutFrame) * bytesPerOutFrame
+                        val mixBytes = minOf(availOverlap, availChunk)
+                        if (mixBytes > 0) {
+                            val tailSlice = pendingTail.copyOfRange(pendingTailOffsetBytes, pendingTailOffsetBytes + mixBytes)
+                            val headSlice = working.copyOfRange(0, mixBytes)
+                            val mixed = mixCrossfadeOverlap(
+                                tailSlice = tailSlice,
+                                headSlice = headSlice,
+                                totalCrossfadeFrames = crossfadeTotalFrames,
+                                frameOffset = crossfadeFramePos,
+                                channels = outChannels
+                            )
+                            pendingTailOffsetBytes += mixBytes
+                            crossfadeFramePos += (mixBytes / bytesPerOutFrame)
+
+                            val tailRemainderStart = mixBytes
+                            val combined = if (tailRemainderStart < working.size) {
+                                ByteArray(mixed.size + (working.size - tailRemainderStart)).also {
+                                    System.arraycopy(mixed, 0, it, 0, mixed.size)
+                                    System.arraycopy(working, tailRemainderStart, it, mixed.size, working.size - tailRemainderStart)
+                                }
+                            } else {
+                                mixed
+                            }
+                            working = combined
+                        }
+                    }
+
+                    if (crossfadeCapacityBytes > 0 && !isLastSource) {
+                        holdBuffer.write(working)
+                        if (holdBuffer.size() > crossfadeCapacityBytes * 2) {
+                            val allBytes = holdBuffer.toByteArray()
+                            val emitLen = ((allBytes.size - crossfadeCapacityBytes) / bytesPerOutFrame) * bytesPerOutFrame
+                            if (emitLen > 0) {
+                                emitPcmChunk(allBytes.copyOfRange(0, emitLen))
+                                holdBuffer.reset()
+                                holdBuffer.write(allBytes, emitLen, allBytes.size - emitLen)
+                            }
+                        }
+                    } else {
+                        emitPcmChunk(working)
+                    }
+                }
+
                 val extractor = MediaExtractor()
                 val pfd = context.contentResolver.openFileDescriptor(source.uri, "r")
                     ?: throw IllegalStateException("Cannot read ${source.title}")
@@ -354,7 +465,23 @@ object AudioMergeEngine {
                                         outRate = outSampleRate
                                     )
                                 }
-                                emitPcmChunk(chunk)
+                                if (spec.vocalRemover && outChannels == 2) {
+                                    chunk = PcmDspProcessor.applyStereoVocalRemover(
+                                        pcmBytes = chunk,
+                                        sampleRate = outSampleRate,
+                                        channels = outChannels,
+                                        state = vocalRemoverState
+                                    )
+                                }
+                                if (spec.compressDynamics) {
+                                    chunk = PcmDspProcessor.applyDynamicCompressor(
+                                        pcmBytes = chunk,
+                                        sampleRate = outSampleRate,
+                                        channels = outChannels,
+                                        state = compressorState
+                                    )
+                                }
+                                pushProcessedChunk(chunk)
                             }
 
                             if ((decInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
@@ -372,8 +499,44 @@ object AudioMergeEngine {
                     try { pfd.close() } catch (_: Exception) {}
                 }
 
-                // Optional silence gap between merged tracks
-                if (spec.gapMs > 0L && idx < spec.sources.lastIndex) {
+                // Flush any remaining crossfade tail from previous track if current track was shorter than crossfade
+                if (crossfadeCapacityBytes > 0 && pendingTailOffsetBytes < pendingTail.size) {
+                    val unmixedLen = ((pendingTail.size - pendingTailOffsetBytes) / bytesPerOutFrame) * bytesPerOutFrame
+                    if (unmixedLen > 0) {
+                        val unmixedSlice = pendingTail.copyOfRange(pendingTailOffsetBytes, pendingTailOffsetBytes + unmixedLen)
+                        val fadedOut = mixCrossfadeOverlap(
+                            tailSlice = unmixedSlice,
+                            headSlice = ByteArray(unmixedSlice.size),
+                            totalCrossfadeFrames = crossfadeTotalFrames,
+                            frameOffset = crossfadeFramePos,
+                            channels = outChannels
+                        )
+                        emitPcmChunk(fadedOut)
+                    }
+                    pendingTail = ByteArray(0)
+                    pendingTailOffsetBytes = 0
+                }
+
+                // Hold back end tail for next track when crossfade is enabled
+                if (crossfadeCapacityBytes > 0 && !isLastSource) {
+                    val heldBytes = holdBuffer.toByteArray()
+                    val keepLen = ((minOf(heldBytes.size, crossfadeCapacityBytes)) / bytesPerOutFrame) * bytesPerOutFrame
+                    val emitPrefixLen = heldBytes.size - keepLen
+                    if (emitPrefixLen > 0) {
+                        emitPcmChunk(heldBytes.copyOfRange(0, emitPrefixLen))
+                    }
+                    pendingTail = if (keepLen > 0) {
+                        heldBytes.copyOfRange(emitPrefixLen, emitPrefixLen + keepLen)
+                    } else {
+                        ByteArray(0)
+                    }
+                    pendingTailOffsetBytes = 0
+                    crossfadeTotalFrames = pendingTail.size / bytesPerOutFrame
+                    crossfadeFramePos = 0
+                }
+
+                // Optional silence gap between merged tracks (mutually exclusive with crossfade)
+                if (crossfadeCapacityBytes == 0 && spec.gapMs > 0L && !isLastSource) {
                     val gapFrames = (outSampleRate * spec.gapMs) / 1000L
                     var remainingBytes = gapFrames * bytesPerOutFrame
                     val silenceBuf = ByteArray(4096)

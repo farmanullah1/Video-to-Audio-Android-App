@@ -41,6 +41,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -52,7 +54,9 @@ import com.example.engine.CapabilityProber
 import com.example.engine.EngineRouter
 import com.example.ui.components.AlbumCoverArt
 import com.example.ui.components.GroupedCard
+import com.example.ui.components.Hairline
 import com.example.ui.components.PrimaryButton
+import com.example.ui.components.StudioSwitch
 import com.example.ui.components.studioTextFieldColors
 import com.example.ui.theme.Studio
 import com.example.ui.theme.StudioType
@@ -68,6 +72,12 @@ data class MergeCandidateItem(
     val trimEndMs: Long? = null
 )
 
+private data class MergeTransitionPreset(
+    val label: String,
+    val gapMs: Long,
+    val crossfadeMs: Long
+)
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun MergeSheet(
@@ -75,10 +85,19 @@ fun MergeSheet(
     defaultFormat: OutputFormat,
     defaultSampleRateHz: Int,
     defaultChannels: Int,
-    onConfirmMerge: (orderedItems: List<MergeCandidateItem>, outputTitle: String, format: OutputFormat, gapMs: Long) -> Unit,
+    onConfirmMerge: (
+        orderedItems: List<MergeCandidateItem>,
+        outputTitle: String,
+        format: OutputFormat,
+        gapMs: Long,
+        crossfadeMs: Long,
+        compressDynamics: Boolean,
+        vocalRemover: Boolean
+    ) -> Unit,
     onDismiss: () -> Unit
 ) {
     val c = Studio.colors
+    val haptic = LocalHapticFeedback.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val caps = remember { CapabilityProber.probe() }
 
@@ -94,14 +113,30 @@ fun MergeSheet(
         )
     }
     var gapMs by remember { mutableLongStateOf(0L) }
+    var crossfadeMs by remember { mutableLongStateOf(0L) }
+    var compressDynamics by remember { mutableStateOf(false) }
+    var vocalRemover by remember { mutableStateOf(false) }
 
     val mergeFormats = remember {
         listOf(OutputFormat.M4A, OutputFormat.WAV, OutputFormat.FLAC, OutputFormat.OGG, OutputFormat.MP3)
     }
-    val totalDurationMs = orderedItems.sumOf { item ->
+    val transitions = remember {
+        listOf(
+            MergeTransitionPreset("Seamless", gapMs = 0L, crossfadeMs = 0L),
+            MergeTransitionPreset("500ms Pause", gapMs = 500L, crossfadeMs = 0L),
+            MergeTransitionPreset("0.5s Fade", gapMs = 0L, crossfadeMs = 500L),
+            MergeTransitionPreset("1s Fade", gapMs = 0L, crossfadeMs = 1000L),
+            MergeTransitionPreset("2s Fade", gapMs = 0L, crossfadeMs = 2000L),
+            MergeTransitionPreset("3s Fade", gapMs = 0L, crossfadeMs = 3000L),
+            MergeTransitionPreset("5s Fade", gapMs = 0L, crossfadeMs = 5000L)
+        )
+    }
+
+    val transitionsCount = (orderedItems.size - 1).coerceAtLeast(0)
+    val totalDurationMs = (orderedItems.sumOf { item ->
         val effectiveEnd = item.trimEndMs ?: item.durationMs
         (effectiveEnd - item.trimStartMs).coerceAtLeast(0L)
-    } + (gapMs * (orderedItems.size - 1).coerceAtLeast(0))
+    } + (gapMs * transitionsCount) - (crossfadeMs * transitionsCount)).coerceAtLeast(500L)
 
     val estBytes = remember(totalDurationMs, selectedFormat, defaultSampleRateHz, defaultChannels) {
         ConversionEstimator.estimateMergeBytes(
@@ -115,6 +150,7 @@ fun MergeSheet(
 
     fun moveItem(from: Int, to: Int) {
         if (from !in orderedItems.indices || to !in orderedItems.indices) return
+        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         val mutable = orderedItems.toMutableList()
         val moved = mutable.removeAt(from)
         mutable.add(to, moved)
@@ -158,7 +194,7 @@ fun MergeSheet(
                         color = c.labelSecondary
                     )
                 }
-                IconButton(onClick = onDismiss) {
+                IconButton(onClick = onDismiss, modifier = Modifier.size(48.dp)) {
                     Icon(imageVector = Icons.Default.Close, contentDescription = "Close", tint = c.labelSecondary)
                 }
             }
@@ -253,8 +289,8 @@ fun MergeSheet(
             }
 
             GroupedCard {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(text = "FORMAT & TRANSITION", style = StudioType.sectionLabel, color = c.labelSecondary)
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(text = "FORMAT & CROSSFADE TRANSITION", style = StudioType.sectionLabel, color = c.labelSecondary)
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -264,12 +300,15 @@ fun MergeSheet(
                             val isFallback = EngineRouter.isFallbackToM4a(fmt, caps)
                             Box(
                                 modifier = Modifier
-                                    .heightIn(min = 36.dp)
+                                    .heightIn(min = 48.dp)
                                     .clip(Studio.pill)
                                     .background(if (active) c.accent else c.surfaceElevated)
                                     .border(0.75.dp, if (active) c.accent else c.separator, Studio.pill)
-                                    .clickable { selectedFormat = fmt }
-                                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                                    .clickable {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        selectedFormat = fmt
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
@@ -289,28 +328,100 @@ fun MergeSheet(
                         )
                     }
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        listOf(0L to "Seamless Join", 500L to "500 ms Pause").forEach { (ms, label) ->
-                            val active = ms == gapMs
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        transitions.forEach { preset ->
+                            val active = preset.gapMs == gapMs && preset.crossfadeMs == crossfadeMs
                             Box(
                                 modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 40.dp)
+                                    .heightIn(min = 48.dp)
                                     .clip(Studio.pill)
                                     .background(if (active) c.accent else c.surfaceElevated)
                                     .border(0.75.dp, if (active) c.accent else c.separator, Studio.pill)
-                                    .clickable { gapMs = ms }
-                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    .clickable {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        gapMs = preset.gapMs
+                                        crossfadeMs = preset.crossfadeMs
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                                    .testTag("merge_transition_${preset.crossfadeMs}_${preset.gapMs}"),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
-                                    text = label,
+                                    text = preset.label,
                                     style = StudioType.caption,
                                     fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
                                     color = if (active) Color.White else c.label
                                 )
                             }
                         }
+                    }
+
+                    Hairline()
+
+                    Text(text = "MASTERING DSP", style = StudioType.sectionLabel, color = c.labelSecondary)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                compressDynamics = !compressDynamics
+                            }
+                            .padding(vertical = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text(text = "Dynamic Range Compressor", style = StudioType.body, color = c.label)
+                            Text(
+                                text = "Even out loud and quiet sections across tracks",
+                                style = StudioType.caption,
+                                color = c.labelSecondary
+                            )
+                        }
+                        StudioSwitch(
+                            checked = compressDynamics,
+                            onCheckedChange = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                compressDynamics = it
+                            },
+                            modifier = Modifier.testTag("merge_compressor_switch")
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                vocalRemover = !vocalRemover
+                            }
+                            .padding(vertical = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text(text = "Stereo Vocal Remover (Karaoke)", style = StudioType.body, color = c.label)
+                            Text(
+                                text = "Attenuate centered vocals while keeping bass",
+                                style = StudioType.caption,
+                                color = c.labelSecondary
+                            )
+                        }
+                        StudioSwitch(
+                            checked = vocalRemover,
+                            onCheckedChange = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                vocalRemover = it
+                            },
+                            modifier = Modifier.testTag("merge_vocal_remover_switch")
+                        )
                     }
                 }
             }
@@ -320,7 +431,7 @@ fun MergeSheet(
                 enabled = orderedItems.size >= 2,
                 onClick = {
                     val safeTitle = outputTitle.trim().ifBlank { "Merged Audio Mix" }
-                    onConfirmMerge(orderedItems, safeTitle, selectedFormat, gapMs)
+                    onConfirmMerge(orderedItems, safeTitle, selectedFormat, gapMs, crossfadeMs, compressDynamics, vocalRemover)
                     onDismiss()
                 },
                 modifier = Modifier.testTag("confirm_merge_button")

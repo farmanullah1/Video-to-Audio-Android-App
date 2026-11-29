@@ -129,6 +129,8 @@ class WavEngine : AudioEngine {
             val bufferInfo = MediaCodec.BufferInfo()
             val gainEnvelope = LoudnessNormalizer.SmoothedGainEnvelope()
             val noiseGateState = PcmDspProcessor.NoiseGateState()
+            val compressorState = PcmDspProcessor.SoftKneeCompressorState()
+            val vocalRemoverState = PcmDspProcessor.VocalRemoverState()
             var eqChain: PcmDspProcessor.BiquadEqFilterChain? = if (spec.effects.hasBakedEq()) {
                 PcmDspProcessor.BiquadEqFilterChain(
                     sampleRate = outSampleRate,
@@ -232,6 +234,22 @@ class WavEngine : AudioEngine {
                                 channels = outChannels,
                                 inRate = sampleRate,
                                 outRate = outSampleRate
+                            )
+                        }
+                        if (spec.effects.vocalRemover) {
+                            chunk = PcmDspProcessor.applyStereoVocalRemover(
+                                pcmBytes = chunk,
+                                sampleRate = outSampleRate,
+                                channels = outChannels,
+                                state = vocalRemoverState
+                            )
+                        }
+                        if (spec.effects.compressDynamics) {
+                            chunk = PcmDspProcessor.applyDynamicCompressor(
+                                pcmBytes = chunk,
+                                sampleRate = outSampleRate,
+                                channels = outChannels,
+                                state = compressorState
                             )
                         }
                         if (spec.effects.hasBakedSpeedOrPitch()) {

@@ -12,14 +12,22 @@ import android.provider.MediaStore
 import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.ai.AiAudioAssistant
+import com.example.ai.AiStreamEvent
+import com.example.ai.AiTrackInsights
 import com.example.data.AppDatabase
 import com.example.data.AudioEntity
 import com.example.data.AudioRepository
+import com.example.data.BookmarkEntity
+import com.example.data.CaptureWorkflowMode
 import com.example.data.CoverArtManager
 import com.example.data.DuplicateDetector
 import com.example.data.MediaProber
 import com.example.data.OutputRepository
+import com.example.data.PlaylistEntity
+import com.example.data.PlaylistWithTracks
 import com.example.data.SettingsRepository
+import com.example.data.ShareWorkflowMode
 import com.example.domain.AppError
 import com.example.domain.ConversionEstimator
 import com.example.domain.Effects
@@ -31,16 +39,24 @@ import com.example.domain.Preset
 import com.example.domain.StorageStats
 import com.example.domain.Trim
 import com.example.dsp.AudioEqualizerHelper
+import com.example.dsp.AudioRecorderController
 import com.example.dsp.ChapterMarker
 import com.example.dsp.EqualizerState
+import com.example.dsp.PlaybackSpectrumFeed
+import com.example.dsp.RecorderState
 import com.example.dsp.SilenceDetector
+import com.example.dsp.VoiceoverDuckingEngine
+import com.example.dsp.VoiceoverDuckingSpec
 import com.example.engine.AudioMergeEngine
 import com.example.engine.EngineRouter
 import com.example.engine.MergeSource
 import com.example.engine.MergeSpec
 import com.example.export.AudioTagger
+import com.example.export.AudiogramAspect
+import com.example.export.AudiogramVideoExporter
 import com.example.export.LocalWifiServer
 import com.example.export.RingtoneAssigner
+import com.example.export.StudioBackupManager
 import com.example.export.ZipPackager
 import com.example.naming.NamingEngine
 import com.example.service.AudioExtractionService
@@ -53,7 +69,12 @@ import com.example.ui.convert.GlobalConversionOptions
 import com.example.ui.convert.ItemCustomSettings
 import com.example.ui.convert.MergeCandidateItem
 import com.example.ui.theme.AppearanceMode
+import com.example.ui.theme.ArtworkPaletteExtractor
+import com.example.ui.theme.StudioAccentPalette
 import com.example.util.SampleVideoGenerator
+import com.example.widget.StudioWidgetProvider
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -123,12 +144,32 @@ sealed interface UndoSnapshot {
     data class TrackDeletion(val record: AudioEntity) : UndoSnapshot
 }
 
+sealed interface PendingWorkflowPrompt {
+    data class CapturedRecording(val record: AudioEntity) : PendingWorkflowPrompt
+    data class SharedMedia(val uris: List<Uri>, val mimeType: String) : PendingWorkflowPrompt
+}
+
+enum class WorkflowResolution {
+    SAVE_TO_LIBRARY,
+    OPEN_EDITOR,
+    ADD_TO_QUEUE
+}
+
 data class StudioUiState(
     val appearanceMode: AppearanceMode = AppearanceMode.SYSTEM,
+    val accentPalette: StudioAccentPalette = StudioAccentPalette.AZURE,
+    val dynamicArtworkTint: Boolean = true,
+    val dynamicArtworkAccent: Color? = null,
+    val onboardingDismissed: Boolean = false,
+    val lastCloudSyncMs: Long = 0L,
     val reduceTransparency: Boolean = false,
     val defaultPreset: Preset = Preset.MUSIC,
     val defaultFormat: OutputFormat = OutputFormat.M4A,
     val namingTemplate: String = NamingEngine.DEFAULT_TEMPLATE,
+    val captureWorkflowMode: CaptureWorkflowMode = CaptureWorkflowMode.ASK_EACH_TIME,
+    val shareWorkflowMode: ShareWorkflowMode = ShareWorkflowMode.ASK_EACH_TIME,
+    val pendingWorkflowPrompt: PendingWorkflowPrompt? = null,
+    val pendingOpenRecorderShortcut: Boolean = false,
     val activeTab: Tab = Tab.CONVERT,
     val probes: List<MediaProbe> = emptyList(),
     val customSettings: Map<String, ItemCustomSettings> = emptyMap(),
@@ -138,6 +179,8 @@ data class StudioUiState(
     val isLoadingSample: Boolean = false,
     val isConverting: Boolean = false,
     val isDetailBusy: Boolean = false,
+    val showRecorderSheet: Boolean = false,
+    val recorderState: RecorderState = RecorderState(),
     val progressFraction: Float? = null,
     val currentStage: String? = null,
     val errorBanner: ErrorBannerState? = null,
@@ -148,7 +191,10 @@ data class StudioUiState(
     val showReviewSheet: Boolean = false,
     val mergeCandidates: List<MergeCandidateItem>? = null,
     val selectedDetailRecord: AudioEntity? = null,
+    val activeRecordBookmarks: List<BookmarkEntity> = emptyList(),
     val equalizerState: EqualizerState = EqualizerState(),
+    val masteringCompress: Boolean = false,
+    val masteringVocalRemover: Boolean = false,
     val showEqualizerSheet: Boolean = false,
     val showQueueSheet: Boolean = false,
     val wifiShareUrl: String? = null,
@@ -164,6 +210,7 @@ data class StudioUiState(
     val isPlaying: Boolean = false,
     val playbackProgress: Float = 0f,
     val currentPositionMs: Long = 0L,
+    val spectrumBands: List<Float> = List(PlaybackSpectrumFeed.DEFAULT_BAND_COUNT) { 0.08f },
     val playbackSpeed: Float = 1.0f,
     val playbackPitch: Float = 1.0f,
     val abLoopStartMs: Long? = null,
@@ -173,6 +220,18 @@ data class StudioUiState(
     val trimPreviewActive: Boolean = false,
     val trimPreviewStartMs: Long = 0L,
     val trimPreviewEndMs: Long = 0L,
+    val aiBusyTrackId: Long? = null,
+    val aiStreamingTranscript: String? = null,
+    val aiStatusMessage: String? = null,
+    val aiErrorMessage: String? = null,
+    val aiInsightsByTrack: Map<Long, AiTrackInsights> = emptyMap(),
+    val showVoiceoverDuckSheet: Boolean = false,
+    val duckingProgress: Float? = null,
+    val duckingStage: String? = null,
+    val audiogramTargetRecord: AudioEntity? = null,
+    val audiogramProgress: Float? = null,
+    val audiogramExportedFile: File? = null,
+    val backupProgress: Float? = null,
     val toastMessage: String? = null,
     val toastCanUndo: Boolean = false,
     val toastId: Long = 0L
@@ -186,8 +245,16 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
     val outputRepository = OutputRepository(application)
     val engineRouter = EngineRouter()
     private val wifiServer = LocalWifiServer(application)
+    private val aiAssistant = AiAudioAssistant()
 
     val libraryRecords: StateFlow<List<AudioEntity>> = audioRepository.allRecords
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = emptyList()
+        )
+
+    val playlistsWithTracks: StateFlow<List<PlaylistWithTracks>> = audioRepository.playlistsWithTracks
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5000),
@@ -197,18 +264,53 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
     private val _uiState = MutableStateFlow(StudioUiState())
     val uiState: StateFlow<StudioUiState> = _uiState.asStateFlow()
 
+    private val recorderController = AudioRecorderController()
+    private val spectrumFeed = PlaybackSpectrumFeed()
+
     private var mediaPlayer: MediaPlayer? = null
     private var playbackTickerJob: Job? = null
+    private var bookmarksJob: Job? = null
     private var sleepTimerJob: Job? = null
     private var conversionJob: Job? = null
+    private var aiJob: Job? = null
+    private var dynamicTintJob: Job? = null
+    private var audiogramJob: Job? = null
     private var hasUserEditedGlobalOptions = false
     private var pendingUndo: UndoSnapshot? = null
     private var nextToastId = 1L
+    private var tickerPhaseRad = 0.0
 
     init {
         viewModelScope.launch {
+            recorderController.state.collect { rs ->
+                _uiState.update { it.copy(recorderState = rs) }
+            }
+        }
+        viewModelScope.launch {
             settingsRepository.appearance.collect { mode ->
                 _uiState.update { it.copy(appearanceMode = mode) }
+                refreshDynamicArtworkAccent()
+            }
+        }
+        viewModelScope.launch {
+            settingsRepository.accentPalette.collect { palette ->
+                _uiState.update { it.copy(accentPalette = palette) }
+            }
+        }
+        viewModelScope.launch {
+            settingsRepository.dynamicArtworkTint.collect { enabled ->
+                _uiState.update { it.copy(dynamicArtworkTint = enabled) }
+                refreshDynamicArtworkAccent()
+            }
+        }
+        viewModelScope.launch {
+            settingsRepository.onboardingDismissed.collect { dismissed ->
+                _uiState.update { it.copy(onboardingDismissed = dismissed) }
+            }
+        }
+        viewModelScope.launch {
+            settingsRepository.lastCloudSyncMs.collect { ts ->
+                _uiState.update { it.copy(lastCloudSyncMs = ts) }
             }
         }
         viewModelScope.launch {
@@ -279,8 +381,26 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
             }
         }
         viewModelScope.launch {
+            settingsRepository.captureWorkflowMode.collect { mode ->
+                _uiState.update { it.copy(captureWorkflowMode = mode) }
+            }
+        }
+        viewModelScope.launch {
+            settingsRepository.shareWorkflowMode.collect { mode ->
+                _uiState.update { it.copy(shareWorkflowMode = mode) }
+            }
+        }
+        viewModelScope.launch {
             libraryRecords.collect { records ->
                 refreshStorageStats(records.size)
+                val playing = _uiState.value.currentlyPlayingRecord
+                StudioWidgetProvider.updateWidgetState(
+                    context = getApplication(),
+                    title = playing?.title,
+                    subtitle = playing?.let { "${it.format.uppercase()} • ${it.artist}" },
+                    isPlaying = _uiState.value.isPlaying && playing != null,
+                    trackCount = records.size
+                )
             }
         }
         PlaybackBridge.onPlayPause = {
@@ -300,6 +420,10 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
         PlaybackBridge.onStop = {
             viewModelScope.launch { stopPlayback() }
         }
+    }
+
+    fun showToast(message: String) {
+        emitToast(message)
     }
 
     private fun emitToast(message: String, canUndo: Boolean = false) {
@@ -358,7 +482,43 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
         if (_uiState.value.trimPreviewActive && record?.id != _uiState.value.selectedDetailRecord?.id) {
             stopTrimPreview()
         }
-        _uiState.update { it.copy(selectedDetailRecord = record) }
+        _uiState.update { it.copy(selectedDetailRecord = record, aiErrorMessage = null) }
+        observeBookmarksFor(record?.id)
+        refreshDynamicArtworkAccent()
+    }
+
+    private fun observeBookmarksFor(recordId: Long?) {
+        bookmarksJob?.cancel()
+        if (recordId == null || recordId <= 0L) {
+            _uiState.update { it.copy(activeRecordBookmarks = emptyList()) }
+            return
+        }
+        bookmarksJob = viewModelScope.launch {
+            audioRepository.observeBookmarks(recordId).collect { list ->
+                _uiState.update { it.copy(activeRecordBookmarks = list) }
+            }
+        }
+    }
+
+    fun addBookmarkAtCurrentPosition(record: AudioEntity, customLabel: String = "") {
+        val state = _uiState.value
+        val posMs = if (state.currentlyPlayingRecord?.id == record.id) {
+            state.currentPositionMs.coerceIn(0L, record.durationMs.coerceAtLeast(0L))
+        } else {
+            0L
+        }
+        viewModelScope.launch {
+            val label = customLabel.trim().ifEmpty { "Pin @ ${AudioRepository.formatDuration(posMs)}" }
+            audioRepository.addBookmark(record.id, posMs, label)
+            emitToast("Bookmark added @ ${AudioRepository.formatDuration(posMs)}")
+        }
+    }
+
+    fun deleteBookmark(bookmarkId: Long) {
+        viewModelScope.launch {
+            audioRepository.deleteBookmark(bookmarkId)
+            emitToast("Bookmark removed.")
+        }
     }
 
     // Settings
@@ -373,6 +533,58 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
         viewModelScope.launch {
             settingsRepository.setReduceMotion(enabled)
             _uiState.update { it.copy(reduceTransparency = enabled) }
+        }
+    }
+
+    fun setAccentPalette(palette: StudioAccentPalette) {
+        viewModelScope.launch {
+            settingsRepository.setAccentPalette(palette)
+            _uiState.update { it.copy(accentPalette = palette) }
+        }
+    }
+
+    fun setDynamicArtworkTint(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.setDynamicArtworkTint(enabled)
+            _uiState.update { it.copy(dynamicArtworkTint = enabled) }
+            refreshDynamicArtworkAccent()
+        }
+    }
+
+    fun dismissOnboarding() {
+        viewModelScope.launch {
+            settingsRepository.setOnboardingDismissed(true)
+            _uiState.update { it.copy(onboardingDismissed = true) }
+        }
+    }
+
+    fun requestOpenRecorderFromShortcut() {
+        _uiState.update { it.copy(pendingOpenRecorderShortcut = true, activeTab = Tab.CONVERT) }
+    }
+
+    fun consumeOpenRecorderShortcut() {
+        _uiState.update { it.copy(pendingOpenRecorderShortcut = false) }
+    }
+
+    private fun refreshDynamicArtworkAccent() {
+        val state = _uiState.value
+        if (!state.dynamicArtworkTint) {
+            dynamicTintJob?.cancel()
+            _uiState.update { it.copy(dynamicArtworkAccent = null) }
+            return
+        }
+        val activeArt = state.selectedDetailRecord?.albumArtUri
+            ?: state.currentlyPlayingRecord?.albumArtUri
+        if (activeArt.isNullOrBlank()) {
+            dynamicTintJob?.cancel()
+            _uiState.update { it.copy(dynamicArtworkAccent = null) }
+            return
+        }
+        val isDark = state.appearanceMode == AppearanceMode.DARK
+        dynamicTintJob?.cancel()
+        dynamicTintJob = viewModelScope.launch {
+            val extracted = ArtworkPaletteExtractor.extractAccent(getApplication(), activeArt, isDark)
+            _uiState.update { it.copy(dynamicArtworkAccent = extracted) }
         }
     }
 
@@ -408,6 +620,305 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
                     namingTemplate = template,
                     globalOptions = state.globalOptions.copy(namingTemplate = template)
                 )
+            }
+        }
+    }
+
+    fun setCaptureWorkflowMode(mode: CaptureWorkflowMode) {
+        viewModelScope.launch {
+            settingsRepository.setCaptureWorkflowMode(mode)
+            _uiState.update { it.copy(captureWorkflowMode = mode) }
+        }
+    }
+
+    fun setShareWorkflowMode(mode: ShareWorkflowMode) {
+        viewModelScope.launch {
+            settingsRepository.setShareWorkflowMode(mode)
+            _uiState.update { it.copy(shareWorkflowMode = mode) }
+        }
+    }
+
+    fun setMasteringCompress(enabled: Boolean) {
+        _uiState.update { it.copy(masteringCompress = enabled) }
+    }
+
+    fun setMasteringVocalRemover(enabled: Boolean) {
+        _uiState.update { it.copy(masteringVocalRemover = enabled) }
+    }
+
+    // In-App Audio Recorder & Share-Sheet Workflow Routing
+    fun setRecorderSheetVisible(visible: Boolean) {
+        _uiState.update { it.copy(showRecorderSheet = visible) }
+    }
+
+    fun startRecording() {
+        if (_uiState.value.isPlaying) {
+            pausePlayback()
+        }
+        recorderController.start(getApplication(), viewModelScope) { err ->
+            emitToast(err)
+        }
+    }
+
+    fun togglePauseRecording() {
+        recorderController.togglePause()
+    }
+
+    fun cancelRecording() {
+        viewModelScope.launch {
+            recorderController.cancel()
+            _uiState.update { it.copy(showRecorderSheet = false) }
+        }
+    }
+
+    fun stopAndSaveRecording(titleInput: String, targetFormat: OutputFormat) {
+        viewModelScope.launch {
+            val safeFormat = if (targetFormat == OutputFormat.WAV) OutputFormat.WAV else OutputFormat.M4A
+            val jobId = UUID.randomUUID().toString()
+            val tempFile = outputRepository.jobTempFile(jobId, safeFormat.ext)
+            val result = recorderController.stopAndFinalize(safeFormat, tempFile)
+            result.onSuccess { res ->
+                val cleanTitle = titleInput.trim().ifEmpty {
+                    val sdf = java.text.SimpleDateFormat("MMM d, HH:mm", java.util.Locale.US)
+                    "Voice Memo ${sdf.format(java.util.Date())}"
+                }
+                val artist = "Voice Memo"
+                val album = "Studio Recordings"
+                withContext(Dispatchers.IO) {
+                    AudioTagger.writeTags(
+                        file = tempFile,
+                        formatExt = res.formatExt,
+                        title = cleanTitle,
+                        artist = artist,
+                        album = album,
+                        genre = "Voice Memo",
+                        year = "",
+                        coverBytes = null
+                    )
+                }
+                val safeBase = cleanTitle.replace(Regex("""[^\w.-]"""), "_").ifBlank { "voice_memo" }
+                val finalName = "${safeBase}_${System.currentTimeMillis()}.${res.formatExt}"
+                val published = outputRepository.publish(
+                    tempFile = tempFile,
+                    finalName = finalName,
+                    mimeType = res.mimeType,
+                    artist = artist,
+                    album = album
+                ).getOrElse { err ->
+                    tempFile.delete()
+                    _uiState.update { it.copy(showRecorderSheet = false) }
+                    emitToast("Failed to save recording: ${err.localizedMessage ?: "Write error"}")
+                    return@launch
+                }
+
+                val entity = AudioEntity(
+                    title = cleanTitle,
+                    artist = artist,
+                    album = album,
+                    genre = "Voice Memo",
+                    originalFileName = finalName,
+                    outputFileName = published.file.name,
+                    filePath = published.file.absolutePath,
+                    uriString = published.uri.toString(),
+                    format = res.formatExt,
+                    bitrateKbps = res.bitrateKbps,
+                    sampleRateHz = res.sampleRate,
+                    channels = res.channels,
+                    durationMs = res.durationMs,
+                    fileSizeBytes = published.file.length(),
+                    waveformPoints = res.waveformPoints,
+                    collectionName = "Voice Memos"
+                )
+                val insertedId = audioRepository.insertRecord(entity)
+                val savedRecord = entity.copy(id = insertedId)
+                refreshStorageStats()
+
+                when (_uiState.value.captureWorkflowMode) {
+                    CaptureWorkflowMode.SAVE_TO_LIBRARY -> {
+                        _uiState.update { it.copy(showRecorderSheet = false) }
+                        emitToast("Saved \"$cleanTitle\" to Voice Memos.")
+                    }
+                    CaptureWorkflowMode.OPEN_EDITOR -> {
+                        _uiState.update {
+                            it.copy(
+                                showRecorderSheet = false,
+                                activeTab = Tab.LIBRARY
+                            )
+                        }
+                        openDetailRecord(savedRecord)
+                        emitToast("Recording ready in editor.")
+                    }
+                    CaptureWorkflowMode.ASK_EACH_TIME -> {
+                        _uiState.update {
+                            it.copy(
+                                showRecorderSheet = false,
+                                pendingWorkflowPrompt = PendingWorkflowPrompt.CapturedRecording(savedRecord)
+                            )
+                        }
+                    }
+                }
+            }.onFailure { err ->
+                tempFile.delete()
+                _uiState.update { it.copy(showRecorderSheet = false) }
+                emitToast(err.localizedMessage ?: "Recording was not saved.")
+            }
+        }
+    }
+
+    fun handleSharedMedia(uris: List<Uri>, mimeType: String) {
+        if (uris.isEmpty()) return
+        val isAudioShare = mimeType.startsWith("audio/")
+        when (_uiState.value.shareWorkflowMode) {
+            ShareWorkflowMode.ADD_TO_QUEUE -> {
+                addVideos(uris)
+            }
+            ShareWorkflowMode.AUTO_OPEN_AUDIO -> {
+                if (isAudioShare) {
+                    importSharedAudioDirectly(uris, openFirstInEditor = true)
+                } else {
+                    addVideos(uris)
+                }
+            }
+            ShareWorkflowMode.ASK_EACH_TIME -> {
+                if (isAudioShare) {
+                    _uiState.update {
+                        it.copy(pendingWorkflowPrompt = PendingWorkflowPrompt.SharedMedia(uris, mimeType))
+                    }
+                } else {
+                    addVideos(uris)
+                }
+            }
+        }
+    }
+
+    fun dismissWorkflowPrompt() {
+        _uiState.update { it.copy(pendingWorkflowPrompt = null) }
+    }
+
+    fun resolvePendingWorkflow(resolution: WorkflowResolution) {
+        val prompt = _uiState.value.pendingWorkflowPrompt ?: return
+        _uiState.update { it.copy(pendingWorkflowPrompt = null) }
+        when (prompt) {
+            is PendingWorkflowPrompt.CapturedRecording -> {
+                when (resolution) {
+                    WorkflowResolution.SAVE_TO_LIBRARY -> {
+                        emitToast("Saved \"${prompt.record.title}\" to Voice Memos.")
+                    }
+                    WorkflowResolution.OPEN_EDITOR -> {
+                        _uiState.update { it.copy(activeTab = Tab.LIBRARY) }
+                        openDetailRecord(prompt.record)
+                    }
+                    WorkflowResolution.ADD_TO_QUEUE -> {
+                        val file = File(prompt.record.filePath)
+                        if (file.exists()) {
+                            val uri = FileProvider.getUriForFile(
+                                getApplication(),
+                                "${getApplication<Application>().packageName}.provider",
+                                file
+                            )
+                            addVideos(listOf(uri))
+                        } else {
+                            emitToast("Recorded file missing.")
+                        }
+                    }
+                }
+            }
+            is PendingWorkflowPrompt.SharedMedia -> {
+                when (resolution) {
+                    WorkflowResolution.OPEN_EDITOR -> {
+                        importSharedAudioDirectly(prompt.uris, openFirstInEditor = true)
+                    }
+                    WorkflowResolution.SAVE_TO_LIBRARY -> {
+                        importSharedAudioDirectly(prompt.uris, openFirstInEditor = false)
+                    }
+                    WorkflowResolution.ADD_TO_QUEUE -> {
+                        addVideos(prompt.uris)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun importSharedAudioDirectly(uris: List<Uri>, openFirstInEditor: Boolean) {
+        if (uris.isEmpty()) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isProbing = true, currentStage = "Importing shared audio...") }
+            var firstSaved: AudioEntity? = null
+            var importedCount = 0
+            try {
+                for (uri in uris) {
+                    val probe = MediaProber.probe(getApplication(), uri)
+                    if (!probe.isConvertible) continue
+                    val track = probe.audioTracks.firstOrNull()
+                    val ext = probe.displayName.substringAfterLast(".", "").lowercase()
+                        .takeIf { it in setOf("mp3", "m4a", "wav", "flac", "ogg", "aac", "opus") }
+                        ?: OutputFormat.ORIGINAL.resolvedExt(track?.codec)
+                    val mime = EngineRouter.mimeForExtension(ext)
+                    val tempFile = outputRepository.jobTempFile(UUID.randomUUID().toString(), ext)
+                    val copied = withContext(Dispatchers.IO) {
+                        runCatching {
+                            getApplication<Application>().contentResolver.openInputStream(uri)?.use { input ->
+                                tempFile.outputStream().use { out -> input.copyTo(out) }
+                            } ?: error("Cannot read shared audio.")
+                            tempFile.length() > 128L
+                        }.getOrDefault(false)
+                    }
+                    if (!copied) {
+                        tempFile.delete()
+                        continue
+                    }
+                    val title = probe.displayName.substringBeforeLast(".").ifBlank { "Shared Audio" }
+                    val published = outputRepository.publish(
+                        tempFile = tempFile,
+                        finalName = "${title.replace(Regex("""[^\w.-]"""), "_")}_${System.currentTimeMillis()}.$ext",
+                        mimeType = mime,
+                        artist = "Shared Audio",
+                        album = "Imported"
+                    ).getOrNull()
+                    if (published == null) {
+                        tempFile.delete()
+                        continue
+                    }
+                    val entity = AudioEntity(
+                        title = title,
+                        artist = "Shared Audio",
+                        album = "Imported",
+                        genre = "Imported",
+                        originalFileName = probe.displayName,
+                        outputFileName = published.file.name,
+                        filePath = published.file.absolutePath,
+                        uriString = published.uri.toString(),
+                        format = ext,
+                        bitrateKbps = ((track?.bitrate ?: 192_000L) / 1000L).toInt().coerceAtLeast(64),
+                        sampleRateHz = track?.sampleRate ?: 44100,
+                        channels = track?.channels?.coerceIn(1, 2) ?: 2,
+                        durationMs = probe.durationMs ?: 0L,
+                        fileSizeBytes = published.file.length(),
+                        collectionName = "Imported"
+                    )
+                    val insertedId = audioRepository.insertRecord(entity)
+                    val saved = entity.copy(id = insertedId)
+                    if (firstSaved == null) firstSaved = saved
+                    importedCount++
+                }
+                refreshStorageStats()
+                _uiState.update { state ->
+                    state.copy(
+                        isProbing = false,
+                        currentStage = null,
+                        activeTab = if (importedCount > 0) Tab.LIBRARY else state.activeTab
+                    )
+                }
+                if (firstSaved != null && openFirstInEditor) {
+                    openDetailRecord(firstSaved)
+                }
+                emitToast(
+                    if (importedCount > 0) "Imported $importedCount shared audio track${if (importedCount == 1) "" else "s"}."
+                    else "Could not import shared audio."
+                )
+            } catch (e: Exception) {
+                _uiState.update { it.copy(isProbing = false, currentStage = null) }
+                emitToast("Share import failed: ${e.localizedMessage ?: "Unsupported file"}")
             }
         }
     }
@@ -1161,16 +1672,22 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
         orderedItems: List<MergeCandidateItem>,
         outputTitle: String,
         format: OutputFormat,
-        gapMs: Long
+        gapMs: Long,
+        crossfadeMs: Long = 0L,
+        compressDynamics: Boolean = false,
+        vocalRemover: Boolean = false
     ) {
         if (_uiState.value.isConverting || orderedItems.size < 2) return
         val global = _uiState.value.globalOptions
         val sampleRate = if (global.sampleRateHz > 0) global.sampleRateHz else 44100
         val channels = global.channels
-        val totalDurationMs = orderedItems.sumOf {
+        val rawSumMs = orderedItems.sumOf {
             val end = it.trimEndMs ?: it.durationMs
             (end - it.trimStartMs).coerceAtLeast(0L)
         }
+        val effectiveCrossfade = if (gapMs == 0L) crossfadeMs.coerceIn(0L, 5000L) else 0L
+        val transitions = (orderedItems.size - 1).coerceAtLeast(0)
+        val totalDurationMs = (rawSumMs + (gapMs * transitions) - (effectiveCrossfade * transitions)).coerceAtLeast(500L)
         val estimatedBytes = ConversionEstimator.estimateMergeBytes(
             totalDurationMs = totalDurationMs,
             format = format,
@@ -1223,8 +1740,11 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
                     sampleRateHz = sampleRate,
                     channels = channels,
                     gapMs = gapMs,
+                    crossfadeMs = effectiveCrossfade,
                     normalizeLoudness = global.normalizeLoudness,
-                    noiseReduction = global.noiseReduction
+                    noiseReduction = global.noiseReduction,
+                    compressDynamics = compressDynamics,
+                    vocalRemover = vocalRemover
                 )
 
                 var finishedEvent: EngineEvent.Finished? = null
@@ -1653,6 +2173,9 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
                     applySpeedAndPitch(this, stateBefore.playbackSpeed, stateBefore.playbackPitch)
                 }
                 runCatching { AudioEqualizerHelper.attach(this, stateBefore.equalizerState) }
+                spectrumFeed.attach(getApplication(), audioSessionId) { bands ->
+                    _uiState.update { it.copy(spectrumBands = bands) }
+                }
                 start()
                 setOnCompletionListener {
                     val currentState = _uiState.value
@@ -1732,7 +2255,13 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
 
     private fun pausePlayback() {
         runCatching { mediaPlayer?.pause() }
-        _uiState.update { it.copy(isPlaying = false, trimPreviewActive = false) }
+        _uiState.update {
+            it.copy(
+                isPlaying = false,
+                trimPreviewActive = false,
+                spectrumBands = List(PlaybackSpectrumFeed.DEFAULT_BAND_COUNT) { 0.08f }
+            )
+        }
         syncPlaybackNotification()
     }
 
@@ -1821,6 +2350,7 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
     fun stopPlayback(clearTrimPreview: Boolean = true) {
         playbackTickerJob?.cancel()
         playbackTickerJob = null
+        spectrumFeed.release()
         runCatching { AudioEqualizerHelper.release() }
         runCatching {
             if (mediaPlayer?.isPlaying == true) mediaPlayer?.stop()
@@ -1833,10 +2363,19 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
                 isPlaying = false,
                 playbackProgress = 0f,
                 currentPositionMs = 0L,
+                spectrumBands = List(PlaybackSpectrumFeed.DEFAULT_BAND_COUNT) { 0.08f },
                 trimPreviewActive = if (clearTrimPreview) false else it.trimPreviewActive
             )
         }
         AudioPlaybackService.stop(getApplication())
+        StudioWidgetProvider.updateWidgetState(
+            context = getApplication(),
+            title = null,
+            subtitle = null,
+            isPlaying = false,
+            trackCount = libraryRecords.value.size
+        )
+        refreshDynamicArtworkAccent()
     }
 
     private fun syncPlaybackNotification() {
@@ -1844,6 +2383,14 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
         val record = state.currentlyPlayingRecord
         if (record == null) {
             AudioPlaybackService.stop(getApplication())
+            StudioWidgetProvider.updateWidgetState(
+                context = getApplication(),
+                title = null,
+                subtitle = null,
+                isPlaying = false,
+                trackCount = libraryRecords.value.size
+            )
+            refreshDynamicArtworkAccent()
             return
         }
         val queue = state.playbackQueueIds
@@ -1863,14 +2410,24 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
             canNext = canNext,
             playbackSpeed = state.playbackSpeed
         )
+        StudioWidgetProvider.updateWidgetState(
+            context = getApplication(),
+            title = record.title,
+            subtitle = "${record.format.uppercase()} • ${record.artist}",
+            isPlaying = state.isPlaying,
+            trackCount = libraryRecords.value.size
+        )
+        refreshDynamicArtworkAccent()
     }
 
     private fun startProgressTicker(totalDurationMs: Long) {
         playbackTickerJob?.cancel()
         playbackTickerJob = viewModelScope.launch {
             while (_uiState.value.isPlaying && mediaPlayer != null) {
+                tickerPhaseRad = (tickerPhaseRad + 0.45) % (2.0 * Math.PI)
                 val current = runCatching { mediaPlayer?.currentPosition?.toLong() ?: 0L }.getOrDefault(0L)
                 val state = _uiState.value
+                val activeWaveform = state.currentlyPlayingRecord?.waveformList.orEmpty()
                 val abStart = state.abLoopStartMs
                 val abEnd = state.abLoopEndMs
                 if (state.trimPreviewActive && current >= state.trimPreviewEndMs) {
@@ -1879,8 +2436,11 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
                     val loopProgress = if (totalDurationMs > 0) {
                         (loopStart.toFloat() / totalDurationMs.toFloat()).coerceIn(0f, 1f)
                     } else 0f
+                    val nextBands = if (spectrumFeed.isLiveFftActive) state.spectrumBands else {
+                        PlaybackSpectrumFeed.sampleWaveformBands(activeWaveform, loopProgress, true, tickerPhaseRad)
+                    }
                     _uiState.update {
-                        it.copy(playbackProgress = loopProgress, currentPositionMs = loopStart)
+                        it.copy(playbackProgress = loopProgress, currentPositionMs = loopStart, spectrumBands = nextBands)
                     }
                 } else if (state.isAbLoopEnabled && abStart != null && abEnd != null && abEnd > abStart + 200L && current >= abEnd) {
                     val loopStart = abStart.coerceIn(0L, totalDurationMs)
@@ -1888,15 +2448,21 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
                     val loopProgress = if (totalDurationMs > 0) {
                         (loopStart.toFloat() / totalDurationMs.toFloat()).coerceIn(0f, 1f)
                     } else 0f
+                    val nextBands = if (spectrumFeed.isLiveFftActive) state.spectrumBands else {
+                        PlaybackSpectrumFeed.sampleWaveformBands(activeWaveform, loopProgress, true, tickerPhaseRad)
+                    }
                     _uiState.update {
-                        it.copy(playbackProgress = loopProgress, currentPositionMs = loopStart)
+                        it.copy(playbackProgress = loopProgress, currentPositionMs = loopStart, spectrumBands = nextBands)
                     }
                 } else {
                     val progress = if (totalDurationMs > 0) {
                         (current.toFloat() / totalDurationMs.toFloat()).coerceIn(0f, 1f)
                     } else 0f
+                    val nextBands = if (spectrumFeed.isLiveFftActive) state.spectrumBands else {
+                        PlaybackSpectrumFeed.sampleWaveformBands(activeWaveform, progress, true, tickerPhaseRad)
+                    }
                     _uiState.update {
-                        it.copy(playbackProgress = progress, currentPositionMs = current)
+                        it.copy(playbackProgress = progress, currentPositionMs = current, spectrumBands = nextBands)
                     }
                 }
                 delay(100)
@@ -2351,10 +2917,12 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
             bassBoostStrength = if (state.equalizerState.isEnabled) state.equalizerState.bassBoostStrength else 0,
             vocalEnhancer = state.equalizerState.isEnabled && state.equalizerState.vocalEnhancer,
             bakeSpeed = state.playbackSpeed,
-            bakePitch = state.playbackPitch
+            bakePitch = state.playbackPitch,
+            compressDynamics = state.masteringCompress,
+            vocalRemover = state.masteringVocalRemover && record.channels >= 2
         )
-        if (!fx.hasBakedEq() && !fx.hasBakedSpeedOrPitch()) {
-            emitToast("Enable Speed, Pitch, or Equalizer changes before rendering.")
+        if (!fx.hasBakedEq() && !fx.hasBakedSpeedOrPitch() && !fx.hasMasteringFx()) {
+            emitToast("Enable Speed, Pitch, Equalizer, or Mastering FX before rendering.")
             return
         }
         val sourceFile = File(record.filePath)
@@ -2364,7 +2932,7 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
         }
         viewModelScope.launch {
             _uiState.update { it.copy(isDetailBusy = true) }
-            emitToast("Rendering audio with Speed, Pitch & EQ...")
+            emitToast("Rendering audio with Mastering & FX...")
             val targetFormat = OutputFormat.entries.firstOrNull {
                 it.ext.equals(record.format, ignoreCase = true) && it != OutputFormat.ORIGINAL
             } ?: OutputFormat.M4A
@@ -2372,10 +2940,10 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
                 record = record,
                 sourceFile = sourceFile,
                 targetFormat = targetFormat,
-                newTitle = "${record.title} (FX Mix)",
+                newTitle = "${record.title} (Studio FX)",
                 trim = null,
                 effects = fx,
-                successMessage = "Rendered FX Mix saved to Library."
+                successMessage = "Rendered Studio FX copy saved to Library."
             )
         }
     }
@@ -2440,7 +3008,7 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
         successMessage: String
     ): Boolean {
         val jobId = UUID.randomUUID().toString()
-        val tempFile = outputRepository.jobTempFile(jobId, targetFormat.ext.ifBlank { record.format })
+        var tempFile: File? = null
         try {
             val sourceUri = FileProvider.getUriForFile(
                 getApplication(),
@@ -2471,23 +3039,25 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
             val engine = engineRouter.select(jobSpec, probe)
             val resolvedExt = engineRouter.resolveExtension(jobSpec, probe)
             val resolvedMime = engineRouter.resolveMime(jobSpec, probe)
+            val resolvedTempFile = outputRepository.jobTempFile(jobId, resolvedExt)
+            tempFile = resolvedTempFile
 
             var finishedEvent: EngineEvent.Finished? = null
-            engine.run(getApplication(), jobSpec, probe, tempFile).collect { event ->
+            engine.run(getApplication(), jobSpec, probe, resolvedTempFile).collect { event ->
                 if (event is EngineEvent.Finished) {
                     finishedEvent = event
                 }
             }
 
             val finished = finishedEvent ?: throw IllegalStateException("Audio processing did not complete.")
-            if (!outputRepository.verifyTemp(tempFile, finished.durationMs)) {
+            if (!outputRepository.verifyTemp(resolvedTempFile, finished.durationMs)) {
                 throw IllegalStateException("Generated audio file failed verification.")
             }
 
             val coverBytes = withContext(Dispatchers.IO) { readCoverBytes(record.albumArtUri) }
             withContext(Dispatchers.IO) {
                 AudioTagger.writeTags(
-                    file = tempFile,
+                    file = resolvedTempFile,
                     formatExt = resolvedExt,
                     title = newTitle,
                     artist = record.artist,
@@ -2499,7 +3069,7 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
             }
 
             val published = outputRepository.publish(
-                tempFile = tempFile,
+                tempFile = resolvedTempFile,
                 finalName = "${baseName}_${System.currentTimeMillis()}.$resolvedExt",
                 mimeType = resolvedMime,
                 artist = record.artist,
@@ -2537,7 +3107,7 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
             }
             return true
         } catch (e: Exception) {
-            tempFile.delete()
+            tempFile?.delete()
             if (!suppressUiFinish) {
                 _uiState.update { it.copy(isDetailBusy = false) }
                 emitToast("Processing failed: ${e.localizedMessage ?: "Unsupported operation"}")
@@ -2741,6 +3311,467 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
         _uiState.update { it.copy(toastMessage = null, toastCanUndo = false) }
     }
 
+    // ==================== AI Studio Intelligence (Firebase AI Logic) ====================
+
+    fun startAiTranscription(record: AudioEntity) {
+        if (_uiState.value.aiBusyTrackId != null) return
+        aiJob?.cancel()
+        aiJob = viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    aiBusyTrackId = record.id,
+                    aiStreamingTranscript = "",
+                    aiStatusMessage = "Preparing audio for Gemini AI...",
+                    aiErrorMessage = null
+                )
+            }
+            aiAssistant.transcribeSrtStream(getApplication(), record).collect { ev ->
+                when (ev) {
+                    AiStreamEvent.Preparing -> {
+                        _uiState.update { it.copy(aiStatusMessage = "Uploading audio to Gemini...") }
+                    }
+                    is AiStreamEvent.Streaming -> {
+                        _uiState.update {
+                            it.copy(
+                                aiStatusMessage = "Streaming timed captions...",
+                                aiStreamingTranscript = ev.partialText
+                            )
+                        }
+                    }
+                    is AiStreamEvent.Completed -> {
+                        audioRepository.updateTranscript(record.id, ev.text)
+                        _uiState.update { state ->
+                            state.copy(
+                                aiBusyTrackId = null,
+                                aiStreamingTranscript = null,
+                                aiStatusMessage = null,
+                                selectedDetailRecord = if (state.selectedDetailRecord?.id == record.id) {
+                                    state.selectedDetailRecord.copy(transcriptText = ev.text)
+                                } else state.selectedDetailRecord
+                            )
+                        }
+                        emitToast(
+                            if (ev.usedCompressedPreview) {
+                                "AI transcript saved (optimized preview audio)."
+                            } else {
+                                "AI SRT transcript generated & saved."
+                            }
+                        )
+                    }
+                    is AiStreamEvent.Error -> {
+                        _uiState.update {
+                            it.copy(
+                                aiBusyTrackId = null,
+                                aiStreamingTranscript = null,
+                                aiStatusMessage = null,
+                                aiErrorMessage = ev.message
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fun generateAiSyncedLrc(record: AudioEntity) {
+        if (_uiState.value.aiBusyTrackId != null) return
+        aiJob?.cancel()
+        aiJob = viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    aiBusyTrackId = record.id,
+                    aiStatusMessage = "Generating synced LRC lyrics with Gemini...",
+                    aiErrorMessage = null
+                )
+            }
+            val res = aiAssistant.generateSyncedLrc(getApplication(), record)
+            res.onSuccess { lrc ->
+                audioRepository.updateLyrics(record.id, lrc)
+                _uiState.update { state ->
+                    state.copy(
+                        aiBusyTrackId = null,
+                        aiStatusMessage = null,
+                        selectedDetailRecord = if (state.selectedDetailRecord?.id == record.id) {
+                            state.selectedDetailRecord.copy(lyricsText = lrc)
+                        } else state.selectedDetailRecord
+                    )
+                }
+                emitToast("AI synced LRC lyrics saved.")
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        aiBusyTrackId = null,
+                        aiStatusMessage = null,
+                        aiErrorMessage = err.localizedMessage ?: "AI LRC sync failed."
+                    )
+                }
+            }
+        }
+    }
+
+    fun analyzeAiInsights(record: AudioEntity) {
+        if (_uiState.value.aiBusyTrackId != null) return
+        aiJob?.cancel()
+        aiJob = viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    aiBusyTrackId = record.id,
+                    aiStatusMessage = "Analyzing chapters, summary & smart tags...",
+                    aiErrorMessage = null
+                )
+            }
+            val res = aiAssistant.analyzeTrackInsights(getApplication(), record)
+            res.onSuccess { insights ->
+                audioRepository.updateAiInsights(record.id, insights.smartTags, insights.summary)
+                val joinedTags = insights.smartTags.joinToString(", ")
+                _uiState.update { state ->
+                    state.copy(
+                        aiBusyTrackId = null,
+                        aiStatusMessage = null,
+                        aiInsightsByTrack = state.aiInsightsByTrack + (record.id to insights),
+                        selectedDetailRecord = if (state.selectedDetailRecord?.id == record.id) {
+                            state.selectedDetailRecord.copy(
+                                smartTags = joinedTags,
+                                aiSummary = insights.summary
+                            )
+                        } else state.selectedDetailRecord
+                    )
+                }
+                emitToast("AI summary, tags & ${insights.chapters.size} chapters ready.")
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        aiBusyTrackId = null,
+                        aiStatusMessage = null,
+                        aiErrorMessage = err.localizedMessage ?: "AI analysis failed."
+                    )
+                }
+            }
+        }
+    }
+
+    fun applyAiMetadataAndChapters(record: AudioEntity, insights: AiTrackInsights) {
+        val nextArtist = insights.suggestedArtist.ifBlank { record.artist }
+        val nextGenre = insights.suggestedGenre.ifBlank { record.genre }
+        updateMetadata(
+            id = record.id,
+            title = insights.suggestedTitle.ifBlank { record.title },
+            artist = nextArtist,
+            album = record.album,
+            genre = nextGenre,
+            collectionName = record.collectionName
+        )
+        if (insights.chapters.size >= 2 && record.durationMs > 0L) {
+            val splitPoints = insights.chapters.drop(1).map { it.startMs }.filter { it in 500L until record.durationMs }
+            if (splitPoints.isNotEmpty()) {
+                _uiState.update { state ->
+                    state.copy(manualSplitMarkersMs = state.manualSplitMarkersMs + (record.id to splitPoints))
+                }
+            }
+        }
+        emitToast("Applied AI title, tags & chapter markers.")
+    }
+
+    fun cancelAiJob() {
+        aiJob?.cancel()
+        aiJob = null
+        _uiState.update {
+            it.copy(aiBusyTrackId = null, aiStreamingTranscript = null, aiStatusMessage = null)
+        }
+    }
+
+    // ==================== Voiceover Auto-Ducking Mixer ====================
+
+    fun setVoiceoverDuckSheetVisible(visible: Boolean) {
+        _uiState.update {
+            it.copy(
+                showVoiceoverDuckSheet = visible,
+                duckingProgress = if (visible) null else it.duckingProgress,
+                duckingStage = if (visible) null else it.duckingStage
+            )
+        }
+    }
+
+    fun runVoiceoverDucking(
+        voiceoverRecord: AudioEntity,
+        musicBedRecord: AudioEntity,
+        outputTitle: String,
+        outputFormat: OutputFormat,
+        duckDepthDb: Float,
+        bedBaseGain: Float,
+        threshold: Float,
+        loopBed: Boolean
+    ) {
+        if (_uiState.value.duckingProgress != null) return
+        viewModelScope.launch {
+            val cleanTitle = outputTitle.trim().ifEmpty { "${voiceoverRecord.title} (Ducked Mix)" }
+            val ext = if (outputFormat == OutputFormat.WAV) "wav" else "m4a"
+            val tempOut = File(getApplication<Application>().cacheDir, "duck_out_${System.currentTimeMillis()}.$ext")
+            _uiState.update { it.copy(duckingProgress = 0.05f, duckingStage = "Starting sidechain mixer...") }
+
+            val res = VoiceoverDuckingEngine.mix(
+                context = getApplication(),
+                spec = VoiceoverDuckingSpec(
+                    voiceoverFile = File(voiceoverRecord.filePath),
+                    musicBedFile = File(musicBedRecord.filePath),
+                    outFile = tempOut,
+                    outputFormat = outputFormat,
+                    duckDepthDb = duckDepthDb,
+                    threshold = threshold,
+                    bedBaseGain = bedBaseGain,
+                    loopBedToMatchVoice = loopBed
+                ),
+                onProgress = { frac, stage ->
+                    _uiState.update { it.copy(duckingProgress = frac, duckingStage = stage) }
+                }
+            )
+
+            res.onSuccess { mixed ->
+                val coverBytes = withContext(Dispatchers.IO) { readCoverBytes(voiceoverRecord.albumArtUri) }
+                withContext(Dispatchers.IO) {
+                    AudioTagger.writeTags(
+                        file = mixed.file,
+                        formatExt = mixed.formatExt,
+                        title = cleanTitle,
+                        artist = voiceoverRecord.artist,
+                        album = "Voiceover Studio",
+                        genre = "Podcast",
+                        year = "",
+                        coverBytes = coverBytes
+                    )
+                }
+                val safeName = cleanTitle.replace(Regex("""[^\w.-]"""), "_")
+                val published = withContext(Dispatchers.IO) {
+                    outputRepository.publish(
+                        tempFile = mixed.file,
+                        finalName = "${safeName}_${System.currentTimeMillis()}.${mixed.formatExt}",
+                        mimeType = mixed.mimeType,
+                        artist = voiceoverRecord.artist,
+                        album = "Voiceover Studio"
+                    )
+                }.getOrNull()
+
+                if (published != null) {
+                    audioRepository.insertRecord(
+                        AudioEntity(
+                            title = cleanTitle,
+                            artist = voiceoverRecord.artist,
+                            album = "Voiceover Studio",
+                            genre = "Podcast",
+                            albumArtUri = voiceoverRecord.albumArtUri,
+                            originalFileName = "${voiceoverRecord.title} + ${musicBedRecord.title}",
+                            outputFileName = published.file.name,
+                            filePath = published.file.absolutePath,
+                            uriString = published.uri.toString(),
+                            format = mixed.formatExt,
+                            bitrateKbps = mixed.bitrateKbps,
+                            sampleRateHz = mixed.sampleRateHz,
+                            channels = mixed.channels,
+                            durationMs = mixed.durationMs,
+                            fileSizeBytes = published.file.length(),
+                            waveformPoints = mixed.waveformPoints,
+                            collectionName = "Voiceover Studio"
+                        )
+                    )
+                    refreshStorageStats()
+                    _uiState.update {
+                        it.copy(
+                            showVoiceoverDuckSheet = false,
+                            duckingProgress = null,
+                            duckingStage = null,
+                            activeTab = Tab.LIBRARY
+                        )
+                    }
+                    emitToast("Voiceover ducked mix saved to Library.")
+                } else {
+                    tempOut.delete()
+                    _uiState.update { it.copy(duckingProgress = null, duckingStage = null) }
+                    emitToast("Failed to publish mixed audio.")
+                }
+            }.onFailure { err ->
+                tempOut.delete()
+                _uiState.update { it.copy(duckingProgress = null, duckingStage = null) }
+                emitToast("Ducking mix failed: ${err.localizedMessage ?: "Unsupported input"}")
+            }
+        }
+    }
+
+    // ==================== Audiogram MP4 Video Export ====================
+
+    fun openAudiogramSheet(record: AudioEntity) {
+        audiogramJob?.cancel()
+        _uiState.update {
+            it.copy(
+                audiogramTargetRecord = record,
+                audiogramProgress = null,
+                audiogramExportedFile = null
+            )
+        }
+    }
+
+    fun closeAudiogramSheet() {
+        audiogramJob?.cancel()
+        audiogramJob = null
+        _uiState.update {
+            it.copy(
+                audiogramTargetRecord = null,
+                audiogramProgress = null,
+                audiogramExportedFile = null
+            )
+        }
+    }
+
+    fun exportAudiogram(record: AudioEntity, aspect: AudiogramAspect, includeCaptions: Boolean) {
+        if (audiogramJob?.isActive == true) return
+        val isDark = _uiState.value.appearanceMode == AppearanceMode.DARK
+        val accentInt = (_uiState.value.dynamicArtworkAccent ?: _uiState.value.accentPalette.resolveColor(isDark)).toArgb()
+        audiogramJob = viewModelScope.launch {
+            _uiState.update { it.copy(audiogramProgress = 0.02f, audiogramExportedFile = null) }
+            val res = AudiogramVideoExporter.exportMp4(
+                context = getApplication(),
+                record = record,
+                aspect = aspect,
+                accentColorInt = accentInt,
+                includeCaptions = includeCaptions,
+                onProgress = { frac ->
+                    _uiState.update { it.copy(audiogramProgress = frac) }
+                }
+            )
+            res.onSuccess { file ->
+                _uiState.update { it.copy(audiogramProgress = null, audiogramExportedFile = file) }
+                emitToast("Audiogram MP4 ready to save or share.")
+            }.onFailure { err ->
+                _uiState.update { it.copy(audiogramProgress = null, audiogramExportedFile = null) }
+                emitToast("Audiogram export failed: ${err.localizedMessage ?: "Encoder unavailable"}")
+            }
+        }
+    }
+
+    fun saveAudiogramToMovies(file: File, title: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val res = AudiogramVideoExporter.saveToMovies(getApplication(), file, title)
+            withContext(Dispatchers.Main) {
+                res.onSuccess {
+                    emitToast("Saved audiogram to Movies/VideoToAudio.")
+                }.onFailure { err ->
+                    emitToast("Save failed: ${err.localizedMessage ?: "Permission denied"}")
+                }
+            }
+        }
+    }
+
+    fun createAudiogramShareIntent(file: File, title: String): Intent =
+        AudiogramVideoExporter.createShareIntent(getApplication(), file, title)
+
+    // ==================== Playlists ====================
+
+    fun createPlaylist(name: String, description: String = "", initialTrackIds: List<Long> = emptyList()) {
+        viewModelScope.launch {
+            audioRepository.createPlaylist(
+                name = name,
+                description = description,
+                initialTrackIds = initialTrackIds
+            )
+            emitToast("Created playlist \"${name.trim().ifEmpty { "Untitled Playlist" }}\".")
+        }
+    }
+
+    fun renamePlaylist(playlist: PlaylistEntity, name: String, description: String) {
+        viewModelScope.launch {
+            audioRepository.renamePlaylist(playlist, name, description)
+            emitToast("Playlist updated.")
+        }
+    }
+
+    fun deletePlaylist(playlistId: Long) {
+        viewModelScope.launch {
+            audioRepository.deletePlaylist(playlistId)
+            emitToast("Playlist deleted.")
+        }
+    }
+
+    fun addTracksToPlaylist(playlistId: Long, recordIds: List<Long>) {
+        viewModelScope.launch {
+            audioRepository.addTracksToPlaylist(playlistId, recordIds)
+            emitToast("Added ${recordIds.size} track${if (recordIds.size == 1) "" else "s"} to playlist.")
+        }
+    }
+
+    fun removeTrackFromPlaylist(playlistId: Long, recordId: Long) {
+        viewModelScope.launch {
+            audioRepository.removeTrackFromPlaylist(playlistId, recordId)
+        }
+    }
+
+    fun moveTrackInPlaylist(playlistId: Long, fromIndex: Int, toIndex: Int) {
+        viewModelScope.launch {
+            audioRepository.moveTrackInPlaylist(playlistId, fromIndex, toIndex)
+        }
+    }
+
+    fun playPlaylist(playlistWithTracks: PlaylistWithTracks) {
+        val tracks = playlistWithTracks.tracks
+        if (tracks.isEmpty()) {
+            emitToast("Playlist has no tracks yet.")
+            return
+        }
+        val ids = tracks.map { it.id }
+        _uiState.update {
+            it.copy(
+                baseQueueIds = ids,
+                playbackQueueIds = if (it.isShuffleEnabled) PlaybackQueueHelper.buildShuffledQueue(ids, ids.first()) else ids
+            )
+        }
+        togglePlayRecord(tracks.first())
+    }
+
+    // ==================== Full Studio Backup & Restore (.zip) ====================
+
+    fun exportFullBackupToUri(uri: Uri) {
+        if (_uiState.value.backupProgress != null) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(backupProgress = 0.05f) }
+            val res = StudioBackupManager.exportFullBackup(
+                context = getApplication(),
+                targetUri = uri,
+                audioRepository = audioRepository,
+                settingsRepository = settingsRepository,
+                onProgress = { frac ->
+                    _uiState.update { it.copy(backupProgress = frac) }
+                }
+            )
+            _uiState.update { it.copy(backupProgress = null) }
+            res.onSuccess { count ->
+                emitToast("Backed up $count track${if (count == 1) "" else "s"} & playlists to ZIP.")
+            }.onFailure { err ->
+                emitToast("Backup failed: ${err.localizedMessage ?: "Write error"}")
+            }
+        }
+    }
+
+    fun restoreFullBackupFromUri(uri: Uri) {
+        if (_uiState.value.backupProgress != null) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(backupProgress = 0.05f) }
+            val res = StudioBackupManager.restoreFullBackup(
+                context = getApplication(),
+                sourceUri = uri,
+                db = db,
+                settingsRepository = settingsRepository,
+                onProgress = { frac ->
+                    _uiState.update { it.copy(backupProgress = frac) }
+                }
+            )
+            _uiState.update { it.copy(backupProgress = null) }
+            refreshStorageStats()
+            res.onSuccess { summary ->
+                emitToast("Restored ${summary.tracksImported} tracks & ${summary.playlistsImported} playlists.")
+            }.onFailure { err ->
+                emitToast("Restore failed: ${err.localizedMessage ?: "Invalid backup archive"}")
+            }
+        }
+    }
+
     override fun onCleared() {
         super.onCleared()
         finalizePendingUndo()
@@ -2751,6 +3782,11 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
         PlaybackBridge.onStop = null
         AudioPlaybackService.stop(getApplication())
         AudioExtractionService.stop(getApplication())
+        bookmarksJob?.cancel()
+        aiJob?.cancel()
+        dynamicTintJob?.cancel()
+        audiogramJob?.cancel()
+        spectrumFeed.release()
         stopPlayback()
         sleepTimerJob?.cancel()
         wifiServer.stop()

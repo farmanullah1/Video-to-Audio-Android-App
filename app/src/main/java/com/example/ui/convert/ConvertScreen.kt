@@ -24,14 +24,15 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.CallMerge
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.CallMerge
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PlayCircleOutline
 import androidx.compose.material.icons.filled.Refresh
@@ -105,6 +106,10 @@ fun ConvertScreen(
     onCancelConversion: () -> Unit,
     onDismissErrorBanner: () -> Unit,
     onMergeQueue: () -> Unit = {},
+    onOpenRecorder: () -> Unit = {},
+    onOpenVoiceoverDuck: () -> Unit = {},
+    onboardingDismissed: Boolean = true,
+    onDismissOnboarding: () -> Unit = {},
     isWideLayout: Boolean = false,
     modifier: Modifier = Modifier
 ) {
@@ -114,9 +119,13 @@ fun ConvertScreen(
             isLoadingSample = isLoadingSample,
             errorBanner = errorBanner,
             bottomClearance = bottomClearance,
+            onboardingDismissed = onboardingDismissed,
+            onDismissOnboarding = onDismissOnboarding,
             onPickVideos = onPickVideos,
             onBrowseFiles = onBrowseFiles,
             onLoadSampleVideo = onLoadSampleVideo,
+            onOpenRecorder = onOpenRecorder,
+            onOpenVoiceoverDuck = onOpenVoiceoverDuck,
             onDismissErrorBanner = onDismissErrorBanner,
             modifier = modifier
         )
@@ -137,6 +146,7 @@ fun ConvertScreen(
             onPickVideos = onPickVideos,
             onBrowseFiles = onBrowseFiles,
             onLoadSampleVideo = onLoadSampleVideo,
+            onOpenRecorder = onOpenRecorder,
             onQuickFormatSelect = onQuickFormatSelect,
             onOpenOptions = onOpenOptions,
             onOpenItemEdit = onOpenItemEdit,
@@ -159,9 +169,13 @@ private fun EmptyConvertState(
     isLoadingSample: Boolean,
     errorBanner: ErrorBannerState?,
     bottomClearance: Dp,
+    onboardingDismissed: Boolean,
+    onDismissOnboarding: () -> Unit,
     onPickVideos: () -> Unit,
     onBrowseFiles: () -> Unit,
     onLoadSampleVideo: () -> Unit,
+    onOpenRecorder: () -> Unit,
+    onOpenVoiceoverDuck: () -> Unit,
     onDismissErrorBanner: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -177,7 +191,21 @@ private fun EmptyConvertState(
     ) {
         StudioScreenHeader(
             title = "Studio",
-            subtitle = "On-device video to audio extraction"
+            subtitle = "On-device video to audio extraction",
+            actions = {
+                IconButton(
+                    onClick = onOpenRecorder,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("header_record_audio_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Mic,
+                        contentDescription = "Record Audio",
+                        tint = c.accent
+                    )
+                }
+            }
         )
 
         Column(
@@ -273,26 +301,94 @@ private fun EmptyConvertState(
                         .testTag("load_sample_button")
                 )
             }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                SecondaryButton(
+                    text = "Record Voice",
+                    icon = Icons.Default.Mic,
+                    enabled = !isProbing && !isLoadingSample,
+                    onClick = onOpenRecorder,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("record_audio_button")
+                )
+
+                SecondaryButton(
+                    text = "Voiceover Duck",
+                    icon = Icons.Default.GraphicEq,
+                    enabled = !isProbing && !isLoadingSample,
+                    onClick = onOpenVoiceoverDuck,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("voiceover_duck_button")
+                )
+            }
         }
 
-        // Minimalist format capabilities strip
-        GroupedCard {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Text(
-                    text = "SUPPORTED OUTPUTS",
-                    style = StudioType.sectionLabel,
-                    color = c.labelSecondary
-                )
-                Text(
-                    text = "MP3 • M4A (AAC) • WAV (16-bit PCM) • Original Stream Copy • FLAC • OGG",
-                    style = StudioType.footnote,
-                    color = c.label
-                )
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (!onboardingDismissed) {
+                GroupedCard(modifier = Modifier.testTag("studio_onboarding_card")) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "STUDIO QUICK START",
+                                style = StudioType.sectionLabel,
+                                color = c.accent
+                            )
+                            IconButton(
+                                onClick = onDismissOnboarding,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("dismiss_onboarding_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = "Dismiss quick start guide",
+                                    tint = c.labelSecondary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                        Text(
+                            text = "1. Extract lossless audio from videos or record live voice memos.\n2. Duck background music under voiceovers, or export MP4 audiograms.\n3. Use Gemini AI in Library detail view for transcripts, tags & chapters.",
+                            style = StudioType.footnote,
+                            color = c.labelSecondary
+                        )
+                    }
+                }
+            }
+
+            // Minimalist format capabilities strip
+            GroupedCard {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "SUPPORTED OUTPUTS",
+                        style = StudioType.sectionLabel,
+                        color = c.labelSecondary
+                    )
+                    Text(
+                        text = "MP3 • M4A (AAC) • WAV (16-bit PCM) • Original Stream Copy • FLAC • OGG",
+                        style = StudioType.footnote,
+                        color = c.label
+                    )
+                }
             }
         }
     }
@@ -315,6 +411,7 @@ private fun QueueConvertContent(
     onPickVideos: () -> Unit,
     onBrowseFiles: () -> Unit,
     onLoadSampleVideo: () -> Unit,
+    onOpenRecorder: () -> Unit,
     onQuickFormatSelect: (OutputFormat) -> Unit,
     onOpenOptions: () -> Unit,
     onOpenItemEdit: (MediaProbe) -> Unit,
@@ -397,7 +494,27 @@ private fun QueueConvertContent(
                                         onLoadSampleVideo()
                                     }
                                 )
+                                DropdownMenuItem(
+                                    text = { Text("Record Voice Memo", style = StudioType.subhead, color = c.label) },
+                                    leadingIcon = { Icon(Icons.Default.Mic, null, tint = c.accent) },
+                                    onClick = {
+                                        showAddMenu = false
+                                        onOpenRecorder()
+                                    }
+                                )
                             }
+                        }
+                        IconButton(
+                            onClick = onOpenRecorder,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("queue_record_audio_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Mic,
+                                contentDescription = "Record Audio",
+                                tint = c.accent
+                            )
                         }
                         IconButton(
                             onClick = onClearAll,
@@ -568,7 +685,27 @@ private fun QueueConvertContent(
                                         onLoadSampleVideo()
                                     }
                                 )
+                                DropdownMenuItem(
+                                    text = { Text("Record Voice Memo", style = StudioType.subhead, color = c.label) },
+                                    leadingIcon = { Icon(Icons.Default.Mic, null, tint = c.accent) },
+                                    onClick = {
+                                        showAddMenu = false
+                                        onOpenRecorder()
+                                    }
+                                )
                             }
+                        }
+                        IconButton(
+                            onClick = onOpenRecorder,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("queue_record_audio_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Mic,
+                                contentDescription = "Record Audio",
+                                tint = c.accent
+                            )
                         }
                         IconButton(
                             onClick = onClearAll,
@@ -1109,7 +1246,7 @@ private fun ConversionActionButtons(
         if (convertibleCount >= 2 && !isConverting) {
             SecondaryButton(
                 text = "Merge Queue ($convertibleCount)",
-                icon = Icons.Default.CallMerge,
+                icon = Icons.AutoMirrored.Filled.CallMerge,
                 onClick = onMergeQueue,
                 modifier = Modifier.testTag("merge_queue_button")
             )

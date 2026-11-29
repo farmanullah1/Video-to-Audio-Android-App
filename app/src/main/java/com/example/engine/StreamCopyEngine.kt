@@ -25,6 +25,7 @@ class StreamCopyEngine : AudioEngine {
 
     override fun canHandle(spec: JobSpec, probe: MediaProbe): Boolean {
         if (spec.format != OutputFormat.ORIGINAL) return false
+        if (spec.effects.any()) return false
         val track = probe.track(spec.selectedAudioTrackIndex) ?: probe.audioTracks.firstOrNull() ?: return false
         val codec = track.codec?.lowercase() ?: return false
         return codec.contains("mp4a") || codec.contains("aac") || (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && (codec.contains("opus") || codec.contains("vorbis")))

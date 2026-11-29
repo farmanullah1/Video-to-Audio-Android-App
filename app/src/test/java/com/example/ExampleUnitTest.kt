@@ -603,6 +603,119 @@ class ExampleUnitTest {
         assertTrue(srt.contains("00:00:00,000 --> 00:01:05,000"))
         assertTrue(srt.contains("Deep Dive"))
     }
+
+    @Test
+    fun pcmDspProcessor_dynamicCompressorLevelsPeaksAndVocalRemoverAttenuatesCenter() {
+        val sampleRate = 44100
+        val frames = 1024
+        val monoBuf = java.nio.ByteBuffer.allocate(frames * 2).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        for (i in 0 until frames) {
+            val angle = 2.0 * Math.PI * 1000.0 * i / sampleRate
+            monoBuf.putShort((kotlin.math.sin(angle) * 28000.0).toInt().toShort())
+        }
+        val compState = com.example.dsp.PcmDspProcessor.SoftKneeCompressorState()
+        val compressed = com.example.dsp.PcmDspProcessor.applyDynamicCompressor(
+            pcmBytes = monoBuf.array(),
+            sampleRate = sampleRate,
+            channels = 1,
+            state = compState
+        )
+        assertEquals(monoBuf.array().size, compressed.size)
+        assertTrue(compState.envelope > 0.1f)
+
+        // Stereo centered 2 kHz vocal-range signal (L == R) should be strongly attenuated
+        val stereoBuf = java.nio.ByteBuffer.allocate(frames * 4).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        for (i in 0 until frames) {
+            val angle = 2.0 * Math.PI * 2000.0 * i / sampleRate
+            val s = (kotlin.math.sin(angle) * 16000.0).toInt().toShort()
+            stereoBuf.putShort(s).putShort(s)
+        }
+        val vrState = com.example.dsp.PcmDspProcessor.VocalRemoverState()
+        val stripped = com.example.dsp.PcmDspProcessor.applyStereoVocalRemover(
+            pcmBytes = stereoBuf.array(),
+            sampleRate = sampleRate,
+            channels = 2,
+            state = vrState,
+            strength = 0.95f
+        )
+        val outShorts = java.nio.ByteBuffer.wrap(stripped).order(java.nio.ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+        var sumAbs = 0L
+        while (outShorts.hasRemaining()) {
+            sumAbs += kotlin.math.abs(outShorts.get().toInt())
+        }
+        val meanAbs = sumAbs.toDouble() / (frames * 2)
+        assertTrue("Expected centered 2kHz vocal attenuation (<1600), got $meanAbs", meanAbs < 1600.0)
+
+        // Stereo centered 80 Hz bass signal should be preserved (>5000 mean amplitude)
+        val bassBuf = java.nio.ByteBuffer.allocate(frames * 4).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        for (i in 0 until frames) {
+            val angle = 2.0 * Math.PI * 80.0 * i / sampleRate
+            val s = (kotlin.math.sin(angle) * 16000.0).toInt().toShort()
+            bassBuf.putShort(s).putShort(s)
+        }
+        val bassOut = com.example.dsp.PcmDspProcessor.applyStereoVocalRemover(
+            pcmBytes = bassBuf.array(),
+            sampleRate = sampleRate,
+            channels = 2,
+            state = com.example.dsp.PcmDspProcessor.VocalRemoverState(),
+            strength = 0.95f
+        )
+        val bassShorts = java.nio.ByteBuffer.wrap(bassOut).order(java.nio.ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+        var bassSum = 0L
+        while (bassShorts.hasRemaining()) {
+            bassSum += kotlin.math.abs(bassShorts.get().toInt())
+        }
+        val bassMean = bassSum.toDouble() / (frames * 2)
+        assertTrue("Expected 80Hz bass preservation (>5000), got $bassMean", bassMean > 5000.0)
+    }
+
+    @Test
+    fun audioMergeEngine_mixCrossfadeOverlapProducesSmoothEqualPowerBlend() {
+        val frames = 100
+        val tailBuf = java.nio.ByteBuffer.allocate(frames * 2).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        val headBuf = java.nio.ByteBuffer.allocate(frames * 2).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        for (i in 0 until frames) {
+            tailBuf.putShort(10000)
+            headBuf.putShort(0)
+        }
+        val mixed = com.example.engine.AudioMergeEngine.mixCrossfadeOverlap(
+            tailSlice = tailBuf.array(),
+            headSlice = headBuf.array(),
+            totalCrossfadeFrames = frames,
+            frameOffset = 0,
+            channels = 1
+        )
+        val outShorts = java.nio.ByteBuffer.wrap(mixed).order(java.nio.ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+        val firstSample = outShorts.get(0)
+        val midSample = outShorts.get(frames / 2)
+        val lastSample = outShorts.get(frames - 1)
+        assertTrue(firstSample > 9500)
+        assertTrue(midSample in 6500..7600)
+        assertTrue(lastSample < 500)
+    }
+
+    @Test
+    fun playbackSpectrumFeed_samples28BoundedBandsFromWaveform() {
+        val waveform = listOf(0.2f, 0.5f, 0.9f, 0.6f, 0.3f)
+        val playingBands = com.example.dsp.PlaybackSpectrumFeed.sampleWaveformBands(
+            waveform = waveform,
+            progress = 0.5f,
+            isPlaying = true,
+            phaseRad = 1.2
+        )
+        assertEquals(28, playingBands.size)
+        assertTrue(playingBands.all { it in 0.08f..0.98f })
+
+        val pausedBands = com.example.dsp.PlaybackSpectrumFeed.sampleWaveformBands(
+            waveform = waveform,
+            progress = 0.5f,
+            isPlaying = false,
+            phaseRad = 1.2
+        )
+        assertEquals(28, pausedBands.size)
+        assertTrue(pausedBands.all { it <= 0.08f })
+    }
 }
+
 
 

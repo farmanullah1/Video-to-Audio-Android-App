@@ -34,12 +34,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.QueueMusic
 import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Scaffold
@@ -49,6 +50,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -62,6 +64,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -72,6 +75,7 @@ import com.example.data.AudioRepository
 import com.example.dsp.ChapterMarker
 import com.example.dsp.SilenceDetector
 import com.example.ui.components.AlbumCoverArt
+import com.example.ui.components.AudioRecorderSheet
 import com.example.ui.components.EqualizerSheet
 import com.example.ui.components.FloatingTabBar
 import com.example.ui.components.GroupedCard
@@ -90,13 +94,18 @@ import com.example.ui.convert.ItemSheet
 import com.example.ui.convert.MergeSheet
 import com.example.ui.convert.OptionsSheet
 import com.example.ui.convert.ReviewSheet
+import com.example.ui.convert.VoiceoverDuckSheet
 import com.example.ui.library.AudioDetailScreen
+import com.example.ui.library.AudiogramExportSheet
 import com.example.ui.library.LibraryScreen
 import com.example.ui.settings.SettingsScreen
 import com.example.ui.theme.Studio
 import com.example.ui.theme.StudioTheme
 import com.example.ui.theme.StudioType
 import com.example.ui.theme.glass
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @Composable
 fun StudioApp(
@@ -105,6 +114,7 @@ fun StudioApp(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val libraryRecords by viewModel.libraryRecords.collectAsStateWithLifecycle()
+    val playlists by viewModel.playlistsWithTracks.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val layoutDirection = LocalLayoutDirection.current
     val snackbarHostState = remember { SnackbarHostState() }
@@ -169,6 +179,31 @@ fun StudioApp(
         }
     }
 
+    val recordAudioPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+        onResult = { granted ->
+            if (granted) {
+                viewModel.setRecorderSheetVisible(true)
+            } else {
+                android.widget.Toast.makeText(
+                    context,
+                    "Microphone permission is required to record audio.",
+                    android.widget.Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+    )
+
+    val openRecorderWithPermissionCheck: () -> Unit = {
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            viewModel.setRecorderSheetVisible(true)
+        } else {
+            recordAudioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
     val importTextLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
         onResult = { uri ->
@@ -213,6 +248,31 @@ fun StudioApp(
         }
     )
 
+    val exportBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/zip"),
+        onResult = { uri ->
+            if (uri != null) {
+                viewModel.exportFullBackupToUri(uri)
+            }
+        }
+    )
+
+    val restoreBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+        onResult = { uri ->
+            if (uri != null) {
+                viewModel.restoreFullBackupFromUri(uri)
+            }
+        }
+    )
+
+    LaunchedEffect(uiState.pendingOpenRecorderShortcut) {
+        if (uiState.pendingOpenRecorderShortcut) {
+            viewModel.consumeOpenRecorderShortcut()
+            openRecorderWithPermissionCheck()
+        }
+    }
+
     val launchDetailCallbacks: (AudioEntity) -> DetailActions = { record ->
         DetailActions(
             onImportText = { target ->
@@ -247,7 +307,12 @@ fun StudioApp(
         )
     }
 
-    StudioTheme(mode = uiState.appearanceMode) {
+    StudioTheme(
+        mode = uiState.appearanceMode,
+        accentPalette = uiState.accentPalette,
+        dynamicArtworkAccent = uiState.dynamicArtworkAccent,
+        reduceMotion = uiState.reduceTransparency
+    ) {
         val c = Studio.colors
 
         BoxWithConstraints(
@@ -311,6 +376,7 @@ fun StudioApp(
                                                 record = record,
                                                 isPlaying = uiState.isPlaying,
                                                 progress = uiState.playbackProgress,
+                                                spectrumBands = uiState.spectrumBands,
                                                 sleepTimerRemainingSeconds = uiState.sleepTimerRemainingSeconds,
                                                 reduceTransparency = uiState.reduceTransparency,
                                                 canSkipNext = canMiniSkipNext,
@@ -394,6 +460,8 @@ fun StudioApp(
                                         (uiState.repeatMode == RepeatMode.ALL && queueIds.size > 1)
                                     val hasActiveFx = kotlin.math.abs(uiState.playbackSpeed - 1.0f) > 0.01f ||
                                         kotlin.math.abs(uiState.playbackPitch - 1.0f) > 0.01f ||
+                                        uiState.masteringCompress ||
+                                        (uiState.masteringVocalRemover && record.channels >= 2) ||
                                         (uiState.equalizerState.isEnabled && (uiState.equalizerState.bandLevels.any { it != 0 } || uiState.equalizerState.bassBoostStrength > 0 || uiState.equalizerState.vocalEnhancer))
                                     AudioDetailScreen(
                                         record = record,
@@ -417,6 +485,14 @@ fun StudioApp(
                                         isAbLoopEnabled = isCurrentPlaying && uiState.isAbLoopEnabled,
                                         manualSplitMarkersMs = uiState.manualSplitMarkersMs[record.id].orEmpty(),
                                         hasActiveFx = hasActiveFx,
+                                        spectrumBands = if (isCurrentPlaying) uiState.spectrumBands else emptyList(),
+                                        bookmarks = uiState.activeRecordBookmarks,
+                                        masteringCompress = uiState.masteringCompress,
+                                        masteringVocalRemover = uiState.masteringVocalRemover,
+                                        onAddBookmark = { note -> viewModel.addBookmarkAtCurrentPosition(record, note) },
+                                        onDeleteBookmark = { viewModel.deleteBookmark(it) },
+                                        onMasteringCompressChange = { viewModel.setMasteringCompress(it) },
+                                        onMasteringVocalRemoverChange = { viewModel.setMasteringVocalRemover(it) },
                                         onTogglePlay = { viewModel.togglePlayRecord(record) },
                                         onSeek = { viewModel.seekPlayback(it) },
                                         onSkip = { viewModel.skipPlayback(it) },
@@ -472,7 +548,18 @@ fun StudioApp(
                                         onBack = { viewModel.openDetailRecord(null) },
                                         onImportText = textActions.onImportText,
                                         onExportLyrics = textActions.onExportLyrics,
-                                        onExportTranscript = textActions.onExportTranscript
+                                        onExportTranscript = textActions.onExportTranscript,
+                                        aiBusyTrackId = uiState.aiBusyTrackId,
+                                        aiStreamingTranscript = uiState.aiStreamingTranscript,
+                                        aiStatusMessage = uiState.aiStatusMessage,
+                                        aiErrorMessage = uiState.aiErrorMessage,
+                                        aiInsights = uiState.aiInsightsByTrack[record.id],
+                                        onStartAiTranscription = { viewModel.startAiTranscription(record) },
+                                        onGenerateAiSyncedLrc = { viewModel.generateAiSyncedLrc(record) },
+                                        onAnalyzeAiInsights = { viewModel.analyzeAiInsights(record) },
+                                        onApplyAiInsights = { insights -> viewModel.applyAiMetadataAndChapters(record, insights) },
+                                        onCancelAiJob = { viewModel.cancelAiJob() },
+                                        onExportAudiogram = { viewModel.openAudiogramSheet(record) }
                                     )
                                 }
 
@@ -490,6 +577,8 @@ fun StudioApp(
                                         errorBanner = uiState.errorBanner,
                                         bottomClearance = bottomClearance,
                                         isWideLayout = isExpandedTwoPane,
+                                        onboardingDismissed = uiState.onboardingDismissed,
+                                        onDismissOnboarding = { viewModel.dismissOnboarding() },
                                         onPickVideos = {
                                             photoPickerLauncher.launch(
                                                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
@@ -506,6 +595,8 @@ fun StudioApp(
                                         onRemoveInvalid = { viewModel.removeInvalidProbes() },
                                         onClearAll = { viewModel.requestConfirmation(ConfirmationAction.ClearQueue) },
                                         onMergeQueue = { viewModel.openMergeSheetForQueue() },
+                                        onOpenRecorder = { openRecorderWithPermissionCheck() },
+                                        onOpenVoiceoverDuck = { viewModel.setVoiceoverDuckSheetVisible(true) },
                                         onStartConversion = { viewModel.setReviewSheetVisible(true) },
                                         onRetryFailed = { startConversionWithPermissionCheck(true) },
                                         onCancelConversion = { viewModel.cancelConversion() },
@@ -554,6 +645,14 @@ fun StudioApp(
                                             onBatchTagAndCollection = { ids, col, artist, album, genre ->
                                                 viewModel.batchUpdateCollectionAndTags(ids, col, artist, album, genre)
                                             },
+                                            playlists = playlists,
+                                            onCreatePlaylist = { name, desc, ids -> viewModel.createPlaylist(name, desc, ids) },
+                                            onRenamePlaylist = { pl, name, desc -> viewModel.renamePlaylist(pl, name, desc) },
+                                            onDeletePlaylist = { id -> viewModel.deletePlaylist(id) },
+                                            onAddTracksToPlaylist = { plId, ids -> viewModel.addTracksToPlaylist(plId, ids) },
+                                            onRemoveTrackFromPlaylist = { plId, trackId -> viewModel.removeTrackFromPlaylist(plId, trackId) },
+                                            onMoveTrackInPlaylist = { plId, fromIdx, toIdx -> viewModel.moveTrackInPlaylist(plId, fromIdx, toIdx) },
+                                            onPlayPlaylist = { pl -> viewModel.playPlaylist(pl) },
                                             modifier = Modifier.weight(0.45f)
                                         )
 
@@ -578,6 +677,8 @@ fun StudioApp(
                                                     (uiState.repeatMode == RepeatMode.ALL && queueIds.size > 1)
                                                 val hasActiveFx = kotlin.math.abs(uiState.playbackSpeed - 1.0f) > 0.01f ||
                                                     kotlin.math.abs(uiState.playbackPitch - 1.0f) > 0.01f ||
+                                                    uiState.masteringCompress ||
+                                                    (uiState.masteringVocalRemover && activeDetail.channels >= 2) ||
                                                     (uiState.equalizerState.isEnabled && (uiState.equalizerState.bandLevels.any { it != 0 } || uiState.equalizerState.bassBoostStrength > 0 || uiState.equalizerState.vocalEnhancer))
                                                 AudioDetailScreen(
                                                     record = activeDetail,
@@ -601,6 +702,14 @@ fun StudioApp(
                                                     isAbLoopEnabled = isCurrentPlaying && uiState.isAbLoopEnabled,
                                                     manualSplitMarkersMs = uiState.manualSplitMarkersMs[activeDetail.id].orEmpty(),
                                                     hasActiveFx = hasActiveFx,
+                                                    spectrumBands = if (isCurrentPlaying) uiState.spectrumBands else emptyList(),
+                                                    bookmarks = uiState.activeRecordBookmarks,
+                                                    masteringCompress = uiState.masteringCompress,
+                                                    masteringVocalRemover = uiState.masteringVocalRemover,
+                                                    onAddBookmark = { note -> viewModel.addBookmarkAtCurrentPosition(activeDetail, note) },
+                                                    onDeleteBookmark = { viewModel.deleteBookmark(it) },
+                                                    onMasteringCompressChange = { viewModel.setMasteringCompress(it) },
+                                                    onMasteringVocalRemoverChange = { viewModel.setMasteringVocalRemover(it) },
                                                     onTogglePlay = { viewModel.togglePlayRecord(activeDetail) },
                                                     onSeek = { viewModel.seekPlayback(it) },
                                                     onSkip = { viewModel.skipPlayback(it) },
@@ -656,7 +765,18 @@ fun StudioApp(
                                                     onBack = { viewModel.openDetailRecord(null) },
                                                     onImportText = textActions.onImportText,
                                                     onExportLyrics = textActions.onExportLyrics,
-                                                    onExportTranscript = textActions.onExportTranscript
+                                                    onExportTranscript = textActions.onExportTranscript,
+                                                    aiBusyTrackId = uiState.aiBusyTrackId,
+                                                    aiStreamingTranscript = uiState.aiStreamingTranscript,
+                                                    aiStatusMessage = uiState.aiStatusMessage,
+                                                    aiErrorMessage = uiState.aiErrorMessage,
+                                                    aiInsights = uiState.aiInsightsByTrack[activeDetail.id],
+                                                    onStartAiTranscription = { viewModel.startAiTranscription(activeDetail) },
+                                                    onGenerateAiSyncedLrc = { viewModel.generateAiSyncedLrc(activeDetail) },
+                                                    onAnalyzeAiInsights = { viewModel.analyzeAiInsights(activeDetail) },
+                                                    onApplyAiInsights = { insights -> viewModel.applyAiMetadataAndChapters(activeDetail, insights) },
+                                                    onCancelAiJob = { viewModel.cancelAiJob() },
+                                                    onExportAudiogram = { viewModel.openAudiogramSheet(activeDetail) }
                                                 )
                                             } else {
                                                 EmptyDetailPanePlaceholder(
@@ -703,24 +823,52 @@ fun StudioApp(
                                         onBatchMerge = { ids -> viewModel.openMergeSheetForLibrary(ids) },
                                         onBatchTagAndCollection = { ids, col, artist, album, genre ->
                                             viewModel.batchUpdateCollectionAndTags(ids, col, artist, album, genre)
-                                        }
+                                        },
+                                        playlists = playlists,
+                                        onCreatePlaylist = { name, desc, ids -> viewModel.createPlaylist(name, desc, ids) },
+                                        onRenamePlaylist = { pl, name, desc -> viewModel.renamePlaylist(pl, name, desc) },
+                                        onDeletePlaylist = { id -> viewModel.deletePlaylist(id) },
+                                        onAddTracksToPlaylist = { plId, ids -> viewModel.addTracksToPlaylist(plId, ids) },
+                                        onRemoveTrackFromPlaylist = { plId, trackId -> viewModel.removeTrackFromPlaylist(plId, trackId) },
+                                        onMoveTrackInPlaylist = { plId, fromIdx, toIdx -> viewModel.moveTrackInPlaylist(plId, fromIdx, toIdx) },
+                                        onPlayPlaylist = { pl -> viewModel.playPlaylist(pl) }
                                     )
                                 }
 
                                 uiState.activeTab == Tab.SETTINGS -> {
                                     SettingsScreen(
                                         appearanceMode = uiState.appearanceMode,
+                                        accentPalette = uiState.accentPalette,
+                                        dynamicArtworkTint = uiState.dynamicArtworkTint,
+                                        lastCloudSyncMs = uiState.lastCloudSyncMs,
+                                        backupProgress = uiState.backupProgress,
+                                        audioRepository = viewModel.audioRepository,
+                                        settingsRepository = viewModel.settingsRepository,
                                         reduceTransparency = uiState.reduceTransparency,
                                         defaultPreset = uiState.defaultPreset,
                                         defaultFormat = uiState.defaultFormat,
                                         namingTemplate = uiState.namingTemplate,
+                                        captureWorkflowMode = uiState.captureWorkflowMode,
+                                        shareWorkflowMode = uiState.shareWorkflowMode,
                                         storageStats = uiState.storageStats,
                                         bottomClearance = bottomClearance,
                                         onAppearanceChange = { viewModel.setAppearanceMode(it) },
+                                        onAccentPaletteChange = { viewModel.setAccentPalette(it) },
+                                        onDynamicArtworkTintChange = { viewModel.setDynamicArtworkTint(it) },
                                         onReduceTransparencyChange = { viewModel.setReduceTransparency(it) },
                                         onDefaultPresetChange = { viewModel.setDefaultPreset(it) },
                                         onDefaultFormatChange = { viewModel.setDefaultFormat(it) },
                                         onNamingTemplateChange = { viewModel.setNamingTemplate(it) },
+                                        onCaptureWorkflowChange = { viewModel.setCaptureWorkflowMode(it) },
+                                        onShareWorkflowChange = { viewModel.setShareWorkflowMode(it) },
+                                        onExportFullBackup = {
+                                            val dateTag = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
+                                            exportBackupLauncher.launch("VideoToAudio_Backup_$dateTag.zip")
+                                        },
+                                        onRestoreFullBackup = {
+                                            restoreBackupLauncher.launch(arrayOf("application/zip", "application/x-zip-compressed", "*/*"))
+                                        },
+                                        onToastMessage = { msg -> viewModel.showToast(msg) },
                                         onClearTempCache = { viewModel.requestConfirmation(ConfirmationAction.ClearCache) }
                                     )
                                 }
@@ -782,10 +930,28 @@ fun StudioApp(
                                     defaultFormat = uiState.globalOptions.format,
                                     defaultSampleRateHz = uiState.globalOptions.sampleRateHz,
                                     defaultChannels = uiState.globalOptions.channels,
-                                    onConfirmMerge = { items, title, fmt, gapMs ->
-                                        viewModel.executeMerge(items, title, fmt, gapMs)
+                                    onConfirmMerge = { items, title, fmt, gapMs, crossfadeMs, compressDynamics, vocalRemover ->
+                                        viewModel.executeMerge(
+                                            orderedItems = items,
+                                            outputTitle = title,
+                                            format = fmt,
+                                            gapMs = gapMs,
+                                            crossfadeMs = crossfadeMs,
+                                            compressDynamics = compressDynamics,
+                                            vocalRemover = vocalRemover
+                                        )
                                     },
                                     onDismiss = { viewModel.dismissMergeSheet() }
+                                )
+                            }
+
+                            if (uiState.showRecorderSheet) {
+                                AudioRecorderSheet(
+                                    recorderState = uiState.recorderState,
+                                    onStart = { viewModel.startRecording() },
+                                    onTogglePause = { viewModel.togglePauseRecording() },
+                                    onStopAndSave = { title, format -> viewModel.stopAndSaveRecording(title, format) },
+                                    onCancel = { viewModel.cancelRecording() }
                                 )
                             }
 
@@ -838,6 +1004,48 @@ fun StudioApp(
                                 )
                             }
 
+                            if (uiState.showVoiceoverDuckSheet) {
+                                VoiceoverDuckSheet(
+                                    records = libraryRecords,
+                                    progress = uiState.duckingProgress,
+                                    stage = uiState.duckingStage,
+                                    onStartMix = { voiceRec, bedRec, title, fmt, depthDb, bedGain, threshold, loopBed ->
+                                        viewModel.runVoiceoverDucking(
+                                            voiceoverRecord = voiceRec,
+                                            musicBedRecord = bedRec,
+                                            outputTitle = title,
+                                            outputFormat = fmt,
+                                            duckDepthDb = depthDb,
+                                            bedBaseGain = bedGain,
+                                            threshold = threshold,
+                                            loopBed = loopBed
+                                        )
+                                    },
+                                    onDismiss = { viewModel.setVoiceoverDuckSheetVisible(false) }
+                                )
+                            }
+
+                            uiState.audiogramTargetRecord?.let { targetRecord ->
+                                AudiogramExportSheet(
+                                    record = targetRecord,
+                                    progress = uiState.audiogramProgress,
+                                    exportedFile = uiState.audiogramExportedFile,
+                                    onGenerate = { aspect, includeCaptions ->
+                                        viewModel.exportAudiogram(targetRecord, aspect, includeCaptions)
+                                    },
+                                    onSaveToMovies = { file ->
+                                        viewModel.saveAudiogramToMovies(file, targetRecord.title)
+                                    },
+                                    onShareVideo = { file ->
+                                        val shareIntent = viewModel.createAudiogramShareIntent(file, targetRecord.title)
+                                        runCatching {
+                                            context.startActivity(Intent.createChooser(shareIntent, "Share Audiogram Video"))
+                                        }
+                                    },
+                                    onDismiss = { viewModel.closeAudiogramSheet() }
+                                )
+                            }
+
                             // Confirmation Dialog Host for Destructive Actions
                             uiState.pendingConfirmation?.let { pending ->
                                 val (title, message, confirmLabel) = when (pending) {
@@ -874,6 +1082,100 @@ fun StudioApp(
                                     onConfirm = { viewModel.confirmPendingAction() },
                                     onDismiss = { viewModel.dismissConfirmation() }
                                 )
+                            }
+
+                            uiState.pendingWorkflowPrompt?.let { prompt ->
+                                when (prompt) {
+                                    is PendingWorkflowPrompt.CapturedRecording -> {
+                                        AlertDialog(
+                                            onDismissRequest = { viewModel.dismissWorkflowPrompt() },
+                                            containerColor = c.surfaceElevated,
+                                            title = {
+                                                Text(
+                                                    text = "Recording Saved",
+                                                    style = StudioType.title,
+                                                    color = c.label
+                                                )
+                                            },
+                                            text = {
+                                                Text(
+                                                    text = "\"${prompt.record.title}\" is saved to Voice Memos. Where would you like to send it?",
+                                                    style = StudioType.subhead,
+                                                    color = c.labelSecondary
+                                                )
+                                            },
+                                            confirmButton = {
+                                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                    TextButton(
+                                                        onClick = { viewModel.resolvePendingWorkflow(WorkflowResolution.ADD_TO_QUEUE) },
+                                                        modifier = Modifier.testTag("workflow_capture_queue")
+                                                    ) {
+                                                        Text("Add to Queue", color = c.label)
+                                                    }
+                                                    TextButton(
+                                                        onClick = { viewModel.resolvePendingWorkflow(WorkflowResolution.OPEN_EDITOR) },
+                                                        modifier = Modifier.testTag("workflow_capture_editor")
+                                                    ) {
+                                                        Text("Open Editor", color = c.accent)
+                                                    }
+                                                }
+                                            },
+                                            dismissButton = {
+                                                TextButton(
+                                                    onClick = { viewModel.resolvePendingWorkflow(WorkflowResolution.SAVE_TO_LIBRARY) },
+                                                    modifier = Modifier.testTag("workflow_capture_library")
+                                                ) {
+                                                    Text("Stay Saved", color = c.labelSecondary)
+                                                }
+                                            }
+                                        )
+                                    }
+                                    is PendingWorkflowPrompt.SharedMedia -> {
+                                        val count = prompt.uris.size
+                                        AlertDialog(
+                                            onDismissRequest = { viewModel.dismissWorkflowPrompt() },
+                                            containerColor = c.surfaceElevated,
+                                            title = {
+                                                Text(
+                                                    text = "Shared Audio Ready",
+                                                    style = StudioType.title,
+                                                    color = c.label
+                                                )
+                                            },
+                                            text = {
+                                                Text(
+                                                    text = "Choose how to handle $count shared audio file${if (count == 1) "" else "s"}:",
+                                                    style = StudioType.subhead,
+                                                    color = c.labelSecondary
+                                                )
+                                            },
+                                            confirmButton = {
+                                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                    TextButton(
+                                                        onClick = { viewModel.resolvePendingWorkflow(WorkflowResolution.ADD_TO_QUEUE) },
+                                                        modifier = Modifier.testTag("workflow_share_queue")
+                                                    ) {
+                                                        Text("Queue", color = c.label)
+                                                    }
+                                                    TextButton(
+                                                        onClick = { viewModel.resolvePendingWorkflow(WorkflowResolution.OPEN_EDITOR) },
+                                                        modifier = Modifier.testTag("workflow_share_editor")
+                                                    ) {
+                                                        Text("Open Editor", color = c.accent)
+                                                    }
+                                                }
+                                            },
+                                            dismissButton = {
+                                                TextButton(
+                                                    onClick = { viewModel.resolvePendingWorkflow(WorkflowResolution.SAVE_TO_LIBRARY) },
+                                                    modifier = Modifier.testTag("workflow_share_library")
+                                                ) {
+                                                    Text("Save to Library", color = c.labelSecondary)
+                                                }
+                                            }
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -948,6 +1250,7 @@ private fun FloatingMiniPlayerPill(
     record: AudioEntity,
     isPlaying: Boolean,
     progress: Float,
+    spectrumBands: List<Float>,
     sleepTimerRemainingSeconds: Long?,
     reduceTransparency: Boolean,
     canSkipNext: Boolean = false,
@@ -1027,7 +1330,7 @@ private fun FloatingMiniPlayerPill(
                     }
                     IconButton(onClick = onOpenQueue) {
                         Icon(
-                            imageVector = Icons.Default.QueueMusic,
+                            imageVector = Icons.AutoMirrored.Filled.QueueMusic,
                             contentDescription = "Open Playback Queue",
                             tint = c.labelSecondary,
                             modifier = Modifier.size(19.dp)
@@ -1065,6 +1368,7 @@ private fun FloatingMiniPlayerPill(
             if (isPlaying) {
                 SpectrumVisualizer(
                     isPlaying = true,
+                    bands = spectrumBands,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(16.dp)

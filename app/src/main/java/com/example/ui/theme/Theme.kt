@@ -1,6 +1,8 @@
 package com.example.ui.theme
 
 import android.app.Activity
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LocalContentColor
@@ -11,6 +13,7 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalView
@@ -37,6 +40,9 @@ object Studio {
 @Composable
 fun StudioTheme(
     mode: AppearanceMode = AppearanceMode.SYSTEM,
+    accentPalette: StudioAccentPalette = StudioAccentPalette.AZURE,
+    dynamicArtworkAccent: Color? = null,
+    reduceMotion: Boolean = false,
     content: @Composable () -> Unit
 ) {
     val dark = when (mode) {
@@ -44,7 +50,18 @@ fun StudioTheme(
         AppearanceMode.LIGHT -> false
         AppearanceMode.DARK -> true
     }
-    val c = if (dark) DarkColors else LightColors
+    val base = if (dark) DarkColors else LightColors
+    val targetAccent = dynamicArtworkAccent ?: accentPalette.resolveColor(dark)
+    val animatedAccent by animateColorAsState(
+        targetValue = targetAccent,
+        animationSpec = tween(durationMillis = if (reduceMotion) 0 else 420),
+        label = "studio_accent_color"
+    )
+    val c = base.copy(
+        accent = animatedAccent,
+        accentSoft = animatedAccent.copy(alpha = if (dark) 0.16f else 0.10f)
+    )
+
     val scheme = if (dark) {
         darkColorScheme(
             primary = c.accent,

@@ -3,6 +3,20 @@ package com.example.ui.theme
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
 
+enum class StudioAccentPalette(
+    val label: String,
+    val lightHex: Long,
+    val darkHex: Long
+) {
+    AZURE("Electric Azure", 0xFF007AFF, 0xFF0A84FF),
+    CRIMSON("Studio Crimson", 0xFFE11D48, 0xFFFF375F),
+    EMERALD("Emerald Synth", 0xFF059669, 0xFF30D158),
+    AMBER("Amber Tape", 0xFFD97706, 0xFFFF9F0A),
+    VIOLET("Neon Violet", 0xFF7C3AED, 0xFFBF5AF2);
+
+    fun resolveColor(isDark: Boolean): Color = Color(if (isDark) darkHex else lightHex)
+}
+
 @Immutable
 data class StudioColors(
     val isDark: Boolean,

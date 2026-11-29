@@ -1,0 +1,164 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.userId == userId &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
+        data.accentTheme is string && data.accentTheme.size() >= 1 && data.accentTheme.size() <= 32 &&
+        data.dynamicArtworkTint is bool &&
+        data.defaultFormat is string && data.defaultFormat.size() >= 1 && data.defaultFormat.size() <= 16 &&
+        data.defaultPreset is string && data.defaultPreset.size() >= 1 && data.defaultPreset.size() <= 32 &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidTrack(data, userId) {
+      return data.userId == userId &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+        data.artist is string && data.artist.size() <= 120 &&
+        data.album is string && data.album.size() <= 120 &&
+        data.genre is string && data.genre.size() <= 80 &&
+        data.collectionName is string && data.collectionName.size() <= 80 &&
+        data.format is string && data.format.size() >= 1 && data.format.size() <= 16 &&
+        data.bitrateKbps is int && data.bitrateKbps >= 0 && data.bitrateKbps <= 10000 &&
+        data.sampleRateHz is int && data.sampleRateHz >= 0 && data.sampleRateHz <= 384000 &&
+        data.channels is int && data.channels >= 0 && data.channels <= 16 &&
+        data.durationMs is int && data.durationMs >= 0 &&
+        data.fileSizeBytes is int && data.fileSizeBytes >= 0 &&
+        data.favorite is bool &&
+        data.smartTags is list && data.smartTags.size() <= 12 &&
+        (data.smartTags.size() == 0 || data.smartTags[0] is string) &&
+        data.aiSummary is string && data.aiSummary.size() <= 4000 &&
+        data.transcriptText is string && data.transcriptText.size() <= 30000 &&
+        data.lyricsText is string && data.lyricsText.size() <= 30000 &&
+        data.outputFileName is string && data.outputFileName.size() <= 200 &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidPlaylist(data, userId) {
+      return data.userId == userId &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+        data.description is string && data.description.size() <= 400 &&
+        data.accentHex is string && data.accentHex.size() <= 16 &&
+        data.trackSyncIds is list && data.trackSyncIds.size() <= 200 &&
+        (data.trackSyncIds.size() == 0 || data.trackSyncIds[0] is string) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidBookmark(data, userId) {
+      return data.userId == userId &&
+        isValidId(data.trackSyncId) &&
+        data.positionMs is int && data.positionMs >= 0 &&
+        data.label is string && data.label.size() <= 160 &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId) &&
+        isValidId(userId) &&
+        incoming().keys().hasAll(['userId', 'displayName', 'accentTheme', 'dynamicArtworkTint', 'defaultFormat', 'defaultPreset', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['userId', 'displayName', 'accentTheme', 'dynamicArtworkTint', 'defaultFormat', 'defaultPreset', 'createdAt', 'updatedAt']) &&
+        isValidUserProfile(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+        isValidId(userId) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'accentTheme', 'dynamicArtworkTint', 'defaultFormat', 'defaultPreset', 'updatedAt']);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      match /tracks/{trackId} {
+        allow get: if isOwner(userId) && isValidId(trackId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+          isValidId(trackId) &&
+          incoming().keys().hasAll(['userId', 'title', 'artist', 'album', 'genre', 'collectionName', 'format', 'bitrateKbps', 'sampleRateHz', 'channels', 'durationMs', 'fileSizeBytes', 'favorite', 'smartTags', 'aiSummary', 'transcriptText', 'lyricsText', 'outputFileName', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'title', 'artist', 'album', 'genre', 'collectionName', 'format', 'bitrateKbps', 'sampleRateHz', 'channels', 'durationMs', 'fileSizeBytes', 'favorite', 'smartTags', 'aiSummary', 'transcriptText', 'lyricsText', 'outputFileName', 'createdAt', 'updatedAt']) &&
+          isValidTrack(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+          isValidId(trackId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          isValidTrack(incoming(), userId) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'artist', 'album', 'genre', 'collectionName', 'format', 'bitrateKbps', 'sampleRateHz', 'channels', 'durationMs', 'fileSizeBytes', 'favorite', 'smartTags', 'aiSummary', 'transcriptText', 'lyricsText', 'outputFileName', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(trackId);
+      }
+
+      match /playlists/{playlistId} {
+        allow get: if isOwner(userId) && isValidId(playlistId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+          isValidId(playlistId) &&
+          incoming().keys().hasAll(['userId', 'name', 'description', 'accentHex', 'trackSyncIds', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'name', 'description', 'accentHex', 'trackSyncIds', 'createdAt', 'updatedAt']) &&
+          isValidPlaylist(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+          isValidId(playlistId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          isValidPlaylist(incoming(), userId) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'accentHex', 'trackSyncIds', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(playlistId);
+      }
+
+      match /bookmarks/{bookmarkId} {
+        allow get: if isOwner(userId) && isValidId(bookmarkId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+          isValidId(bookmarkId) &&
+          incoming().keys().hasAll(['userId', 'trackSyncId', 'positionMs', 'label', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'trackSyncId', 'positionMs', 'label', 'createdAt', 'updatedAt']) &&
+          isValidBookmark(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+          isValidId(bookmarkId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          isValidBookmark(incoming(), userId) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['trackSyncId', 'positionMs', 'label', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(bookmarkId);
+      }
+    }
+  }
+}

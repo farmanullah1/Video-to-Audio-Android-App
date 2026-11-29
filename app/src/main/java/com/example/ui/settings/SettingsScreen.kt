@@ -18,12 +18,16 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.AltRoute
+import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Icon
@@ -43,6 +47,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.data.AudioRepository
+import com.example.data.CaptureWorkflowMode
+import com.example.data.SettingsRepository
+import com.example.data.ShareWorkflowMode
 import com.example.domain.OutputFormat
 import com.example.domain.Preset
 import com.example.domain.StorageStats
@@ -51,29 +58,47 @@ import com.example.engine.EngineRouter
 import com.example.naming.NamingEngine
 import com.example.ui.components.GroupedCard
 import com.example.ui.components.Hairline
+import com.example.ui.components.PrimaryButton
 import com.example.ui.components.SecondaryButton
+import com.example.ui.components.StudioProgress
 import com.example.ui.components.StudioScreenHeader
 import com.example.ui.components.StudioSwitch
 import com.example.ui.components.studioTextFieldColors
 import com.example.ui.theme.AppearanceMode
 import com.example.ui.theme.Studio
+import com.example.ui.theme.StudioAccentPalette
 import com.example.ui.theme.StudioType
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     appearanceMode: AppearanceMode,
+    accentPalette: StudioAccentPalette = StudioAccentPalette.AZURE,
+    dynamicArtworkTint: Boolean = true,
+    lastCloudSyncMs: Long = 0L,
+    backupProgress: Float? = null,
+    audioRepository: AudioRepository? = null,
+    settingsRepository: SettingsRepository? = null,
     reduceTransparency: Boolean,
     defaultPreset: Preset,
     defaultFormat: OutputFormat,
     namingTemplate: String,
+    captureWorkflowMode: CaptureWorkflowMode = CaptureWorkflowMode.ASK_EACH_TIME,
+    shareWorkflowMode: ShareWorkflowMode = ShareWorkflowMode.ASK_EACH_TIME,
     storageStats: StorageStats,
     bottomClearance: Dp,
     onAppearanceChange: (AppearanceMode) -> Unit,
+    onAccentPaletteChange: (StudioAccentPalette) -> Unit = {},
+    onDynamicArtworkTintChange: (Boolean) -> Unit = {},
     onReduceTransparencyChange: (Boolean) -> Unit,
     onDefaultPresetChange: (Preset) -> Unit,
     onDefaultFormatChange: (OutputFormat) -> Unit,
     onNamingTemplateChange: (String) -> Unit,
+    onCaptureWorkflowChange: (CaptureWorkflowMode) -> Unit = {},
+    onShareWorkflowChange: (ShareWorkflowMode) -> Unit = {},
+    onExportFullBackup: () -> Unit = {},
+    onRestoreFullBackup: () -> Unit = {},
+    onToastMessage: (String) -> Unit = {},
     onClearTempCache: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -146,6 +171,62 @@ fun SettingsScreen(
                                 )
                             }
                         }
+                    }
+
+                    Hairline()
+
+                    Text(text = "STUDIO ACCENT PALETTE", style = StudioType.sectionLabel, color = c.labelSecondary)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        StudioAccentPalette.entries.forEach { palette ->
+                            val active = palette == accentPalette
+                            val swatchColor = palette.resolveColor(c.isDark)
+                            Row(
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .clip(Studio.pill)
+                                    .background(if (active) swatchColor else c.surfaceElevated)
+                                    .border(0.75.dp, if (active) swatchColor else c.separator, Studio.pill)
+                                    .clickable { onAccentPaletteChange(palette) }
+                                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                                    .testTag("accent_palette_${palette.name.lowercase()}"),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(12.dp)
+                                        .clip(CircleShape)
+                                        .background(if (active) Color.White else swatchColor)
+                                )
+                                Text(
+                                    text = palette.label,
+                                    style = StudioType.caption,
+                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = if (active) Color.White else c.label
+                                )
+                            }
+                        }
+                    }
+
+                    Hairline()
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text(text = "Dynamic Artwork Tinting", style = StudioType.body, color = c.label)
+                            Text(text = "Adapt accent color to active track cover art", style = StudioType.caption, color = c.labelSecondary)
+                        }
+                        StudioSwitch(
+                            checked = dynamicArtworkTint,
+                            onCheckedChange = onDynamicArtworkTintChange,
+                            modifier = Modifier.testTag("dynamic_artwork_tint_switch")
+                        )
                     }
 
                     Hairline()
@@ -280,6 +361,101 @@ fun SettingsScreen(
             }
         }
 
+        // Capture & Share Workflow Routing
+        item {
+            GroupedCard {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(imageVector = Icons.AutoMirrored.Filled.AltRoute, contentDescription = null, tint = c.accent, modifier = Modifier.size(18.dp))
+                        Text(text = "WORKFLOW ROUTING", style = StudioType.sectionLabel, color = c.labelSecondary)
+                    }
+
+                    Text(text = "After Voice Recording", style = StudioType.subhead, fontWeight = FontWeight.SemiBold, color = c.label)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        CaptureWorkflowMode.entries.forEach { mode ->
+                            val active = mode == captureWorkflowMode
+                            val shortLabel = when (mode) {
+                                CaptureWorkflowMode.SAVE_TO_LIBRARY -> "Save"
+                                CaptureWorkflowMode.OPEN_EDITOR -> "Edit"
+                                CaptureWorkflowMode.ASK_EACH_TIME -> "Ask"
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .clip(Studio.pill)
+                                    .background(if (active) c.accent else c.surfaceElevated)
+                                    .border(0.75.dp, if (active) c.accent else c.separator, Studio.pill)
+                                    .clickable { onCaptureWorkflowChange(mode) }
+                                    .padding(vertical = 10.dp)
+                                    .testTag("capture_workflow_${mode.name.lowercase()}"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = shortLabel,
+                                    style = StudioType.caption,
+                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = if (active) Color.White else c.label
+                                )
+                            }
+                        }
+                    }
+                    Text(
+                        text = captureWorkflowMode.subtitle,
+                        style = StudioType.caption,
+                        color = c.labelSecondary
+                    )
+
+                    Hairline()
+
+                    Text(text = "On Shared Media from Other Apps", style = StudioType.subhead, fontWeight = FontWeight.SemiBold, color = c.label)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        ShareWorkflowMode.entries.forEach { mode ->
+                            val active = mode == shareWorkflowMode
+                            val shortLabel = when (mode) {
+                                ShareWorkflowMode.ADD_TO_QUEUE -> "Queue"
+                                ShareWorkflowMode.AUTO_OPEN_AUDIO -> "Auto-Open"
+                                ShareWorkflowMode.ASK_EACH_TIME -> "Ask"
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .clip(Studio.pill)
+                                    .background(if (active) c.accent else c.surfaceElevated)
+                                    .border(0.75.dp, if (active) c.accent else c.separator, Studio.pill)
+                                    .clickable { onShareWorkflowChange(mode) }
+                                    .padding(vertical = 10.dp)
+                                    .testTag("share_workflow_${mode.name.lowercase()}"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = shortLabel,
+                                    style = StudioType.caption,
+                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = if (active) Color.White else c.label
+                                )
+                            }
+                        }
+                    }
+                    Text(
+                        text = shareWorkflowMode.subtitle,
+                        style = StudioType.caption,
+                        color = c.labelSecondary
+                    )
+                }
+            }
+        }
+
         // Storage Usage Breakdown
         item {
             val totalAppBytes = (storageStats.libraryBytes + storageStats.cacheBytes).coerceAtLeast(1L)
@@ -352,6 +528,69 @@ fun SettingsScreen(
             }
         }
 
+        // Full Studio Backup & Restore (.zip)
+        item {
+            val isBackingUp = backupProgress != null
+            GroupedCard {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(imageVector = Icons.Default.Archive, contentDescription = null, tint = c.accent, modifier = Modifier.size(18.dp))
+                        Text(text = "FULL STUDIO BACKUP (.ZIP)", style = StudioType.sectionLabel, color = c.labelSecondary)
+                    }
+                    Text(
+                        text = "Export all extracted audio files, cover art, transcripts, bookmarks, playlists, and settings into one portable ZIP archive.",
+                        style = StudioType.footnote,
+                        color = c.labelSecondary
+                    )
+                    if (isBackingUp) {
+                        StudioProgress(fraction = backupProgress)
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        PrimaryButton(
+                            text = if (isBackingUp) "Working..." else "Export Backup",
+                            icon = Icons.Default.Archive,
+                            enabled = !isBackingUp,
+                            onClick = onExportFullBackup,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("export_full_backup_button")
+                        )
+                        SecondaryButton(
+                            text = "Restore ZIP",
+                            icon = Icons.Default.Restore,
+                            enabled = !isBackingUp,
+                            onClick = onRestoreFullBackup,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("restore_full_backup_button")
+                        )
+                    }
+                }
+            }
+        }
+
+        // Optional Google Sign-In & Firestore Cloud Sync
+        if (audioRepository != null && settingsRepository != null) {
+            item {
+                CloudSyncCard(
+                    audioRepository = audioRepository,
+                    settingsRepository = settingsRepository,
+                    accentPalette = accentPalette,
+                    dynamicArtworkTint = dynamicArtworkTint,
+                    defaultFormat = defaultFormat,
+                    defaultPreset = defaultPreset,
+                    lastCloudSyncMs = lastCloudSyncMs,
+                    onToastMessage = onToastMessage
+                )
+            }
+        }
+
         // Hardware Codecs
         item {
             val probe = remember { CapabilityProber.probe() }
@@ -397,9 +636,9 @@ fun SettingsScreen(
                         Text(text = "PRIVACY & SECURITY", style = StudioType.sectionLabel, color = c.labelSecondary)
                     }
 
-                    PrivacyPoint("100% On-Device Processing", "Audio never leaves your phone")
+                    PrivacyPoint("On-Device Media Extraction", "Video decoding, trimming, mixing, and audiograms run locally")
                     Hairline()
-                    PrivacyPoint("Zero Cloud Uploads", "No telemetry, tracking, or accounts")
+                    PrivacyPoint("Optional Cloud Sync & AI Assist", "Gemini AI analysis and Firestore sync run only when you tap them")
                     Hairline()
                     PrivacyPoint("Non-Destructive Source Handling", "Original videos remain untouched")
                 }
