@@ -57,6 +57,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -641,7 +643,9 @@ private fun QueueConvertContent(
                         Box {
                             IconButton(
                                 onClick = { showAddMenu = true },
-                                modifier = Modifier.testTag("queue_add_button")
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("queue_add_button")
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Add,
@@ -709,7 +713,9 @@ private fun QueueConvertContent(
                         }
                         IconButton(
                             onClick = onClearAll,
-                            modifier = Modifier.testTag("queue_clear_button")
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("queue_clear_button")
                         ) {
                             Icon(
                                 imageVector = Icons.Default.DeleteOutline,
@@ -973,10 +979,10 @@ private fun ActiveConversionProgressCard(
             ) {
                 Box(
                     modifier = Modifier
-                        .heightIn(min = 36.dp)
+                        .heightIn(min = 48.dp)
                         .clip(Studio.pill)
                         .clickable { onCancelConversion() }
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
@@ -1071,6 +1077,9 @@ private fun QueueProbeCard(
     GroupedCard(
         modifier = Modifier
             .fillMaxWidth()
+            .semantics {
+                contentDescription = "${settings?.title ?: probe.displayName}, ${AudioRepository.formatDuration(durationMs)}"
+            }
             .clickable(enabled = !isConverting) { onOpenItemEdit() }
             .testTag("queue_item_${probe.displayName}")
     ) {
@@ -1169,7 +1178,8 @@ private fun QueueProbeCard(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(
                         onClick = onOpenItemEdit,
-                        enabled = !isConverting
+                        enabled = !isConverting,
+                        modifier = Modifier.size(48.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Default.Edit,
@@ -1179,7 +1189,10 @@ private fun QueueProbeCard(
                         )
                     }
                     if (!isConverting) {
-                        IconButton(onClick = onRemoveProbe) {
+                        IconButton(
+                            onClick = onRemoveProbe,
+                            modifier = Modifier.size(48.dp)
+                        ) {
                             Icon(
                                 imageVector = Icons.Default.Close,
                                 contentDescription = "Remove Item",

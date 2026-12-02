@@ -3,6 +3,8 @@ package com.example.ai
 import android.content.Context
 import android.util.Log
 import com.example.data.AudioEntity
+import com.example.diagnostics.ErrorLogManager
+import com.example.diagnostics.ErrorSeverity
 import com.example.dsp.ChapterMarker
 import com.google.firebase.Firebase
 import com.google.firebase.ai.ai
@@ -80,6 +82,14 @@ class AiAudioAssistant {
     fun transcribeSrtStream(context: Context, record: AudioEntity): Flow<AiStreamEvent> = flow {
         emit(AiStreamEvent.Preparing)
         val prep = AudioAiPreparer.prepare(context, record).getOrElse { err ->
+            ErrorLogManager.recordNonFatal(
+                tag = "ai_prepare",
+                throwable = err,
+                title = "AI Audio Preparation Failed",
+                message = err.localizedMessage ?: "Failed to prepare audio for AI transcription.",
+                severity = ErrorSeverity.ERROR,
+                contextMap = mapOf("format" to record.format, "durationMs" to record.durationMs.toString())
+            )
             emit(AiStreamEvent.Error(err.localizedMessage ?: "Failed to prepare audio for AI transcription."))
             return@flow
         }
@@ -115,17 +125,40 @@ class AiAudioAssistant {
             }
         } catch (e: TimeoutCancellationException) {
             Log.e(TAG, "AI transcription timed out", e)
+            ErrorLogManager.recordNonFatal(
+                tag = "ai_transcribe",
+                throwable = e,
+                title = "AI Transcription Timed Out",
+                message = "AI transcription timed out after 60 seconds.",
+                severity = ErrorSeverity.WARNING,
+                contextMap = mapOf("model" to AI_MODEL_ID, "durationMs" to record.durationMs.toString())
+            )
             emit(AiStreamEvent.Error("AI transcription timed out after 60 seconds. Try a shorter clip or retry."))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Log.e(TAG, "AI transcription failed", e)
+            ErrorLogManager.recordNonFatal(
+                tag = "ai_transcribe",
+                throwable = e,
+                title = "AI Transcription Failed",
+                message = e.localizedMessage ?: "AI transcription failed.",
+                severity = ErrorSeverity.ERROR,
+                contextMap = mapOf("model" to AI_MODEL_ID, "format" to record.format)
+            )
             emit(AiStreamEvent.Error(e.localizedMessage ?: "AI transcription failed."))
         }
     }
 
     suspend fun generateSyncedLrc(context: Context, record: AudioEntity): Result<String> {
         val prep = AudioAiPreparer.prepare(context, record).getOrElse { err ->
+            ErrorLogManager.recordNonFatal(
+                tag = "ai_prepare",
+                throwable = err,
+                title = "AI LRC Preparation Failed",
+                severity = ErrorSeverity.ERROR,
+                contextMap = mapOf("format" to record.format)
+            )
             return Result.failure(err)
         }
         val prompt = buildString {
@@ -147,17 +180,39 @@ class AiAudioAssistant {
             else Result.success(text)
         } catch (e: TimeoutCancellationException) {
             Log.e(TAG, "AI LRC generation timed out", e)
+            ErrorLogManager.recordNonFatal(
+                tag = "ai_lyrics",
+                throwable = e,
+                title = "AI LRC Sync Timed Out",
+                message = "AI lyric sync timed out after 60 seconds.",
+                severity = ErrorSeverity.WARNING,
+                contextMap = mapOf("model" to AI_MODEL_ID)
+            )
             Result.failure(IllegalStateException("AI lyric sync timed out after 60 seconds."))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Log.e(TAG, "AI LRC generation failed", e)
+            ErrorLogManager.recordNonFatal(
+                tag = "ai_lyrics",
+                throwable = e,
+                title = "AI LRC Sync Failed",
+                severity = ErrorSeverity.ERROR,
+                contextMap = mapOf("model" to AI_MODEL_ID, "format" to record.format)
+            )
             Result.failure(e)
         }
     }
 
     suspend fun analyzeTrackInsights(context: Context, record: AudioEntity): Result<AiTrackInsights> {
         val prep = AudioAiPreparer.prepare(context, record).getOrElse { err ->
+            ErrorLogManager.recordNonFatal(
+                tag = "ai_prepare",
+                throwable = err,
+                title = "AI Insights Preparation Failed",
+                severity = ErrorSeverity.ERROR,
+                contextMap = mapOf("format" to record.format)
+            )
             return Result.failure(err)
         }
         val durationMs = record.durationMs.coerceAtLeast(1000L)
@@ -235,11 +290,26 @@ class AiAudioAssistant {
             )
         } catch (e: TimeoutCancellationException) {
             Log.e(TAG, "AI structured insights timed out", e)
+            ErrorLogManager.recordNonFatal(
+                tag = "ai_insights",
+                throwable = e,
+                title = "AI Insights Timed Out",
+                message = "AI analysis timed out after 60 seconds.",
+                severity = ErrorSeverity.WARNING,
+                contextMap = mapOf("model" to AI_MODEL_ID)
+            )
             Result.failure(IllegalStateException("AI analysis timed out after 60 seconds. Please retry."))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Log.e(TAG, "AI structured insights failed", e)
+            ErrorLogManager.recordNonFatal(
+                tag = "ai_insights",
+                throwable = e,
+                title = "AI Track Analysis Failed",
+                severity = ErrorSeverity.ERROR,
+                contextMap = mapOf("model" to AI_MODEL_ID, "format" to record.format)
+            )
             Result.failure(e)
         }
     }

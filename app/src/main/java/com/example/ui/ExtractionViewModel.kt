@@ -22,12 +22,18 @@ import com.example.data.BookmarkEntity
 import com.example.data.CaptureWorkflowMode
 import com.example.data.CoverArtManager
 import com.example.data.DuplicateDetector
+import com.example.data.ErrorLogEntity
 import com.example.data.MediaProber
 import com.example.data.OutputRepository
 import com.example.data.PlaylistEntity
 import com.example.data.PlaylistWithTracks
 import com.example.data.SettingsRepository
 import com.example.data.ShareWorkflowMode
+import com.example.diagnostics.ErrorExportFormat
+import com.example.diagnostics.ErrorLogExporter
+import com.example.diagnostics.ErrorLogManager
+import com.example.diagnostics.ErrorSeverity
+import com.example.diagnostics.ErrorStatus
 import com.example.domain.AppError
 import com.example.domain.ConversionEstimator
 import com.example.domain.Effects
@@ -87,6 +93,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -232,6 +239,8 @@ data class StudioUiState(
     val audiogramProgress: Float? = null,
     val audiogramExportedFile: File? = null,
     val backupProgress: Float? = null,
+    val diagnosticsNonFatalEnabled: Boolean = true,
+    val showErrorLogSheet: Boolean = false,
     val toastMessage: String? = null,
     val toastCanUndo: Boolean = false,
     val toastId: Long = 0L
@@ -242,6 +251,7 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
     private val db = AppDatabase.getInstance(application)
     val audioRepository = AudioRepository(application, db.audioRecordDao())
     val settingsRepository = SettingsRepository(application)
+    val diagnosticsRepository = ErrorLogManager.getRepository(application)
     val outputRepository = OutputRepository(application)
     val engineRouter = EngineRouter()
     private val wifiServer = LocalWifiServer(application)
@@ -259,6 +269,20 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5000),
             initialValue = emptyList()
+        )
+
+    val errorLogs: StateFlow<List<ErrorLogEntity>> = diagnosticsRepository.allLogs
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = emptyList()
+        )
+
+    val openErrorCount: StateFlow<Int> = diagnosticsRepository.openCount
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = 0
         )
 
     private val _uiState = MutableStateFlow(StudioUiState())
@@ -279,6 +303,8 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
     private var pendingUndo: UndoSnapshot? = null
     private var nextToastId = 1L
     private var tickerPhaseRad = 0.0
+    private var lastPlayedTrackId: Long = -1L
+    private var pendingWidgetPlaybackAction: Boolean? = null
 
     init {
         viewModelScope.launch {
@@ -391,25 +417,73 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
             }
         }
         viewModelScope.launch {
+            settingsRepository.diagnosticsNonFatalEnabled.collect { enabled ->
+                ErrorLogManager.setNonFatalCaptureEnabled(enabled)
+                _uiState.update { it.copy(diagnosticsNonFatalEnabled = enabled) }
+            }
+        }
+        viewModelScope.launch {
+            settingsRepository.lastPlayedTrackId.collect { trackId ->
+                lastPlayedTrackId = trackId
+                val records = libraryRecords.value
+                if (records.isNotEmpty() && _uiState.value.currentlyPlayingRecord == null) {
+                    val lastTrack = records.firstOrNull { it.id == trackId } ?: records.firstOrNull()
+                    StudioWidgetProvider.updateWidgetState(
+                        context = getApplication(),
+                        title = lastTrack?.title,
+                        subtitle = lastTrack?.let { "${it.format.uppercase()} • ${it.artist}" },
+                        isPlaying = false,
+                        trackCount = records.size
+                    )
+                }
+            }
+        }
+        viewModelScope.launch {
             libraryRecords.collect { records ->
                 refreshStorageStats(records.size)
                 val playing = _uiState.value.currentlyPlayingRecord
+                val widgetTrack = playing
+                    ?: records.firstOrNull { it.id == lastPlayedTrackId }
+                    ?: records.firstOrNull()
                 StudioWidgetProvider.updateWidgetState(
                     context = getApplication(),
-                    title = playing?.title,
-                    subtitle = playing?.let { "${it.format.uppercase()} • ${it.artist}" },
+                    title = widgetTrack?.title,
+                    subtitle = widgetTrack?.let { "${it.format.uppercase()} • ${it.artist}" },
                     isPlaying = _uiState.value.isPlaying && playing != null,
                     trackCount = records.size
                 )
+                val pendingAction = pendingWidgetPlaybackAction
+                if (pendingAction != null && records.isNotEmpty()) {
+                    pendingWidgetPlaybackAction = null
+                    fulfillWidgetPlaybackAction(advanceNext = pendingAction, records = records)
+                }
             }
         }
         PlaybackBridge.onPlayPause = {
             viewModelScope.launch {
-                _uiState.value.currentlyPlayingRecord?.let { togglePlayRecord(it) }
+                val active = _uiState.value.currentlyPlayingRecord
+                if (active != null) {
+                    togglePlayRecord(active)
+                } else {
+                    val records = libraryRecords.value
+                    if (records.isNotEmpty()) {
+                        fulfillWidgetPlaybackAction(advanceNext = false, records = records)
+                    }
+                }
             }
         }
         PlaybackBridge.onNext = {
-            viewModelScope.launch { skipToNext() }
+            viewModelScope.launch {
+                val active = _uiState.value.currentlyPlayingRecord
+                if (active != null) {
+                    skipToNext()
+                } else {
+                    val records = libraryRecords.value
+                    if (records.isNotEmpty()) {
+                        fulfillWidgetPlaybackAction(advanceNext = true, records = records)
+                    }
+                }
+            }
         }
         PlaybackBridge.onPrevious = {
             viewModelScope.launch { skipToPrevious() }
@@ -473,6 +547,13 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
 
     fun setActiveTab(tab: Tab) {
         _uiState.update { it.copy(activeTab = tab) }
+        val screenLabel = when (tab) {
+            Tab.CONVERT -> "Convert"
+            Tab.LIBRARY -> "Library"
+            Tab.SETTINGS -> "Settings"
+        }
+        ErrorLogManager.setCurrentScreen(screenLabel)
+        ErrorLogManager.recordBreadcrumb(screenLabel, "Switched to $screenLabel tab")
         if (tab == Tab.SETTINGS) {
             refreshStorageStats()
         }
@@ -481,6 +562,12 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
     fun openDetailRecord(record: AudioEntity?) {
         if (_uiState.value.trimPreviewActive && record?.id != _uiState.value.selectedDetailRecord?.id) {
             stopTrimPreview()
+        }
+        if (record != null) {
+            ErrorLogManager.setCurrentScreen("TrackDetail")
+            ErrorLogManager.recordBreadcrumb("TrackDetail", "Opened track detail (${record.format.uppercase()})")
+        } else {
+            ErrorLogManager.setCurrentScreen("Library")
         }
         _uiState.update { it.copy(selectedDetailRecord = record, aiErrorMessage = null) }
         observeBookmarksFor(record?.id)
@@ -564,6 +651,45 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
 
     fun consumeOpenRecorderShortcut() {
         _uiState.update { it.copy(pendingOpenRecorderShortcut = false) }
+    }
+
+    fun requestWidgetPlaybackAction(advanceNext: Boolean) {
+        val records = libraryRecords.value
+        if (records.isNotEmpty()) {
+            viewModelScope.launch {
+                fulfillWidgetPlaybackAction(advanceNext = advanceNext, records = records)
+            }
+        } else {
+            pendingWidgetPlaybackAction = advanceNext
+            _uiState.update { it.copy(activeTab = Tab.LIBRARY) }
+        }
+    }
+
+    private suspend fun fulfillWidgetPlaybackAction(advanceNext: Boolean, records: List<AudioEntity>) {
+        if (records.isEmpty()) return
+        val resolvedLastId = if (lastPlayedTrackId >= 0L) {
+            lastPlayedTrackId
+        } else {
+            settingsRepository.lastPlayedTrackId.first().also { lastPlayedTrackId = it }
+        }
+        val lastTrack = records.firstOrNull { it.id == resolvedLastId }
+        val target = if (advanceNext) {
+            if (lastTrack != null) {
+                val idx = records.indexOfFirst { it.id == lastTrack.id }
+                records.getOrNull((idx + 1) % records.size) ?: records.first()
+            } else {
+                records.first()
+            }
+        } else {
+            lastTrack ?: records.first()
+        }
+        _uiState.update {
+            it.copy(
+                activeTab = Tab.LIBRARY,
+                selectedDetailRecord = target
+            )
+        }
+        startPlayRecord(target)
     }
 
     private fun refreshDynamicArtworkAccent() {
@@ -652,10 +778,17 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun startRecording() {
+        ErrorLogManager.recordBreadcrumb("Recorder", "Started microphone recording")
         if (_uiState.value.isPlaying) {
             pausePlayback()
         }
         recorderController.start(getApplication(), viewModelScope) { err ->
+            ErrorLogManager.recordNonFatal(
+                tag = "audio_recorder_start",
+                title = "Microphone Recording Error",
+                message = err,
+                severity = ErrorSeverity.ERROR
+            )
             emitToast(err)
         }
     }
@@ -706,6 +839,13 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
                     album = album
                 ).getOrElse { err ->
                     tempFile.delete()
+                    ErrorLogManager.recordNonFatal(
+                        tag = "audio_recorder_publish",
+                        throwable = err,
+                        title = "Failed to Save Voice Recording",
+                        severity = ErrorSeverity.ERROR,
+                        contextMap = mapOf("format" to safeFormat.name)
+                    )
                     _uiState.update { it.copy(showRecorderSheet = false) }
                     emitToast("Failed to save recording: ${err.localizedMessage ?: "Write error"}")
                     return@launch
@@ -759,6 +899,13 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
                 }
             }.onFailure { err ->
                 tempFile.delete()
+                ErrorLogManager.recordNonFatal(
+                    tag = "audio_recorder_finalize",
+                    throwable = err,
+                    title = "Recording Finalization Failed",
+                    severity = ErrorSeverity.ERROR,
+                    contextMap = mapOf("format" to safeFormat.name)
+                )
                 _uiState.update { it.copy(showRecorderSheet = false) }
                 emitToast(err.localizedMessage ?: "Recording was not saved.")
             }
@@ -984,6 +1131,7 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
     // Queue, Sample Video Loader & Probing
     fun loadSampleVideo() {
         if (_uiState.value.isLoadingSample || _uiState.value.isConverting) return
+        ErrorLogManager.recordBreadcrumb("Convert", "Requested built-in sample video")
         viewModelScope.launch {
             _uiState.update { it.copy(isLoadingSample = true, errorBanner = null) }
             try {
@@ -998,6 +1146,12 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
                     )
                 }
             } catch (e: Exception) {
+                ErrorLogManager.recordNonFatal(
+                    tag = "sample_video_generator",
+                    throwable = e,
+                    title = "Sample Video Generation Failed",
+                    severity = ErrorSeverity.ERROR
+                )
                 _uiState.update {
                     it.copy(
                         isLoadingSample = false,
@@ -1014,6 +1168,7 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
 
     fun addVideos(uris: List<Uri>) {
         if (uris.isEmpty()) return
+        ErrorLogManager.recordBreadcrumb("Convert", "Queued ${uris.size} media item(s) for probing")
         viewModelScope.launch {
             _uiState.update { it.copy(isProbing = true, currentStage = "Analyzing selected videos...", errorBanner = null) }
             try {
@@ -1032,6 +1187,15 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
                 val issueItems = newProbes.filter { !it.isConvertible }
                 val issueCount = issueItems.size
                 val skippedDuplicateCount = uris.size - uniqueUris.size
+                if (issueCount > 0) {
+                    ErrorLogManager.recordNonFatal(
+                        tag = "media_probe",
+                        title = "Unconvertible Media Detected",
+                        message = issueItems.joinToString("; ") { it.probeError ?: "Missing audio track" },
+                        severity = ErrorSeverity.WARNING,
+                        contextMap = mapOf("issueCount" to issueCount.toString(), "totalAdded" to newProbes.size.toString())
+                    )
+                }
 
                 _uiState.update { state ->
                     state.copy(
@@ -1054,6 +1218,13 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
                     )
                 }
             } catch (e: Exception) {
+                ErrorLogManager.recordNonFatal(
+                    tag = "media_probe",
+                    throwable = e,
+                    title = "Media Queue Inspection Failed",
+                    severity = ErrorSeverity.ERROR,
+                    contextMap = mapOf("itemCount" to uris.size.toString())
+                )
                 _uiState.update {
                     it.copy(
                         isProbing = false,
@@ -1232,8 +1403,16 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
 
     // Wi-Fi Share
     fun startWifiShare(record: AudioEntity) {
+        ErrorLogManager.recordBreadcrumb("TrackDetail", "Started local Wi-Fi share")
         val file = File(record.filePath)
         if (!file.exists()) {
+            ErrorLogManager.recordNonFatal(
+                tag = "wifi_share",
+                title = "Wi-Fi Share Source Missing",
+                message = "Audio file missing on device.",
+                severity = ErrorSeverity.WARNING,
+                contextMap = mapOf("format" to record.format)
+            )
             _uiState.update { it.copy(toastMessage = "Audio file missing on device.") }
             return
         }
@@ -1245,6 +1424,12 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
                 }
             },
             onError = { err ->
+                ErrorLogManager.recordNonFatal(
+                    tag = "wifi_share",
+                    title = "Wi-Fi Share Server Error",
+                    message = err,
+                    severity = ErrorSeverity.ERROR
+                )
                 _uiState.update {
                     it.copy(
                         errorBanner = ErrorBannerState("Wi-Fi Share Unavailable", err),
@@ -1274,6 +1459,13 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
                 }
                 onReady(intent)
             }.onFailure { err ->
+                ErrorLogManager.recordNonFatal(
+                    tag = "zip_bundle",
+                    throwable = err,
+                    title = "ZIP Bundle Creation Failed",
+                    severity = ErrorSeverity.ERROR,
+                    contextMap = mapOf("format" to record.format)
+                )
                 _uiState.update {
                     it.copy(toastMessage = "Failed to create ZIP: ${err.localizedMessage ?: "Unknown error"}")
                 }
@@ -1296,6 +1488,13 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
                 }
                 onReady(intent)
             }.onFailure { err ->
+                ErrorLogManager.recordNonFatal(
+                    tag = "zip_batch_bundle",
+                    throwable = err,
+                    title = "Batch ZIP Creation Failed",
+                    severity = ErrorSeverity.ERROR,
+                    contextMap = mapOf("trackCount" to targets.size.toString())
+                )
                 _uiState.update {
                     it.copy(toastMessage = "Batch ZIP failed: ${err.localizedMessage ?: "Unknown error"}")
                 }
@@ -1336,6 +1535,13 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
             global = _uiState.value.globalOptions
         ).coerceAtLeast(256 * 1024L)
         if (!outputRepository.hasSpace(estimatedRequiredBytes)) {
+            ErrorLogManager.recordNonFatal(
+                tag = "conversion_storage",
+                title = "Insufficient Storage for Conversion",
+                message = AppError.InsufficientStorage.message,
+                severity = ErrorSeverity.WARNING,
+                contextMap = mapOf("requiredBytes" to estimatedRequiredBytes.toString())
+            )
             _uiState.update {
                 it.copy(
                     errorBanner = ErrorBannerState(
@@ -1347,6 +1553,11 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
             }
             return
         }
+
+        ErrorLogManager.recordBreadcrumb(
+            "Convert",
+            "Started ${if (onlyFailed) "retry" else "batch"} conversion (${probesToConvert.size} item(s), ${_uiState.value.globalOptions.format.name})"
+        )
 
         conversionJob = viewModelScope.launch {
             _uiState.update {
@@ -1365,6 +1576,7 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
             var completedCount = 0
             val succeededUris = mutableSetOf<String>()
             val failedErrors = mutableMapOf<String, String>()
+            val pendingBatchAi = mutableListOf<Triple<AudioEntity, Boolean, Boolean>>()
             val total = probesToConvert.size
 
             try {
@@ -1507,16 +1719,9 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
                                 } else {
                                     emptyList()
                                 }
-                                val resolvedTranscript = when {
-                                    extractedSubs.isNotEmpty() -> SrtCodec.formatSrt(extractedSubs)
-                                    jobSpec.transcribe -> "[00:00.00] Speech transcription ready."
-                                    else -> ""
-                                }
-                                val resolvedLyrics = when {
-                                    extractedSubs.isNotEmpty() -> SubtitleExtractor.segmentsToLrc(extractedSubs)
-                                    jobSpec.lyrics -> "[00:00.00] Synced lyric ready for tap-to-sync."
-                                    else -> ""
-                                }
+                                val hasEmbeddedSubs = extractedSubs.isNotEmpty()
+                                val resolvedTranscript = if (hasEmbeddedSubs) SrtCodec.formatSrt(extractedSubs) else ""
+                                val resolvedLyrics = if (hasEmbeddedSubs) SubtitleExtractor.segmentsToLrc(extractedSubs) else ""
 
                                 val record = AudioEntity(
                                     title = title,
@@ -1539,7 +1744,18 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
                                     lyricsText = resolvedLyrics
                                 )
 
-                                audioRepository.insertRecord(record)
+                                val insertedId = audioRepository.insertRecord(record)
+                                val needAiTranscript = !hasEmbeddedSubs && jobSpec.transcribe
+                                val needAiLyrics = !hasEmbeddedSubs && jobSpec.lyrics
+                                if (needAiTranscript || needAiLyrics) {
+                                    pendingBatchAi.add(
+                                        Triple(
+                                            record.copy(id = insertedId),
+                                            needAiTranscript,
+                                            needAiLyrics
+                                        )
+                                    )
+                                }
                                 completedCount++
                                 succeededUris.add(uriKey)
                                 finishedHandled = true
@@ -1555,6 +1771,16 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
                     throw ce
                 } catch (e: Exception) {
                     tempFile.delete()
+                    ErrorLogManager.recordNonFatal(
+                        tag = "conversion_item",
+                        throwable = e,
+                        title = "Audio Conversion Item Failed",
+                        severity = ErrorSeverity.ERROR,
+                        contextMap = mapOf(
+                            "format" to _uiState.value.globalOptions.format.name,
+                            "preset" to _uiState.value.globalOptions.preset.name
+                        )
+                    )
                     failedErrors[uriKey] = e.localizedMessage ?: AppError.Failed("Unexpected codec error").message
                 }
             }
@@ -1596,8 +1822,95 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
                 )
             }
             refreshStorageStats()
+            if (pendingBatchAi.isNotEmpty()) {
+                enqueueBatchAiEnrichment(pendingBatchAi)
+            }
             } finally {
                 AudioExtractionService.stop(getApplication())
+            }
+        }
+    }
+
+    private fun enqueueBatchAiEnrichment(tasks: List<Triple<AudioEntity, Boolean, Boolean>>) {
+        if (_uiState.value.aiBusyTrackId != null) return
+        aiJob?.cancel()
+        aiJob = viewModelScope.launch {
+            var completedAi = 0
+            var lastError: String? = null
+            for ((rec, wantSrt, wantLrc) in tasks) {
+                var currentRecord = rec
+                if (wantSrt) {
+                    _uiState.update {
+                        it.copy(
+                            aiBusyTrackId = rec.id,
+                            aiStreamingTranscript = "",
+                            aiStatusMessage = "Transcribing \"${rec.title}\" with Gemini AI...",
+                            aiErrorMessage = null
+                        )
+                    }
+                    aiAssistant.transcribeSrtStream(getApplication(), currentRecord).collect { ev ->
+                        when (ev) {
+                            AiStreamEvent.Preparing -> Unit
+                            is AiStreamEvent.Streaming -> {
+                                _uiState.update { it.copy(aiStreamingTranscript = ev.partialText) }
+                            }
+                            is AiStreamEvent.Completed -> {
+                                audioRepository.updateTranscript(rec.id, ev.text)
+                                currentRecord = currentRecord.copy(transcriptText = ev.text)
+                                completedAi++
+                                _uiState.update { state ->
+                                    state.copy(
+                                        aiStreamingTranscript = null,
+                                        selectedDetailRecord = if (state.selectedDetailRecord?.id == rec.id) {
+                                            state.selectedDetailRecord.copy(transcriptText = ev.text)
+                                        } else state.selectedDetailRecord
+                                    )
+                                }
+                            }
+                            is AiStreamEvent.Error -> {
+                                lastError = ev.message
+                            }
+                        }
+                    }
+                }
+                if (wantLrc) {
+                    _uiState.update {
+                        it.copy(
+                            aiBusyTrackId = rec.id,
+                            aiStreamingTranscript = null,
+                            aiStatusMessage = "Syncing LRC lyrics for \"${rec.title}\" with Gemini AI...",
+                            aiErrorMessage = null
+                        )
+                    }
+                    aiAssistant.generateSyncedLrc(getApplication(), currentRecord)
+                        .onSuccess { lrc ->
+                            audioRepository.updateLyrics(rec.id, lrc)
+                            completedAi++
+                            _uiState.update { state ->
+                                state.copy(
+                                    selectedDetailRecord = if (state.selectedDetailRecord?.id == rec.id) {
+                                        state.selectedDetailRecord.copy(lyricsText = lrc)
+                                    } else state.selectedDetailRecord
+                                )
+                            }
+                        }
+                        .onFailure { err ->
+                            lastError = err.localizedMessage ?: "AI LRC sync failed."
+                        }
+                }
+            }
+            _uiState.update {
+                it.copy(
+                    aiBusyTrackId = null,
+                    aiStreamingTranscript = null,
+                    aiStatusMessage = null,
+                    aiErrorMessage = lastError
+                )
+            }
+            if (completedAi > 0) {
+                emitToast("Gemini AI finished captions/lyrics for converted tracks.")
+            } else if (lastError != null) {
+                emitToast("AI enrichment failed: $lastError")
             }
         }
     }
@@ -1697,6 +2010,13 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
         ).coerceAtLeast(256 * 1024L)
 
         if (!outputRepository.hasSpace(estimatedBytes)) {
+            ErrorLogManager.recordNonFatal(
+                tag = "audio_merge_storage",
+                title = "Insufficient Storage for Merge",
+                message = AppError.InsufficientStorage.message,
+                severity = ErrorSeverity.WARNING,
+                contextMap = mapOf("requiredBytes" to estimatedBytes.toString())
+            )
             _uiState.update {
                 it.copy(
                     errorBanner = ErrorBannerState(
@@ -1707,6 +2027,8 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
             }
             return
         }
+
+        ErrorLogManager.recordBreadcrumb("Merge", "Started merge (${orderedItems.size} tracks, ${format.name})")
 
         conversionJob = viewModelScope.launch {
             _uiState.update {
@@ -1833,6 +2155,13 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
                 throw ce
             } catch (e: Exception) {
                 tempFile.delete()
+                ErrorLogManager.recordNonFatal(
+                    tag = "audio_merge",
+                    throwable = e,
+                    title = "Audio Merge Failed",
+                    severity = ErrorSeverity.ERROR,
+                    contextMap = mapOf("format" to format.name, "trackCount" to orderedItems.size.toString())
+                )
                 _uiState.update {
                     it.copy(
                         isConverting = false,
@@ -2068,10 +2397,14 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
         val records = libraryRecords.value
         if (records.isEmpty()) return
         val state = _uiState.value
-        val activeId = state.currentlyPlayingRecord?.id ?: state.selectedDetailRecord?.id ?: return
+        val activeId = state.currentlyPlayingRecord?.id
+            ?: state.selectedDetailRecord?.id
+            ?: records.firstOrNull { it.id == lastPlayedTrackId }?.id
+            ?: records.first().id
         val queueIds = state.playbackQueueIds.ifEmpty { records.map { it.id } }
         val idx = queueIds.indexOf(activeId)
         val nextId = when {
+            state.currentlyPlayingRecord == null && state.selectedDetailRecord == null && idx < 0 -> queueIds.first()
             idx in 0 until queueIds.lastIndex -> queueIds[idx + 1]
             state.repeatMode == RepeatMode.ALL && queueIds.isNotEmpty() -> queueIds.first()
             else -> return
@@ -2243,9 +2576,18 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
                 )
             }
 
+            lastPlayedTrackId = record.id
+            viewModelScope.launch { settingsRepository.setLastPlayedTrackId(record.id) }
             syncPlaybackNotification()
             startProgressTicker(record.durationMs)
         } catch (e: Exception) {
+            ErrorLogManager.recordNonFatal(
+                tag = "audio_playback_start",
+                throwable = e,
+                title = "Audio Playback Start Failed",
+                severity = ErrorSeverity.ERROR,
+                contextMap = mapOf("format" to record.format)
+            )
             stopPlayback()
             _uiState.update {
                 it.copy(toastMessage = "Unable to play audio: ${e.localizedMessage ?: "Unsupported format"}")
@@ -2278,6 +2620,12 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
             syncPlaybackNotification()
             _uiState.value.currentlyPlayingRecord?.let { startProgressTicker(it.durationMs) }
         } catch (e: Exception) {
+            ErrorLogManager.recordNonFatal(
+                tag = "audio_playback_resume",
+                throwable = e,
+                title = "Playback Resume Failed",
+                severity = ErrorSeverity.WARNING
+            )
             stopPlayback()
             _uiState.update { it.copy(toastMessage = "Could not resume playback.") }
         }
@@ -3108,6 +3456,13 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
             return true
         } catch (e: Exception) {
             tempFile?.delete()
+            ErrorLogManager.recordNonFatal(
+                tag = "audio_transform",
+                throwable = e,
+                title = "Audio Transform Failed",
+                severity = ErrorSeverity.ERROR,
+                contextMap = mapOf("targetFormat" to targetFormat.name, "hasTrim" to (trim != null).toString())
+            )
             if (!suppressUiFinish) {
                 _uiState.update { it.copy(isDetailBusy = false) }
                 emitToast("Processing failed: ${e.localizedMessage ?: "Unsupported operation"}")
@@ -3119,6 +3474,15 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
     fun exportToMusic(record: AudioEntity) {
         viewModelScope.launch(Dispatchers.IO) {
             val res = exportToMusicInternal(record)
+            res.onFailure { err ->
+                ErrorLogManager.recordNonFatal(
+                    tag = "export_music_mediastore",
+                    throwable = err,
+                    title = "Export to Music Failed",
+                    severity = ErrorSeverity.ERROR,
+                    contextMap = mapOf("format" to record.format)
+                )
+            }
             withContext(Dispatchers.Main) {
                 _uiState.update {
                     it.copy(
@@ -3292,6 +3656,14 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
     fun setRingtone(record: AudioEntity) {
         viewModelScope.launch {
             val res = RingtoneAssigner.assignAsRingtone(getApplication(), record)
+            res.onFailure { err ->
+                ErrorLogManager.recordNonFatal(
+                    tag = "ringtone_assign",
+                    throwable = err,
+                    title = "Ringtone Assignment Failed",
+                    severity = ErrorSeverity.WARNING
+                )
+            }
             _uiState.update {
                 it.copy(toastMessage = res.getOrElse { err -> "Failed to set ringtone: ${err.localizedMessage}" })
             }
@@ -3301,6 +3673,13 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
     fun createShareIntentSafe(record: AudioEntity): Result<Intent> {
         return runCatching { audioRepository.createShareIntent(record) }
             .onFailure { err ->
+                ErrorLogManager.recordNonFatal(
+                    tag = "audio_share_intent",
+                    throwable = err,
+                    title = "Audio Share Failed",
+                    severity = ErrorSeverity.WARNING,
+                    contextMap = mapOf("format" to record.format)
+                )
                 _uiState.update {
                     it.copy(toastMessage = err.localizedMessage ?: "Cannot share missing audio file.")
                 }
@@ -3503,6 +3882,7 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
         loopBed: Boolean
     ) {
         if (_uiState.value.duckingProgress != null) return
+        ErrorLogManager.recordBreadcrumb("Ducking", "Started voiceover ducking mix (${outputFormat.name})")
         viewModelScope.launch {
             val cleanTitle = outputTitle.trim().ifEmpty { "${voiceoverRecord.title} (Ducked Mix)" }
             val ext = if (outputFormat == OutputFormat.WAV) "wav" else "m4a"
@@ -3585,11 +3965,24 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
                     emitToast("Voiceover ducked mix saved to Library.")
                 } else {
                     tempOut.delete()
+                    ErrorLogManager.recordNonFatal(
+                        tag = "voiceover_duck_publish",
+                        title = "Voiceover Mix Publish Failed",
+                        message = "Failed to publish mixed audio.",
+                        severity = ErrorSeverity.ERROR
+                    )
                     _uiState.update { it.copy(duckingProgress = null, duckingStage = null) }
                     emitToast("Failed to publish mixed audio.")
                 }
             }.onFailure { err ->
                 tempOut.delete()
+                ErrorLogManager.recordNonFatal(
+                    tag = "voiceover_duck",
+                    throwable = err,
+                    title = "Voiceover Ducking Mix Failed",
+                    severity = ErrorSeverity.ERROR,
+                    contextMap = mapOf("format" to outputFormat.name)
+                )
                 _uiState.update { it.copy(duckingProgress = null, duckingStage = null) }
                 emitToast("Ducking mix failed: ${err.localizedMessage ?: "Unsupported input"}")
             }
@@ -3623,6 +4016,7 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
 
     fun exportAudiogram(record: AudioEntity, aspect: AudiogramAspect, includeCaptions: Boolean) {
         if (audiogramJob?.isActive == true) return
+        ErrorLogManager.recordBreadcrumb("Audiogram", "Started audiogram export (${aspect.name})")
         val isDark = _uiState.value.appearanceMode == AppearanceMode.DARK
         val accentInt = (_uiState.value.dynamicArtworkAccent ?: _uiState.value.accentPalette.resolveColor(isDark)).toArgb()
         audiogramJob = viewModelScope.launch {
@@ -3641,6 +4035,13 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
                 _uiState.update { it.copy(audiogramProgress = null, audiogramExportedFile = file) }
                 emitToast("Audiogram MP4 ready to save or share.")
             }.onFailure { err ->
+                ErrorLogManager.recordNonFatal(
+                    tag = "audiogram_export",
+                    throwable = err,
+                    title = "Audiogram Video Export Failed",
+                    severity = ErrorSeverity.ERROR,
+                    contextMap = mapOf("aspect" to aspect.name, "captions" to includeCaptions.toString())
+                )
                 _uiState.update { it.copy(audiogramProgress = null, audiogramExportedFile = null) }
                 emitToast("Audiogram export failed: ${err.localizedMessage ?: "Encoder unavailable"}")
             }
@@ -3654,6 +4055,12 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
                 res.onSuccess {
                     emitToast("Saved audiogram to Movies/VideoToAudio.")
                 }.onFailure { err ->
+                    ErrorLogManager.recordNonFatal(
+                        tag = "audiogram_save",
+                        throwable = err,
+                        title = "Save Audiogram to Movies Failed",
+                        severity = ErrorSeverity.ERROR
+                    )
                     emitToast("Save failed: ${err.localizedMessage ?: "Permission denied"}")
                 }
             }
@@ -3729,6 +4136,7 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
 
     fun exportFullBackupToUri(uri: Uri) {
         if (_uiState.value.backupProgress != null) return
+        ErrorLogManager.recordBreadcrumb("Settings", "Started full studio backup export")
         viewModelScope.launch {
             _uiState.update { it.copy(backupProgress = 0.05f) }
             val res = StudioBackupManager.exportFullBackup(
@@ -3744,6 +4152,12 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
             res.onSuccess { count ->
                 emitToast("Backed up $count track${if (count == 1) "" else "s"} & playlists to ZIP.")
             }.onFailure { err ->
+                ErrorLogManager.recordNonFatal(
+                    tag = "backup_export",
+                    throwable = err,
+                    title = "Studio Backup Export Failed",
+                    severity = ErrorSeverity.ERROR
+                )
                 emitToast("Backup failed: ${err.localizedMessage ?: "Write error"}")
             }
         }
@@ -3751,6 +4165,7 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
 
     fun restoreFullBackupFromUri(uri: Uri) {
         if (_uiState.value.backupProgress != null) return
+        ErrorLogManager.recordBreadcrumb("Settings", "Started full studio backup restore")
         viewModelScope.launch {
             _uiState.update { it.copy(backupProgress = 0.05f) }
             val res = StudioBackupManager.restoreFullBackup(
@@ -3767,7 +4182,102 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
             res.onSuccess { summary ->
                 emitToast("Restored ${summary.tracksImported} tracks & ${summary.playlistsImported} playlists.")
             }.onFailure { err ->
+                ErrorLogManager.recordNonFatal(
+                    tag = "backup_restore",
+                    throwable = err,
+                    title = "Studio Backup Restore Failed",
+                    severity = ErrorSeverity.ERROR
+                )
                 emitToast("Restore failed: ${err.localizedMessage ?: "Invalid backup archive"}")
+            }
+        }
+    }
+
+    // ==================== Diagnostics & Error Log ====================
+
+    fun setDiagnosticsNonFatalEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.setDiagnosticsNonFatalEnabled(enabled)
+            ErrorLogManager.setNonFatalCaptureEnabled(enabled)
+        }
+    }
+
+    fun setErrorLogSheetVisible(visible: Boolean) {
+        _uiState.update { it.copy(showErrorLogSheet = visible) }
+        if (visible) {
+            ErrorLogManager.recordBreadcrumb("Settings", "Opened Error Log inspector")
+        }
+    }
+
+    fun updateErrorLogStatus(id: Long, status: ErrorStatus) {
+        viewModelScope.launch {
+            diagnosticsRepository.updateStatus(id, status)
+        }
+    }
+
+    fun markAllOpenErrorLogsAcknowledged() {
+        viewModelScope.launch {
+            diagnosticsRepository.markAllOpenAs(ErrorStatus.ACKNOWLEDGED)
+            emitToast("Marked all open errors as Acknowledged.")
+        }
+    }
+
+    fun updateErrorLogUserNote(id: Long, note: String) {
+        viewModelScope.launch {
+            diagnosticsRepository.updateUserNote(id, note)
+            emitToast("Diagnostic note saved.")
+        }
+    }
+
+    fun deleteErrorLogEntry(id: Long) {
+        viewModelScope.launch {
+            diagnosticsRepository.deleteById(id)
+            emitToast("Error log entry deleted.")
+        }
+    }
+
+    fun clearResolvedErrorLogs() {
+        viewModelScope.launch {
+            diagnosticsRepository.clearResolved()
+            emitToast("Resolved error logs cleared.")
+        }
+    }
+
+    fun clearAllErrorLogs() {
+        viewModelScope.launch {
+            diagnosticsRepository.clearAll()
+            emitToast("All local error logs cleared.")
+        }
+    }
+
+    fun exportErrorLogsToUri(entries: List<ErrorLogEntity>, format: ErrorExportFormat, uri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val res = ErrorLogExporter.writeToUri(getApplication(), uri, entries, format)
+            withContext(Dispatchers.Main) {
+                res.onSuccess {
+                    emitToast("Saved ${entries.size} redacted log entr${if (entries.size == 1) "y" else "ies"} (${format.extension.uppercase()}).")
+                }.onFailure { err ->
+                    ErrorLogManager.recordNonFatal(
+                        tag = "error_log_export",
+                        throwable = err,
+                        title = "Error Log Export Failed",
+                        severity = ErrorSeverity.WARNING
+                    )
+                    emitToast("Failed to save log export: ${err.localizedMessage ?: "Write error"}")
+                }
+            }
+        }
+    }
+
+    fun shareErrorLogs(entries: List<ErrorLogEntity>, format: ErrorExportFormat, onReady: (Intent) -> Unit) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val res = ErrorLogExporter.createShareIntent(getApplication(), entries, format)
+            withContext(Dispatchers.Main) {
+                res.onSuccess { intent ->
+                    onReady(intent)
+                }.onFailure { err ->
+                    emitToast("Unable to prepare log share: ${err.localizedMessage ?: "Cache write failed"}")
+                }
             }
         }
     }

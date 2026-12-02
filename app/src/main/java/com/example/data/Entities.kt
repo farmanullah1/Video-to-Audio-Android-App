@@ -130,3 +130,32 @@ data class NamingPresetEntity(
     val template: String,
     val isDefault: Boolean = false
 )
+
+@Entity(
+    tableName = "error_logs",
+    indices = [
+        Index(value = ["timestampMs"]),
+        Index(value = ["status"]),
+        Index(value = ["severity"]),
+        Index(value = ["likelyCause"])
+    ]
+)
+data class ErrorLogEntity(
+    @PrimaryKey(autoGenerate = true)
+    val id: Long = 0,
+    val timestampMs: Long = System.currentTimeMillis(),
+    val appVersion: String,
+    val deviceModel: String,
+    val osVersion: String,
+    val severity: String,
+    val likelyCause: String,
+    val causeReason: String,
+    val status: String = "OPEN",
+    val operationTag: String,
+    val errorTitle: String,
+    val errorMessage: String,
+    val stackTrace: String,
+    val contextSummary: String,
+    val stepsToReproduce: String,
+    val userNote: String = ""
+)

@@ -43,6 +43,14 @@ class MainActivity : ComponentActivity() {
             intent.removeExtra(StudioWidgetProvider.EXTRA_OPEN_RECORDER)
             viewModel.requestOpenRecorderFromShortcut()
         }
+        val widgetAction = intent.getStringExtra(StudioWidgetProvider.EXTRA_WIDGET_ACTION)
+        if (!widgetAction.isNullOrBlank()) {
+            intent.removeExtra(StudioWidgetProvider.EXTRA_WIDGET_ACTION)
+            when (widgetAction) {
+                StudioWidgetProvider.WIDGET_ACTION_PLAY_PAUSE -> viewModel.requestWidgetPlaybackAction(advanceNext = false)
+                StudioWidgetProvider.WIDGET_ACTION_NEXT -> viewModel.requestWidgetPlaybackAction(advanceNext = true)
+            }
+        }
         val action = intent.action
         val declaredType = intent.type
         if (!ShareIntentHelper.isSupportedShareActionAndType(action, declaredType)) return

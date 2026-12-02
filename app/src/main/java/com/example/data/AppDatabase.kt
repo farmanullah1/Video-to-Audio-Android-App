@@ -13,13 +13,15 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         NamingPresetEntity::class,
         BookmarkEntity::class,
         PlaylistEntity::class,
-        PlaylistTrackCrossRef::class
+        PlaylistTrackCrossRef::class,
+        ErrorLogEntity::class
     ],
-    version = 6,
+    version = 7,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun audioRecordDao(): AudioRecordDao
+    abstract fun errorLogDao(): ErrorLogDao
 
     companion object {
         val MIGRATION_3_4 = object : Migration(3, 4) {
@@ -87,6 +89,37 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `error_logs` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `timestampMs` INTEGER NOT NULL,
+                        `appVersion` TEXT NOT NULL,
+                        `deviceModel` TEXT NOT NULL,
+                        `osVersion` TEXT NOT NULL,
+                        `severity` TEXT NOT NULL,
+                        `likelyCause` TEXT NOT NULL,
+                        `causeReason` TEXT NOT NULL,
+                        `status` TEXT NOT NULL,
+                        `operationTag` TEXT NOT NULL,
+                        `errorTitle` TEXT NOT NULL,
+                        `errorMessage` TEXT NOT NULL,
+                        `stackTrace` TEXT NOT NULL,
+                        `contextSummary` TEXT NOT NULL,
+                        `stepsToReproduce` TEXT NOT NULL,
+                        `userNote` TEXT NOT NULL DEFAULT ''
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_error_logs_timestampMs` ON `error_logs` (`timestampMs`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_error_logs_status` ON `error_logs` (`status`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_error_logs_severity` ON `error_logs` (`severity`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_error_logs_likelyCause` ON `error_logs` (`likelyCause`)")
+            }
+        }
+
         @Volatile
         private var INSTANCE: AppDatabase? = null
 
@@ -97,7 +130,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "video_to_audio_db"
                 )
-                    .addMigrations(MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+                    .addMigrations(MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
                     .fallbackToDestructiveMigrationFrom(dropAllTables = true, 1, 2)
                     .build()
                 INSTANCE = instance

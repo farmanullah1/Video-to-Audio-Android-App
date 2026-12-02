@@ -7,6 +7,8 @@ import com.example.data.AudioEntity
 import com.example.data.AudioRepository
 import com.example.data.PlaylistWithTracks
 import com.example.data.SettingsRepository
+import com.example.diagnostics.ErrorLogManager
+import com.example.diagnostics.ErrorSeverity
 import com.example.domain.OutputFormat
 import com.example.domain.Preset
 import com.example.ui.theme.StudioAccentPalette
@@ -73,6 +75,14 @@ class CloudSyncViewModel(
             if (firestoreError == null && error is CancellationException) throw error
             val rootError = firestoreError ?: error
             Log.w(TAG, "Cloud sync stream error", rootError)
+            ErrorLogManager.recordNonFatal(
+                tag = "cloud_sync_stream",
+                throwable = rootError,
+                title = "Cloud Sync Listener Error",
+                message = rootError.message ?: "Unable to connect to Cloud Sync",
+                severity = ErrorSeverity.WARNING,
+                contextMap = mapOf("stage" to "snapshot_listener")
+            )
             emit(CloudStreamState.Error(rootError.message ?: "Unable to connect to Cloud Sync"))
         }
         .stateIn(
@@ -92,6 +102,7 @@ class CloudSyncViewModel(
         onCompleteMessage: (String) -> Unit
     ) {
         if (_syncStatus.value.isSyncing) return
+        ErrorLogManager.recordBreadcrumb("Settings", "Started manual Cloud Sync")
         viewModelScope.launch {
             _syncStatus.update { it.copy(isSyncing = true, errorMessage = null, statusMessage = "Syncing library...") }
             try {
@@ -234,6 +245,14 @@ class CloudSyncViewModel(
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Cloud sync failed", e)
+                ErrorLogManager.recordNonFatal(
+                    tag = "cloud_sync_push",
+                    throwable = e,
+                    title = "Cloud Sync Failed",
+                    message = e.localizedMessage ?: "Cloud sync failed.",
+                    severity = ErrorSeverity.ERROR,
+                    contextMap = mapOf("stage" to "sync_now")
+                )
                 val err = e.localizedMessage ?: "Cloud sync failed."
                 _syncStatus.update { it.copy(isSyncing = false, errorMessage = err, statusMessage = null) }
                 onCompleteMessage("Sync error: $err")

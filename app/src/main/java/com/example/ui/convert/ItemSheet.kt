@@ -178,7 +178,10 @@ fun ItemSheet(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                IconButton(onClick = onDismiss) {
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.size(48.dp)
+                ) {
                     Icon(imageVector = Icons.Default.Close, contentDescription = "Close", tint = c.labelSecondary)
                 }
             }
@@ -271,12 +274,12 @@ fun ItemSheet(
                             val isFallback = EngineRouter.isFallbackToM4a(fmt, caps)
                             Box(
                                 modifier = Modifier
-                                    .heightIn(min = 36.dp)
+                                    .heightIn(min = 48.dp)
                                     .clip(Studio.pill)
                                     .background(if (active) c.accent else c.surfaceElevated)
                                     .border(0.75.dp, if (active) c.accent else c.separator, Studio.pill)
                                     .clickable { format = fmt }
-                                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
@@ -341,10 +344,10 @@ fun ItemSheet(
                         }
                         Box(
                             modifier = Modifier
-                                .heightIn(min = 36.dp)
+                                .heightIn(min = 48.dp)
                                 .clip(Studio.pill)
                                 .clickable { sliderRange = 0f..maxDuration }
-                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(text = "Reset Trim", style = StudioType.caption, color = c.accent, fontWeight = FontWeight.SemiBold)
@@ -374,6 +377,7 @@ fun ItemSheet(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                             modifier = Modifier
+                                .heightIn(min = 48.dp)
                                 .clip(Studio.pill)
                                 .background(c.accentSoft)
                                 .clickable {
@@ -383,7 +387,7 @@ fun ItemSheet(
                                         format = format.ext
                                     ).substringBeforeLast(".")
                                 }
-                                .padding(horizontal = 10.dp, vertical = 5.dp)
+                                .padding(horizontal = 12.dp, vertical = 10.dp)
                         ) {
                             Icon(imageVector = Icons.Default.AutoAwesome, contentDescription = null, tint = c.accent, modifier = Modifier.size(13.dp))
                             Text(text = "Auto Clean", style = StudioType.caption, color = c.accent)
@@ -475,15 +479,21 @@ fun ItemSheet(
                             )
                         }
                         if (albumArtUri != null) {
-                            Text(
-                                text = "Reset",
-                                style = StudioType.caption,
-                                fontWeight = FontWeight.SemiBold,
-                                color = c.danger,
+                            Box(
                                 modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .clip(Studio.pill)
                                     .clickable { albumArtUri = null }
-                                    .padding(horizontal = 6.dp, vertical = 4.dp)
-                            )
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "Reset",
+                                    style = StudioType.caption,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = c.danger
+                                )
+                            }
                         }
                     }
                 }
@@ -543,7 +553,7 @@ fun ItemSheet(
                     ) {
                         Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
                             Text(text = "Speech Transcription", style = StudioType.body, color = c.label)
-                            Text(text = "Attach timed transcript template", style = StudioType.caption, color = c.labelSecondary)
+                            Text(text = "Extract subtitles or auto-transcribe with Gemini AI", style = StudioType.caption, color = c.labelSecondary)
                         }
                         StudioSwitch(
                             checked = transcribe,
@@ -558,7 +568,7 @@ fun ItemSheet(
                     ) {
                         Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
                             Text(text = "Synced Lyrics Editor", style = StudioType.body, color = c.label)
-                            Text(text = "Attach tap-to-sync LRC template", style = StudioType.caption, color = c.labelSecondary)
+                            Text(text = "Extract captions or auto-sync LRC via Gemini AI", style = StudioType.caption, color = c.labelSecondary)
                         }
                         StudioSwitch(
                             checked = lyrics,

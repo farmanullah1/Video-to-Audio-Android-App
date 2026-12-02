@@ -72,6 +72,9 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.AudioEntity
 import com.example.data.AudioRepository
+import com.example.data.ErrorLogEntity
+import com.example.diagnostics.ErrorExportFormat
+import com.example.diagnostics.ErrorLogExporter
 import com.example.dsp.ChapterMarker
 import com.example.dsp.SilenceDetector
 import com.example.ui.components.AlbumCoverArt
@@ -98,6 +101,7 @@ import com.example.ui.convert.VoiceoverDuckSheet
 import com.example.ui.library.AudioDetailScreen
 import com.example.ui.library.AudiogramExportSheet
 import com.example.ui.library.LibraryScreen
+import com.example.ui.settings.ErrorLogSheet
 import com.example.ui.settings.SettingsScreen
 import com.example.ui.theme.Studio
 import com.example.ui.theme.StudioTheme
@@ -115,6 +119,8 @@ fun StudioApp(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val libraryRecords by viewModel.libraryRecords.collectAsStateWithLifecycle()
     val playlists by viewModel.playlistsWithTracks.collectAsStateWithLifecycle()
+    val errorLogs by viewModel.errorLogs.collectAsStateWithLifecycle()
+    val openErrorCount by viewModel.openErrorCount.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val layoutDirection = LocalLayoutDirection.current
     val snackbarHostState = remember { SnackbarHostState() }
@@ -122,6 +128,7 @@ fun StudioApp(
     var pendingOnlyFailedConversion by remember { mutableStateOf<Boolean?>(null) }
     var pendingImportState by remember { mutableStateOf<Pair<Long, TextImportTarget>?>(null) }
     var pendingExportContent by remember { mutableStateOf("") }
+    var pendingErrorExportEntries by remember { mutableStateOf<List<ErrorLogEntity>>(emptyList()) }
 
     LaunchedEffect(uiState.toastId, uiState.toastMessage) {
         uiState.toastMessage?.let { msg ->
@@ -262,6 +269,39 @@ fun StudioApp(
         onResult = { uri ->
             if (uri != null) {
                 viewModel.restoreFullBackupFromUri(uri)
+            }
+        }
+    )
+
+    val exportErrorJsonLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json"),
+        onResult = { uri ->
+            val entries = pendingErrorExportEntries
+            pendingErrorExportEntries = emptyList()
+            if (uri != null && entries.isNotEmpty()) {
+                viewModel.exportErrorLogsToUri(entries, ErrorExportFormat.JSON, uri)
+            }
+        }
+    )
+
+    val exportErrorTextLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/plain"),
+        onResult = { uri ->
+            val entries = pendingErrorExportEntries
+            pendingErrorExportEntries = emptyList()
+            if (uri != null && entries.isNotEmpty()) {
+                viewModel.exportErrorLogsToUri(entries, ErrorExportFormat.TEXT, uri)
+            }
+        }
+    )
+
+    val exportErrorZipLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/zip"),
+        onResult = { uri ->
+            val entries = pendingErrorExportEntries
+            pendingErrorExportEntries = emptyList()
+            if (uri != null && entries.isNotEmpty()) {
+                viewModel.exportErrorLogsToUri(entries, ErrorExportFormat.ZIP, uri)
             }
         }
     )
@@ -851,6 +891,9 @@ fun StudioApp(
                                         captureWorkflowMode = uiState.captureWorkflowMode,
                                         shareWorkflowMode = uiState.shareWorkflowMode,
                                         storageStats = uiState.storageStats,
+                                        openErrorCount = openErrorCount,
+                                        totalErrorCount = errorLogs.size,
+                                        diagnosticsNonFatalEnabled = uiState.diagnosticsNonFatalEnabled,
                                         bottomClearance = bottomClearance,
                                         onAppearanceChange = { viewModel.setAppearanceMode(it) },
                                         onAccentPaletteChange = { viewModel.setAccentPalette(it) },
@@ -861,6 +904,8 @@ fun StudioApp(
                                         onNamingTemplateChange = { viewModel.setNamingTemplate(it) },
                                         onCaptureWorkflowChange = { viewModel.setCaptureWorkflowMode(it) },
                                         onShareWorkflowChange = { viewModel.setShareWorkflowMode(it) },
+                                        onDiagnosticsNonFatalChange = { viewModel.setDiagnosticsNonFatalEnabled(it) },
+                                        onOpenErrorLog = { viewModel.setErrorLogSheetVisible(true) },
                                         onExportFullBackup = {
                                             val dateTag = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
                                             exportBackupLauncher.launch("VideoToAudio_Backup_$dateTag.zip")
@@ -1043,6 +1088,39 @@ fun StudioApp(
                                         }
                                     },
                                     onDismiss = { viewModel.closeAudiogramSheet() }
+                                )
+                            }
+
+                            if (uiState.showErrorLogSheet) {
+                                ErrorLogSheet(
+                                    logs = errorLogs,
+                                    onUpdateStatus = { id, status -> viewModel.updateErrorLogStatus(id, status) },
+                                    onMarkAllOpenAcknowledged = { viewModel.markAllOpenErrorLogsAcknowledged() },
+                                    onSaveUserNote = { id, note -> viewModel.updateErrorLogUserNote(id, note) },
+                                    onDeleteEntry = { id -> viewModel.deleteErrorLogEntry(id) },
+                                    onClearResolved = { viewModel.clearResolvedErrorLogs() },
+                                    onClearAll = { viewModel.clearAllErrorLogs() },
+                                    onShareLogs = { entries, format ->
+                                        viewModel.shareErrorLogs(entries, format) { intent ->
+                                            runCatching {
+                                                context.startActivity(Intent.createChooser(intent, "Share Diagnostic Logs"))
+                                            }
+                                        }
+                                    },
+                                    onSaveLogsToFile = { entries, format ->
+                                        pendingErrorExportEntries = entries
+                                        val fileName = ErrorLogExporter.defaultExportFileName(
+                                            format = format,
+                                            singleEntry = entries.size == 1
+                                        )
+                                        when (format) {
+                                            ErrorExportFormat.JSON -> exportErrorJsonLauncher.launch(fileName)
+                                            ErrorExportFormat.TEXT -> exportErrorTextLauncher.launch(fileName)
+                                            ErrorExportFormat.ZIP -> exportErrorZipLauncher.launch(fileName)
+                                        }
+                                    },
+                                    onCopiedTrace = { viewModel.showToast("Redacted stack trace copied.") },
+                                    onDismiss = { viewModel.setErrorLogSheetVisible(false) }
                                 )
                             }
 

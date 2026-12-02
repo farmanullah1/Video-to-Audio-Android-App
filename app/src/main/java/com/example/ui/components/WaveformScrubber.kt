@@ -26,6 +26,9 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import com.example.data.AudioRepository
 import com.example.ui.theme.Studio
@@ -81,10 +84,16 @@ fun WaveformScrubber(
             }
         }
 
+        val currentFormatted = AudioRepository.formatDuration((durationMs * activeProgress).toLong())
+        val totalFormatted = AudioRepository.formatDuration(durationMs)
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(60.dp)
+                .semantics(mergeDescendants = true) {
+                    contentDescription = "Audio waveform scrubber"
+                    stateDescription = "$currentFormatted of $totalFormatted"
+                }
                 .pointerInput(points, durationMs) {
                     detectTapGestures { offset ->
                         val fraction = (offset.x / size.width).coerceIn(0f, 1f)

@@ -51,6 +51,8 @@ class SettingsRepository(private val context: Context) {
         val PLAYBACK_AUTO_NEXT = booleanPreferencesKey("playback_auto_next")
         val CAPTURE_WORKFLOW = stringPreferencesKey("capture_workflow_mode")
         val SHARE_WORKFLOW = stringPreferencesKey("share_workflow_mode")
+        val DIAGNOSTICS_NON_FATAL_ENABLED = booleanPreferencesKey("diagnostics_non_fatal_enabled")
+        val LAST_PLAYED_TRACK_ID = longPreferencesKey("last_played_track_id")
     }
 
     val appearance: Flow<AppearanceMode> = context.dataStore.data.map { prefs ->
@@ -137,6 +139,14 @@ class SettingsRepository(private val context: Context) {
         }.getOrDefault(ShareWorkflowMode.ASK_EACH_TIME)
     }
 
+    val diagnosticsNonFatalEnabled: Flow<Boolean> = context.dataStore.data.map { prefs ->
+        prefs[Keys.DIAGNOSTICS_NON_FATAL_ENABLED] ?: true
+    }
+
+    val lastPlayedTrackId: Flow<Long> = context.dataStore.data.map { prefs ->
+        prefs[Keys.LAST_PLAYED_TRACK_ID] ?: -1L
+    }
+
     suspend fun setAppearance(mode: AppearanceMode) {
         context.dataStore.edit { it[Keys.APPEARANCE] = mode.name }
     }
@@ -201,5 +211,13 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setShareWorkflowMode(mode: ShareWorkflowMode) {
         context.dataStore.edit { it[Keys.SHARE_WORKFLOW] = mode.name }
+    }
+
+    suspend fun setDiagnosticsNonFatalEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.DIAGNOSTICS_NON_FATAL_ENABLED] = enabled }
+    }
+
+    suspend fun setLastPlayedTrackId(trackId: Long) {
+        context.dataStore.edit { it[Keys.LAST_PLAYED_TRACK_ID] = trackId }
     }
 }

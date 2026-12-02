@@ -7,10 +7,14 @@ import com.example.data.AppDatabase
 import com.example.data.AudioEntity
 import com.example.data.AudioRepository
 import com.example.data.BookmarkEntity
+import com.example.data.CaptureWorkflowMode
 import com.example.data.PlaylistEntity
 import com.example.data.PlaylistTrackCrossRef
 import com.example.data.SettingsRepository
+import com.example.data.ShareWorkflowMode
 import com.example.domain.OutputFormat
+import com.example.dsp.EqualizerState
+import com.example.ui.RepeatMode
 import com.example.ui.theme.AppearanceMode
 import com.example.ui.theme.StudioAccentPalette
 import kotlinx.coroutines.Dispatchers
@@ -49,22 +53,40 @@ object StudioBackupManager {
             val playlistItems = audioRepository.getAllPlaylistItemsSnapshot()
 
             val appearance = settingsRepository.appearance.first().name
+            val reduceMotion = settingsRepository.reduceMotion.first()
             val accent = settingsRepository.accentPalette.first().name
             val dynamicTint = settingsRepository.dynamicArtworkTint.first()
             val naming = settingsRepository.namingTemplate.first()
             val defFmt = settingsRepository.defaultFormat.first().name
             val defPreset = settingsRepository.defaultPreset.first()
+            val eqState = settingsRepository.equalizerState.first()
+            val shuffle = settingsRepository.isShuffleEnabled.first()
+            val repeatMode = settingsRepository.repeatMode.first().name
+            val autoNext = settingsRepository.autoPlayNext.first()
+            val captureMode = settingsRepository.captureWorkflowMode.first().name
+            val shareMode = settingsRepository.shareWorkflowMode.first().name
 
             val manifest = JSONObject().apply {
-                put("version", 1)
+                put("version", 2)
                 put("exportedAtMs", System.currentTimeMillis())
                 put("settings", JSONObject().apply {
                     put("appearance", appearance)
+                    put("reduceMotion", reduceMotion)
                     put("accentPalette", accent)
                     put("dynamicArtworkTint", dynamicTint)
                     put("namingTemplate", naming)
                     put("defaultFormat", defFmt)
                     put("defaultPreset", defPreset)
+                    put("eqEnabled", eqState.isEnabled)
+                    put("eqPreset", eqState.presetName)
+                    put("eqBands", eqState.bandLevels.joinToString(","))
+                    put("eqBassBoost", eqState.bassBoostStrength)
+                    put("eqVocalEnhancer", eqState.vocalEnhancer)
+                    put("playbackShuffle", shuffle)
+                    put("playbackRepeat", repeatMode)
+                    put("playbackAutoNext", autoNext)
+                    put("captureWorkflowMode", captureMode)
+                    put("shareWorkflowMode", shareMode)
                 })
             }
 
@@ -99,6 +121,16 @@ object StudioBackupManager {
                                     zos.putNextEntry(ZipEntry(coverEntryPath))
                                     FileInputStream(coverFile).use { it.copyTo(zos) }
                                     zos.closeEntry()
+                                }
+                            } else if (uri.scheme == "content") {
+                                runCatching {
+                                    context.contentResolver.openInputStream(uri)?.use { coverIn ->
+                                        val cCandidate = "covers/${sanitizeZipName("${syncId}_cover.jpg")}"
+                                        coverEntryPath = uniqueZipEntry(cCandidate, usedCoverEntries)
+                                        zos.putNextEntry(ZipEntry(coverEntryPath))
+                                        coverIn.copyTo(zos)
+                                        zos.closeEntry()
+                                    }
                                 }
                             }
                         }
@@ -340,6 +372,9 @@ object StudioBackupManager {
                 runCatching {
                     AppearanceMode.valueOf(s.optString("appearance", "SYSTEM"))
                 }.getOrNull()?.let { settingsRepository.setAppearance(it) }
+                if (s.has("reduceMotion")) {
+                    settingsRepository.setReduceMotion(s.optBoolean("reduceMotion", false))
+                }
                 StudioAccentPalette.entries.firstOrNull { it.name == s.optString("accentPalette", "") }
                     ?.let { settingsRepository.setAccentPalette(it) }
                 if (s.has("dynamicArtworkTint")) {
@@ -352,6 +387,37 @@ object StudioBackupManager {
                 }.getOrNull()?.let { settingsRepository.setDefaultFormat(it) }
                 val preset = s.optString("defaultPreset", "")
                 if (preset.isNotBlank()) settingsRepository.setDefaultPreset(preset)
+                if (s.has("eqEnabled") || s.has("eqPreset") || s.has("eqBands")) {
+                    val bands = s.optString("eqBands", "0,0,0,0,0")
+                        .split(",")
+                        .mapNotNull { it.toIntOrNull() }
+                        .take(5)
+                        .let { if (it.size == 5) it else listOf(0, 0, 0, 0, 0) }
+                    settingsRepository.setEqualizerState(
+                        EqualizerState(
+                            isEnabled = s.optBoolean("eqEnabled", false),
+                            presetName = s.optString("eqPreset", "Flat").ifBlank { "Flat" },
+                            bandLevels = bands,
+                            bassBoostStrength = s.optInt("eqBassBoost", 0).coerceIn(0, 1000),
+                            vocalEnhancer = s.optBoolean("eqVocalEnhancer", false)
+                        )
+                    )
+                }
+                if (s.has("playbackShuffle")) {
+                    settingsRepository.setShuffleEnabled(s.optBoolean("playbackShuffle", false))
+                }
+                runCatching {
+                    RepeatMode.valueOf(s.optString("playbackRepeat", RepeatMode.OFF.name))
+                }.getOrNull()?.let { settingsRepository.setRepeatMode(it) }
+                if (s.has("playbackAutoNext")) {
+                    settingsRepository.setAutoPlayNext(s.optBoolean("playbackAutoNext", true))
+                }
+                runCatching {
+                    CaptureWorkflowMode.valueOf(s.optString("captureWorkflowMode", ""))
+                }.getOrNull()?.let { settingsRepository.setCaptureWorkflowMode(it) }
+                runCatching {
+                    ShareWorkflowMode.valueOf(s.optString("shareWorkflowMode", ""))
+                }.getOrNull()?.let { settingsRepository.setShareWorkflowMode(it) }
             }
 
             onProgress(1f)

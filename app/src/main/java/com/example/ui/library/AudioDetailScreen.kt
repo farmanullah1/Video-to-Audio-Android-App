@@ -88,6 +88,11 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -268,7 +273,10 @@ fun AudioDetailScreen(
                         modifier = Modifier.testTag("active_sleep_timer_chip")
                     )
                 } else {
-                    IconButton(onClick = onOpenSleepTimer) {
+                    IconButton(
+                        onClick = onOpenSleepTimer,
+                        modifier = Modifier.size(48.dp)
+                    ) {
                         Icon(
                             imageVector = Icons.Default.Bedtime,
                             contentDescription = "Sleep Timer",
@@ -276,17 +284,23 @@ fun AudioDetailScreen(
                         )
                     }
                 }
-                IconButton(onClick = onOpenEqualizer) {
+                IconButton(
+                    onClick = onOpenEqualizer,
+                    modifier = Modifier.size(48.dp)
+                ) {
                     Icon(
                         imageVector = Icons.Default.Tune,
                         contentDescription = "Equalizer",
                         tint = c.accent
                     )
                 }
-                IconButton(onClick = { onToggleFavorite(!record.favorite) }) {
+                IconButton(
+                    onClick = { onToggleFavorite(!record.favorite) },
+                    modifier = Modifier.size(48.dp)
+                ) {
                     Icon(
                         imageVector = if (record.favorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                        contentDescription = "Favorite",
+                        contentDescription = if (record.favorite) "Remove from Favorites" else "Add to Favorites",
                         tint = if (record.favorite) c.danger else c.labelSecondary
                     )
                 }
@@ -700,12 +714,17 @@ private fun PlayerSection(
                             val active = playbackSpeed == speed
                             Box(
                                 modifier = Modifier
-                                    .heightIn(min = 34.dp)
+                                    .heightIn(min = 48.dp)
                                     .clip(Studio.pill)
                                     .background(if (active) c.accent else c.surfaceElevated)
                                     .border(0.75.dp, if (active) c.accent else c.separator, Studio.pill)
+                                    .semantics {
+                                        role = Role.RadioButton
+                                        contentDescription = "Playback speed ${speed}x"
+                                        stateDescription = if (active) "Selected" else "Not selected"
+                                    }
                                     .clickable { onSpeedChange(speed) }
-                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                    .padding(horizontal = 12.dp, vertical = 12.dp),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
@@ -737,12 +756,17 @@ private fun PlayerSection(
                             val active = playbackPitch == pitch
                             Box(
                                 modifier = Modifier
-                                    .heightIn(min = 34.dp)
+                                    .heightIn(min = 48.dp)
                                     .clip(Studio.pill)
                                     .background(if (active) c.accent else c.surfaceElevated)
                                     .border(0.75.dp, if (active) c.accent else c.separator, Studio.pill)
+                                    .semantics {
+                                        role = Role.RadioButton
+                                        contentDescription = "Playback pitch ${pitch}x"
+                                        stateDescription = if (active) "Selected" else "Not selected"
+                                    }
                                     .clickable { onPitchChange(pitch) }
-                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                                    .padding(horizontal = 12.dp, vertical = 12.dp)
                                     .testTag("pitch_chip_$pitch"),
                                 contentAlignment = Alignment.Center
                             ) {
@@ -764,19 +788,24 @@ private fun PlayerSection(
                     Row(
                         modifier = Modifier
                             .weight(1f)
-                            .heightIn(min = 38.dp)
+                            .heightIn(min = 48.dp)
                             .clip(Studio.pill)
                             .background(if (isShuffleEnabled) c.accent else c.surfaceElevated)
                             .border(0.75.dp, if (isShuffleEnabled) c.accent else c.separator, Studio.pill)
+                            .semantics(mergeDescendants = true) {
+                                role = Role.Switch
+                                contentDescription = "Shuffle playback"
+                                stateDescription = if (isShuffleEnabled) "On" else "Off"
+                            }
                             .clickable { onToggleShuffle() }
-                            .padding(horizontal = 8.dp, vertical = 7.dp)
+                            .padding(horizontal = 8.dp, vertical = 10.dp)
                             .testTag("player_shuffle_button"),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.Center
                     ) {
                         Icon(
                             imageVector = Icons.Default.Shuffle,
-                            contentDescription = "Shuffle",
+                            contentDescription = null,
                             tint = if (isShuffleEnabled) Color.White else c.labelSecondary,
                             modifier = Modifier.size(15.dp)
                         )
@@ -799,19 +828,24 @@ private fun PlayerSection(
                     Row(
                         modifier = Modifier
                             .weight(1f)
-                            .heightIn(min = 38.dp)
+                            .heightIn(min = 48.dp)
                             .clip(Studio.pill)
                             .background(if (repeatActive) c.accent else c.surfaceElevated)
                             .border(0.75.dp, if (repeatActive) c.accent else c.separator, Studio.pill)
+                            .semantics(mergeDescendants = true) {
+                                role = Role.Button
+                                contentDescription = "Repeat mode"
+                                stateDescription = repeatText
+                            }
                             .clickable { onCycleRepeat() }
-                            .padding(horizontal = 8.dp, vertical = 7.dp)
+                            .padding(horizontal = 8.dp, vertical = 10.dp)
                             .testTag("player_repeat_button"),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.Center
                     ) {
                         Icon(
                             imageVector = if (repeatMode == RepeatMode.ONE) Icons.Default.RepeatOne else Icons.Default.Repeat,
-                            contentDescription = "Repeat Mode",
+                            contentDescription = null,
                             tint = if (repeatActive) Color.White else c.labelSecondary,
                             modifier = Modifier.size(15.dp)
                         )
@@ -828,12 +862,17 @@ private fun PlayerSection(
                     Row(
                         modifier = Modifier
                             .weight(1f)
-                            .heightIn(min = 38.dp)
+                            .heightIn(min = 48.dp)
                             .clip(Studio.pill)
                             .background(if (autoPlayNext) c.accent else c.surfaceElevated)
                             .border(0.75.dp, if (autoPlayNext) c.accent else c.separator, Studio.pill)
+                            .semantics(mergeDescendants = true) {
+                                role = Role.Switch
+                                contentDescription = "Auto-play next track"
+                                stateDescription = if (autoPlayNext) "On" else "Off"
+                            }
                             .clickable { onToggleAutoPlayNext() }
-                            .padding(horizontal = 8.dp, vertical = 7.dp)
+                            .padding(horizontal = 8.dp, vertical = 10.dp)
                             .testTag("auto_play_next_toggle"),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.Center
@@ -849,12 +888,12 @@ private fun PlayerSection(
 
                     Row(
                         modifier = Modifier
-                            .heightIn(min = 38.dp)
+                            .heightIn(min = 48.dp)
                             .clip(Studio.pill)
                             .background(c.surfaceElevated)
                             .border(0.75.dp, c.separator, Studio.pill)
                             .clickable { onOpenQueue() }
-                            .padding(horizontal = 10.dp, vertical = 7.dp)
+                            .padding(horizontal = 14.dp, vertical = 12.dp)
                             .testTag("player_queue_button"),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.Center
@@ -863,25 +902,29 @@ private fun PlayerSection(
                             imageVector = Icons.AutoMirrored.Filled.QueueMusic,
                             contentDescription = "Open Playback Queue",
                             tint = c.accent,
-                            modifier = Modifier.size(15.dp)
+                            modifier = Modifier.size(16.dp)
                         )
                     }
 
                     Row(
                         modifier = Modifier
-                            .heightIn(min = 38.dp)
+                            .heightIn(min = 48.dp)
                             .clip(Studio.pill)
                             .background(c.accentSoft)
+                            .semantics(mergeDescendants = true) {
+                                role = Role.Button
+                                contentDescription = "Open Equalizer"
+                            }
                             .clickable { onOpenEqualizer() }
-                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                            .padding(horizontal = 12.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Default.GraphicEq,
-                            contentDescription = "Equalizer",
+                            contentDescription = null,
                             tint = c.accent,
-                            modifier = Modifier.size(15.dp)
+                            modifier = Modifier.size(16.dp)
                         )
                         Text(
                             text = "EQ",
@@ -2116,7 +2159,7 @@ private fun InfoAndExportSection(
                     Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
                         Text(text = "Dynamic Range Compressor", style = StudioType.subhead, color = c.label)
                         Text(
-                            text = "Soft-knee leveling for consistent loudness",
+                            text = "Soft-knee leveling applied offline when rendering FX copy",
                             style = StudioType.caption,
                             color = c.labelSecondary
                         )
@@ -2153,7 +2196,7 @@ private fun InfoAndExportSection(
                         )
                         Text(
                             text = if (supportsStereoVocalRemover) {
-                                "Attenuates centered vocals while keeping bass"
+                                "Attenuates centered vocals offline when rendering FX copy"
                             } else {
                                 "Requires stereo audio (disabled for mono tracks)"
                             },

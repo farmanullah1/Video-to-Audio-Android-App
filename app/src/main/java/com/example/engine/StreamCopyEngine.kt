@@ -18,6 +18,8 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import java.io.File
 import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import kotlin.math.abs
 
 class StreamCopyEngine : AudioEngine {
 
@@ -130,12 +132,16 @@ class StreamCopyEngine : AudioEngine {
                 extractor.advance()
             }
 
-            emit(EngineEvent.Stage("Finalizing file"))
+            emit(EngineEvent.Stage("Sampling waveform"))
             val sampleRate = if (trackFormat.containsKey(MediaFormat.KEY_SAMPLE_RATE)) trackFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE) else 44100
             val channels = if (trackFormat.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) trackFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT) else 2
             val durationMs = rangeUs / 1000L
 
-            val peaks = List(64) { ((it % 6) * 0.14f + 0.2f) }
+            try { muxer?.stop() } catch (_: Exception) {}
+            try { muxer?.release() } catch (_: Exception) {}
+            muxer = null
+
+            val peaks = computeWaveformFromFile(tempFile, rangeUs, targetCount = 64)
             val waveform = peaks.joinToString(",") { String.format(java.util.Locale.US, "%.2f", it) }
 
             emit(EngineEvent.Progress(1.0f))
@@ -154,4 +160,105 @@ class StreamCopyEngine : AudioEngine {
             try { pfd.close() } catch (_: Exception) {}
         }
     }.flowOn(Dispatchers.IO)
+
+    private fun computeWaveformFromFile(
+        file: File,
+        durationUs: Long,
+        targetCount: Int = 64
+    ): List<Float> {
+        val buckets = FloatArray(targetCount) { 0f }
+        val extractor = MediaExtractor()
+        var codec: MediaCodec? = null
+        try {
+            extractor.setDataSource(file.absolutePath)
+            var trackIndex = -1
+            var format: MediaFormat? = null
+            for (i in 0 until extractor.trackCount) {
+                val fmt = extractor.getTrackFormat(i)
+                val mime = fmt.getString(MediaFormat.KEY_MIME) ?: ""
+                if (mime.startsWith("audio/")) {
+                    trackIndex = i
+                    format = fmt
+                    break
+                }
+            }
+            if (trackIndex == -1 || format == null) {
+                return List(targetCount) { 0.35f }
+            }
+            val mime = format.getString(MediaFormat.KEY_MIME) ?: return List(targetCount) { 0.35f }
+            extractor.selectTrack(trackIndex)
+            val effectiveDurationUs = (if (format.containsKey(MediaFormat.KEY_DURATION)) {
+                format.getLong(MediaFormat.KEY_DURATION)
+            } else durationUs).coerceAtLeast(100_000L)
+
+            codec = MediaCodec.createDecoderByType(mime)
+            codec.configure(format, null, null, 0)
+            codec.start()
+
+            val info = MediaCodec.BufferInfo()
+            val windowStepUs = (effectiveDurationUs / targetCount).coerceAtLeast(50_000L)
+            for (bucketIdx in 0 until targetCount) {
+                val targetTimeUs = (bucketIdx * windowStepUs).coerceIn(0L, effectiveDurationUs - 1L)
+                extractor.seekTo(targetTimeUs, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
+                codec.flush()
+
+                var localPeak = 0f
+                var decodedFrames = 0
+                var inputDone = false
+                while (decodedFrames < 2) {
+                    if (!inputDone) {
+                        val inIdx = codec.dequeueInputBuffer(5_000L)
+                        if (inIdx >= 0) {
+                            val inBuf = codec.getInputBuffer(inIdx)
+                            if (inBuf != null) {
+                                inBuf.clear()
+                                val size = extractor.readSampleData(inBuf, 0)
+                                if (size < 0) {
+                                    codec.queueInputBuffer(inIdx, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                                    inputDone = true
+                                } else {
+                                    codec.queueInputBuffer(inIdx, 0, size, extractor.sampleTime, extractor.sampleFlags)
+                                    extractor.advance()
+                                }
+                            }
+                        }
+                    }
+
+                    val outIdx = codec.dequeueOutputBuffer(info, 5_000L)
+                    if (outIdx >= 0) {
+                        val outBuf = codec.getOutputBuffer(outIdx)
+                        if (outBuf != null && info.size > 1) {
+                            val slice = outBuf.duplicate().order(ByteOrder.LITTLE_ENDIAN)
+                            slice.position(info.offset)
+                            slice.limit(info.offset + info.size)
+                            val shorts = slice.asShortBuffer()
+                            val count = shorts.remaining()
+                            val step = (count / 64).coerceAtLeast(1)
+                            var idx = 0
+                            while (idx < count) {
+                                val normalized = abs(shorts.get(idx).toInt()) / 32768f
+                                if (normalized > localPeak) localPeak = normalized
+                                idx += step
+                            }
+                        }
+                        codec.releaseOutputBuffer(outIdx, false)
+                        decodedFrames++
+                        if ((info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) break
+                    } else if (outIdx == MediaCodec.INFO_TRY_AGAIN_LATER && inputDone) {
+                        break
+                    }
+                }
+                buckets[bucketIdx] = localPeak
+            }
+
+            val maxPeak = buckets.maxOrNull()?.coerceAtLeast(0.05f) ?: 1f
+            return buckets.map { ((it / maxPeak) * 0.86f + 0.14f).coerceIn(0.14f, 1.0f) }
+        } catch (_: Exception) {
+            return List(targetCount) { 0.35f }
+        } finally {
+            try { codec?.stop() } catch (_: Exception) {}
+            try { codec?.release() } catch (_: Exception) {}
+            try { extractor.release() } catch (_: Exception) {}
+        }
+    }
 }

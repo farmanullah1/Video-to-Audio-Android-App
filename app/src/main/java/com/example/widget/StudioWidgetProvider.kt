@@ -31,7 +31,7 @@ class StudioWidgetProvider : AppWidgetProvider() {
                 if (callback != null) {
                     callback.invoke()
                 } else {
-                    launchMainApp(context, openRecorder = false)
+                    launchMainApp(context, openRecorder = false, widgetAction = WIDGET_ACTION_PLAY_PAUSE)
                 }
             }
             ACTION_WIDGET_NEXT -> {
@@ -39,17 +39,24 @@ class StudioWidgetProvider : AppWidgetProvider() {
                 if (callback != null) {
                     callback.invoke()
                 } else {
-                    launchMainApp(context, openRecorder = false)
+                    launchMainApp(context, openRecorder = false, widgetAction = WIDGET_ACTION_NEXT)
                 }
             }
         }
     }
 
-    private fun launchMainApp(context: Context, openRecorder: Boolean) {
+    private fun launchMainApp(
+        context: Context,
+        openRecorder: Boolean,
+        widgetAction: String? = null
+    ) {
         val intent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
             if (openRecorder) {
                 putExtra(EXTRA_OPEN_RECORDER, true)
+            }
+            if (!widgetAction.isNullOrBlank()) {
+                putExtra(EXTRA_WIDGET_ACTION, widgetAction)
             }
         }
         runCatching { context.startActivity(intent) }
@@ -57,6 +64,9 @@ class StudioWidgetProvider : AppWidgetProvider() {
 
     companion object {
         const val EXTRA_OPEN_RECORDER = "com.example.widget.EXTRA_OPEN_RECORDER"
+        const val EXTRA_WIDGET_ACTION = "com.example.widget.EXTRA_WIDGET_ACTION"
+        const val WIDGET_ACTION_PLAY_PAUSE = "play_pause"
+        const val WIDGET_ACTION_NEXT = "next"
         private const val ACTION_WIDGET_PLAY_PAUSE = "com.example.widget.ACTION_PLAY_PAUSE"
         private const val ACTION_WIDGET_NEXT = "com.example.widget.ACTION_NEXT"
 

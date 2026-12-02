@@ -63,6 +63,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -253,7 +255,9 @@ fun LibraryScreen(
                     Box {
                         IconButton(
                             onClick = { showSortMenu = true },
-                            modifier = Modifier.testTag("library_sort_button")
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("library_sort_button")
                         ) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.Sort,
@@ -578,11 +582,11 @@ fun LibraryScreen(
                     }
                     Box(
                         modifier = Modifier
-                            .heightIn(min = 36.dp)
+                            .heightIn(min = 48.dp)
                             .clip(Studio.pill)
                             .background(c.accent)
                             .clickable(onClick = onCleanDuplicates)
-                            .padding(horizontal = 14.dp, vertical = 7.dp)
+                            .padding(horizontal = 16.dp, vertical = 12.dp)
                             .testTag("clean_duplicates_button"),
                         contentAlignment = Alignment.Center
                     ) {
@@ -779,6 +783,9 @@ fun LibraryScreen(
                                     Modifier.border(1.5.dp, c.accent, Studio.cardShape)
                                 } else Modifier
                             )
+                            .semantics {
+                                contentDescription = "${record.title}, ${record.format.uppercase()}, ${AudioRepository.formatDuration(record.durationMs)}"
+                            }
                             .clickable {
                                 if (isSelectionMode) {
                                     selectedIds = if (isSelected) selectedIds - record.id else selectedIds + record.id
@@ -908,17 +915,23 @@ fun LibraryScreen(
 
                                 if (!isSelectionMode) {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
-                                        IconButton(onClick = { onToggleFavorite(record, !record.favorite) }) {
+                                        IconButton(
+                                            onClick = { onToggleFavorite(record, !record.favorite) },
+                                            modifier = Modifier.size(48.dp)
+                                        ) {
                                             Icon(
                                                 imageVector = if (record.favorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                                                contentDescription = "Favorite",
+                                                contentDescription = if (record.favorite) "Remove from Favorites" else "Add to Favorites",
                                                 tint = if (record.favorite) c.danger else c.labelTertiary,
                                                 modifier = Modifier.size(20.dp)
                                             )
                                         }
 
                                         Box {
-                                            IconButton(onClick = { menuExpanded = true }) {
+                                            IconButton(
+                                                onClick = { menuExpanded = true },
+                                                modifier = Modifier.size(48.dp)
+                                            ) {
                                                 Icon(
                                                     imageVector = Icons.Default.MoreVert,
                                                     contentDescription = "Track actions",

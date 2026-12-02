@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -37,6 +38,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -97,7 +103,10 @@ fun EqualizerSheet(
                     Text(text = "Studio Equalizer & DSP", style = StudioType.title, color = c.label)
                     Text(text = "Real-time 5-band frequency shaping", style = StudioType.footnote, color = c.labelSecondary)
                 }
-                IconButton(onClick = onDismiss) {
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.size(48.dp)
+                ) {
                     Icon(imageVector = Icons.Default.Close, contentDescription = "Close", tint = c.labelSecondary)
                 }
             }
@@ -136,15 +145,19 @@ fun EqualizerSheet(
                             val active = pName == preset
                             Box(
                                 modifier = Modifier
-                                    .heightIn(min = 38.dp)
+                                    .heightIn(min = 48.dp)
                                     .clip(Studio.pill)
                                     .background(if (active) c.accent else c.surfaceElevated)
                                     .border(0.75.dp, if (active) c.accent else c.separator, Studio.pill)
+                                    .semantics {
+                                        role = Role.RadioButton
+                                        stateDescription = if (active) "Selected" else "Not selected"
+                                    }
                                     .clickable {
                                         preset = pName
                                         AudioEqualizerHelper.PRESETS[pName]?.let { bands = it }
                                     }
-                                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
@@ -183,7 +196,11 @@ fun EqualizerSheet(
                                 },
                                 valueRange = -12f..12f,
                                 steps = 23,
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .semantics {
+                                        contentDescription = "$freq equalizer band, ${if (currentVal > 0) "+" else ""}$currentVal decibels"
+                                    },
                                 colors = SliderDefaults.colors(
                                     thumbColor = c.accent,
                                     activeTrackColor = c.accent,
@@ -217,6 +234,9 @@ fun EqualizerSheet(
                         value = bassBoost,
                         onValueChange = { bassBoost = it },
                         valueRange = 0f..1f,
+                        modifier = Modifier.semantics {
+                            contentDescription = "Bass boost intensity ${(bassBoost * 100).toInt()} percent"
+                        },
                         colors = SliderDefaults.colors(
                             thumbColor = c.accent,
                             activeTrackColor = c.accent,
@@ -227,13 +247,19 @@ fun EqualizerSheet(
                     Hairline()
 
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
                             Text(text = "Speech Vocal Enhancer", style = StudioType.body, color = c.label)
-                            Text(text = "Reduces rumble and clarifies dialogue", style = StudioType.caption, color = c.labelSecondary)
+                            Text(
+                                text = "Reduces rumble & clarifies dialogue when baking FX / converting",
+                                style = StudioType.caption,
+                                color = c.labelSecondary
+                            )
                         }
                         StudioSwitch(
                             checked = vocalEnhancer,

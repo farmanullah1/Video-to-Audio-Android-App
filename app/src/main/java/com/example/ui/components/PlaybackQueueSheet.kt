@@ -101,7 +101,10 @@ fun PlaybackQueueSheet(
                         color = c.labelSecondary
                     )
                 }
-                IconButton(onClick = onDismiss) {
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.size(48.dp)
+                ) {
                     Icon(imageVector = Icons.Default.Close, contentDescription = "Close Queue", tint = c.labelSecondary)
                 }
             }
@@ -113,12 +116,12 @@ fun PlaybackQueueSheet(
                 Row(
                     modifier = Modifier
                         .weight(1f)
-                        .heightIn(min = 42.dp)
+                        .heightIn(min = 48.dp)
                         .clip(Studio.pill)
                         .background(if (isShuffleEnabled) c.accent else c.surface)
                         .border(0.75.dp, if (isShuffleEnabled) c.accent else c.separator, Studio.pill)
                         .clickable { onToggleShuffle() }
-                        .padding(horizontal = 14.dp, vertical = 8.dp)
+                        .padding(horizontal = 14.dp, vertical = 12.dp)
                         .testTag("queue_shuffle_toggle"),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.Center
@@ -146,12 +149,12 @@ fun PlaybackQueueSheet(
                 Row(
                     modifier = Modifier
                         .weight(1f)
-                        .heightIn(min = 42.dp)
+                        .heightIn(min = 48.dp)
                         .clip(Studio.pill)
                         .background(if (repeatActive) c.accent else c.surface)
                         .border(0.75.dp, if (repeatActive) c.accent else c.separator, Studio.pill)
                         .clickable { onCycleRepeat() }
-                        .padding(horizontal = 14.dp, vertical = 8.dp)
+                        .padding(horizontal = 14.dp, vertical = 12.dp)
                         .testTag("queue_repeat_toggle"),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.Center

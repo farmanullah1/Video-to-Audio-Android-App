@@ -46,6 +46,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.example.BuildConfig
 import com.example.data.AudioRepository
 import com.example.data.CaptureWorkflowMode
 import com.example.data.SettingsRepository
@@ -86,6 +87,9 @@ fun SettingsScreen(
     captureWorkflowMode: CaptureWorkflowMode = CaptureWorkflowMode.ASK_EACH_TIME,
     shareWorkflowMode: ShareWorkflowMode = ShareWorkflowMode.ASK_EACH_TIME,
     storageStats: StorageStats,
+    openErrorCount: Int = 0,
+    totalErrorCount: Int = 0,
+    diagnosticsNonFatalEnabled: Boolean = true,
     bottomClearance: Dp,
     onAppearanceChange: (AppearanceMode) -> Unit,
     onAccentPaletteChange: (StudioAccentPalette) -> Unit = {},
@@ -96,6 +100,8 @@ fun SettingsScreen(
     onNamingTemplateChange: (String) -> Unit,
     onCaptureWorkflowChange: (CaptureWorkflowMode) -> Unit = {},
     onShareWorkflowChange: (ShareWorkflowMode) -> Unit = {},
+    onDiagnosticsNonFatalChange: (Boolean) -> Unit = {},
+    onOpenErrorLog: () -> Unit = {},
     onExportFullBackup: () -> Unit = {},
     onRestoreFullBackup: () -> Unit = {},
     onToastMessage: (String) -> Unit = {},
@@ -154,12 +160,12 @@ fun SettingsScreen(
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .heightIn(min = 42.dp)
+                                    .heightIn(min = 48.dp)
                                     .clip(Studio.pill)
                                     .background(if (active) c.accent else c.surfaceElevated)
                                     .border(0.75.dp, if (active) c.accent else c.separator, Studio.pill)
                                     .clickable { onAppearanceChange(mode) }
-                                    .padding(vertical = 10.dp)
+                                    .padding(vertical = 12.dp)
                                     .testTag("appearance_${mode.name}"),
                                 contentAlignment = Alignment.Center
                             ) {
@@ -269,12 +275,12 @@ fun SettingsScreen(
                             val active = p == defaultPreset
                             Box(
                                 modifier = Modifier
-                                    .heightIn(min = 38.dp)
+                                    .heightIn(min = 48.dp)
                                     .clip(Studio.pill)
                                     .background(if (active) c.accent else c.surfaceElevated)
                                     .border(0.75.dp, if (active) c.accent else c.separator, Studio.pill)
                                     .clickable { onDefaultPresetChange(p) }
-                                    .padding(horizontal = 14.dp, vertical = 8.dp)
+                                    .padding(horizontal = 14.dp, vertical = 12.dp)
                                     .testTag("settings_preset_${p.name}"),
                                 contentAlignment = Alignment.Center
                             ) {
@@ -302,12 +308,12 @@ fun SettingsScreen(
                             val isFallback = EngineRouter.isFallbackToM4a(fmt, capsForFormats)
                             Box(
                                 modifier = Modifier
-                                    .heightIn(min = 38.dp)
+                                    .heightIn(min = 48.dp)
                                     .clip(Studio.pill)
                                     .background(if (active) c.accent else c.surfaceElevated)
                                     .border(0.75.dp, if (active) c.accent else c.separator, Studio.pill)
                                     .clickable { onDefaultFormatChange(fmt) }
-                                    .padding(horizontal = 14.dp, vertical = 8.dp)
+                                    .padding(horizontal = 14.dp, vertical = 12.dp)
                                     .testTag("settings_format_${fmt.name}"),
                                 contentAlignment = Alignment.Center
                             ) {
@@ -591,6 +597,17 @@ fun SettingsScreen(
             }
         }
 
+        // Diagnostics & Error Log
+        item {
+            DiagnosticsCard(
+                openErrorCount = openErrorCount,
+                totalErrorCount = totalErrorCount,
+                nonFatalCaptureEnabled = diagnosticsNonFatalEnabled,
+                onNonFatalCaptureChange = onDiagnosticsNonFatalChange,
+                onOpenErrorLog = onOpenErrorLog
+            )
+        }
+
         // Hardware Codecs
         item {
             val probe = remember { CapabilityProber.probe() }
@@ -652,7 +669,7 @@ fun SettingsScreen(
                     .padding(vertical = 6.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Text(text = "Video to Audio Tool v2.0", style = StudioType.caption, color = c.labelSecondary)
+                Text(text = "Video to Audio Tool v${BuildConfig.VERSION_NAME}", style = StudioType.caption, color = c.labelSecondary)
                 Text(text = "Minimalist On-Device Audio Studio", style = StudioType.caption, color = c.labelTertiary)
             }
         }

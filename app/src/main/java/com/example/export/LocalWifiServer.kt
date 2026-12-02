@@ -44,16 +44,23 @@ class LocalWifiServer(private val context: Context) {
         return "127.0.0.1"
     }
 
+    private fun bindAvailableSocket(preferredPort: Int): ServerSocket {
+        for (candidate in preferredPort..(preferredPort + 10)) {
+            runCatching { return ServerSocket(candidate) }
+        }
+        return ServerSocket(0)
+    }
+
     fun start(record: AudioEntity, port: Int = 8080, onStarted: (String) -> Unit, onError: (String) -> Unit) {
         stop()
         currentServingRecord = record
 
         serverJob = scope.launch {
             try {
-                val server = ServerSocket(port)
+                val server = bindAvailableSocket(port)
                 serverSocket = server
                 val ip = getLocalIpAddress()
-                val shareUrl = "http://$ip:$port"
+                val shareUrl = "http://$ip:${server.localPort}"
 
                 withContext(Dispatchers.Main) {
                     onStarted(shareUrl)
@@ -77,7 +84,7 @@ class LocalWifiServer(private val context: Context) {
         }
     }
 
-    private fun handleClient(client: Socket, record: AudioEntity) {
+    private suspend fun handleClient(client: Socket, record: AudioEntity) {
         try {
             client.soTimeout = 15_000
             client.use { socket ->
@@ -88,9 +95,7 @@ class LocalWifiServer(private val context: Context) {
                 val file = File(record.filePath)
                 when {
                     requestLine.startsWith("GET /bundle.zip") -> {
-                        val zipFile = kotlinx.coroutines.runBlocking {
-                            ZipPackager.createBundleFile(context, record).getOrNull()
-                        }
+                        val zipFile = ZipPackager.createBundleFile(context, record).getOrNull()
                         if (zipFile != null && zipFile.exists()) {
                             serveFileDownload(output, zipFile, zipFile.name, "application/zip")
                         } else {

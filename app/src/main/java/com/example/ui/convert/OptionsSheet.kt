@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -169,7 +170,10 @@ fun OptionsSheet(
                     Text(text = "Conversion Options", style = StudioType.title, color = c.label)
                     Text(text = "Presets, format, sample rate & audio DSP", style = StudioType.footnote, color = c.labelSecondary)
                 }
-                IconButton(onClick = onDismiss) {
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.size(48.dp)
+                ) {
                     Icon(imageVector = Icons.Default.Close, contentDescription = "Close", tint = c.labelSecondary)
                 }
             }
@@ -185,12 +189,12 @@ fun OptionsSheet(
                             val active = p == preset
                             Box(
                                 modifier = Modifier
-                                    .heightIn(min = 38.dp)
+                                    .heightIn(min = 48.dp)
                                     .clip(Studio.pill)
                                     .background(if (active) c.accent else c.surfaceElevated)
                                     .border(0.75.dp, if (active) c.accent else c.separator, Studio.pill)
                                     .clickable { applyPreset(p) }
-                                    .padding(horizontal = 14.dp, vertical = 8.dp)
+                                    .padding(horizontal = 14.dp, vertical = 12.dp)
                                     .testTag("preset_${p.name}"),
                                 contentAlignment = Alignment.Center
                             ) {
@@ -219,12 +223,12 @@ fun OptionsSheet(
                             val isFallback = EngineRouter.isFallbackToM4a(fmt, caps)
                             Box(
                                 modifier = Modifier
-                                    .heightIn(min = 38.dp)
+                                    .heightIn(min = 48.dp)
                                     .clip(Studio.pill)
                                     .background(if (active) c.accent else c.surfaceElevated)
                                     .border(0.75.dp, if (active) c.accent else c.separator, Studio.pill)
                                     .clickable { format = fmt }
-                                    .padding(horizontal = 14.dp, vertical = 8.dp)
+                                    .padding(horizontal = 14.dp, vertical = 12.dp)
                                     .testTag("format_${fmt.name}"),
                                 contentAlignment = Alignment.Center
                             ) {
@@ -266,12 +270,12 @@ fun OptionsSheet(
                                 val active = br == bitrateKbps
                                 Box(
                                     modifier = Modifier
-                                        .heightIn(min = 36.dp)
+                                        .heightIn(min = 48.dp)
                                         .clip(Studio.pill)
                                         .background(if (active) c.accent else c.surfaceElevated)
                                         .border(0.75.dp, if (active) c.accent else c.separator, Studio.pill)
                                         .clickable { bitrateKbps = br }
-                                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Text(
@@ -302,12 +306,12 @@ fun OptionsSheet(
                             val active = rate == sampleRateHz
                             Box(
                                 modifier = Modifier
-                                    .heightIn(min = 36.dp)
+                                    .heightIn(min = 48.dp)
                                     .clip(Studio.pill)
                                     .background(if (active) c.accent else c.surfaceElevated)
                                     .border(0.75.dp, if (active) c.accent else c.separator, Studio.pill)
                                     .clickable { sampleRateHz = rate }
-                                    .padding(horizontal = 12.dp, vertical = 7.dp)
+                                    .padding(horizontal = 14.dp, vertical = 12.dp)
                                     .testTag("sample_rate_$rate"),
                                 contentAlignment = Alignment.Center
                             ) {
@@ -327,12 +331,12 @@ fun OptionsSheet(
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .heightIn(min = 42.dp)
+                                    .heightIn(min = 48.dp)
                                     .clip(Studio.pill)
                                     .background(if (active) c.accent else c.surfaceElevated)
                                     .border(0.75.dp, if (active) c.accent else c.separator, Studio.pill)
                                     .clickable { channels = ch }
-                                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
@@ -446,7 +450,7 @@ fun OptionsSheet(
                     ) {
                         Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
                             Text(text = "Speech Transcription", style = StudioType.body, color = c.label)
-                            Text(text = "Extract subtitles or attach SRT starter", style = StudioType.caption, color = c.labelSecondary)
+                            Text(text = "Extract subtitles or auto-transcribe with Gemini AI", style = StudioType.caption, color = c.labelSecondary)
                         }
                         StudioSwitch(
                             checked = transcribe,
@@ -461,7 +465,7 @@ fun OptionsSheet(
                     ) {
                         Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
                             Text(text = "Synced Lyrics Editor", style = StudioType.body, color = c.label)
-                            Text(text = "Attach tap-to-sync LRC starter", style = StudioType.caption, color = c.labelSecondary)
+                            Text(text = "Extract captions or auto-sync LRC via Gemini AI", style = StudioType.caption, color = c.labelSecondary)
                         }
                         StudioSwitch(
                             checked = lyrics,
