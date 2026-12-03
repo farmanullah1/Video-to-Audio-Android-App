@@ -62,4 +62,28 @@ object LrcCodec {
         }
         return result
     }
+
+    fun shiftLines(lines: List<LyricLine>, offsetMs: Long): List<LyricLine> {
+        if (offsetMs == 0L) return lines
+        return lines.map { line ->
+            val t = line.startMs
+            if (t == null) line else line.copy(startMs = (t + offsetMs).coerceAtLeast(0L))
+        }
+    }
+
+    fun mergeChunkLrcs(
+        chunks: List<Pair<Long, String>>,
+        title: String? = null,
+        artist: String? = null
+    ): String {
+        if (chunks.isEmpty()) return ""
+        val combined = chunks
+            .flatMap { (offsetMs, lrc) -> shiftLines(parse(lrc), offsetMs) }
+            .filter { it.text.isNotBlank() || it.startMs != null }
+        val timed = combined.filter { it.startMs != null }.sortedBy { it.startMs }
+        val untimed = combined.filter { it.startMs == null }
+        val finalLines = timed + untimed
+        if (finalLines.isEmpty()) return ""
+        return format(finalLines, title = title?.takeIf { it.isNotBlank() }, artist = artist?.takeIf { it.isNotBlank() }).trim()
+    }
 }

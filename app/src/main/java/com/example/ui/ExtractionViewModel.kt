@@ -228,6 +228,7 @@ data class StudioUiState(
     val trimPreviewStartMs: Long = 0L,
     val trimPreviewEndMs: Long = 0L,
     val aiBusyTrackId: Long? = null,
+    val aiQueuedTrackIds: Set<Long> = emptySet(),
     val aiStreamingTranscript: String? = null,
     val aiStatusMessage: String? = null,
     val aiErrorMessage: String? = null,
@@ -387,7 +388,7 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
             settingsRepository.equalizerState.collect { eq ->
                 _uiState.update { it.copy(equalizerState = eq) }
                 mediaPlayer?.let { player ->
-                    runCatching { AudioEqualizerHelper.attach(player, eq) }
+                    runCatching { AudioEqualizerHelper.attach(player, eq, _uiState.value.masteringCompress) }
                 }
             }
         }
@@ -427,14 +428,7 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
                 lastPlayedTrackId = trackId
                 val records = libraryRecords.value
                 if (records.isNotEmpty() && _uiState.value.currentlyPlayingRecord == null) {
-                    val lastTrack = records.firstOrNull { it.id == trackId } ?: records.firstOrNull()
-                    StudioWidgetProvider.updateWidgetState(
-                        context = getApplication(),
-                        title = lastTrack?.title,
-                        subtitle = lastTrack?.let { "${it.format.uppercase()} • ${it.artist}" },
-                        isPlaying = false,
-                        trackCount = records.size
-                    )
+                    updateIdleWidgetState(records)
                 }
             }
         }
@@ -766,6 +760,10 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
 
     fun setMasteringCompress(enabled: Boolean) {
         _uiState.update { it.copy(masteringCompress = enabled) }
+        val eq = _uiState.value.equalizerState
+        mediaPlayer?.let { player ->
+            runCatching { AudioEqualizerHelper.attach(player, eq, enabled) }
+        }
     }
 
     fun setMasteringVocalRemover(enabled: Boolean) {
@@ -1394,7 +1392,7 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
     fun updateEqualizerState(state: EqualizerState) {
         _uiState.update { it.copy(equalizerState = state) }
         mediaPlayer?.let { player ->
-            runCatching { AudioEqualizerHelper.attach(player, state) }
+            runCatching { AudioEqualizerHelper.attach(player, state, _uiState.value.masteringCompress) }
         }
         viewModelScope.launch {
             settingsRepository.setEqualizerState(state)
@@ -1834,6 +1832,13 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
     private fun enqueueBatchAiEnrichment(tasks: List<Triple<AudioEntity, Boolean, Boolean>>) {
         if (_uiState.value.aiBusyTrackId != null) return
         aiJob?.cancel()
+        val initialQueuedIds = tasks.map { it.first.id }.toSet()
+        _uiState.update {
+            it.copy(
+                aiQueuedTrackIds = initialQueuedIds,
+                aiStatusMessage = "Queued ${initialQueuedIds.size} track${if (initialQueuedIds.size == 1) "" else "s"} for Gemini AI..."
+            )
+        }
         aiJob = viewModelScope.launch {
             var completedAi = 0
             var lastError: String? = null
@@ -1843,6 +1848,7 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
                     _uiState.update {
                         it.copy(
                             aiBusyTrackId = rec.id,
+                            aiQueuedTrackIds = it.aiQueuedTrackIds - rec.id,
                             aiStreamingTranscript = "",
                             aiStatusMessage = "Transcribing \"${rec.title}\" with Gemini AI...",
                             aiErrorMessage = null
@@ -1877,6 +1883,7 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
                     _uiState.update {
                         it.copy(
                             aiBusyTrackId = rec.id,
+                            aiQueuedTrackIds = it.aiQueuedTrackIds - rec.id,
                             aiStreamingTranscript = null,
                             aiStatusMessage = "Syncing LRC lyrics for \"${rec.title}\" with Gemini AI...",
                             aiErrorMessage = null
@@ -1902,6 +1909,7 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
             _uiState.update {
                 it.copy(
                     aiBusyTrackId = null,
+                    aiQueuedTrackIds = emptySet(),
                     aiStreamingTranscript = null,
                     aiStatusMessage = null,
                     aiErrorMessage = lastError
@@ -2505,7 +2513,13 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
                 if (stateBefore.playbackSpeed != 1.0f || stateBefore.playbackPitch != 1.0f) {
                     applySpeedAndPitch(this, stateBefore.playbackSpeed, stateBefore.playbackPitch)
                 }
-                runCatching { AudioEqualizerHelper.attach(this, stateBefore.equalizerState) }
+                runCatching {
+                    AudioEqualizerHelper.attach(
+                        player = this,
+                        state = stateBefore.equalizerState,
+                        compressDynamics = stateBefore.masteringCompress
+                    )
+                }
                 spectrumFeed.attach(getApplication(), audioSessionId) { bands ->
                     _uiState.update { it.copy(spectrumBands = bands) }
                 }
@@ -2716,14 +2730,19 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
             )
         }
         AudioPlaybackService.stop(getApplication())
+        updateIdleWidgetState()
+        refreshDynamicArtworkAccent()
+    }
+
+    private fun updateIdleWidgetState(records: List<AudioEntity> = libraryRecords.value) {
+        val lastTrack = records.firstOrNull { it.id == lastPlayedTrackId } ?: records.firstOrNull()
         StudioWidgetProvider.updateWidgetState(
             context = getApplication(),
-            title = null,
-            subtitle = null,
+            title = lastTrack?.title,
+            subtitle = lastTrack?.let { "${it.format.uppercase()} • ${it.artist}" },
             isPlaying = false,
-            trackCount = libraryRecords.value.size
+            trackCount = records.size
         )
-        refreshDynamicArtworkAccent()
     }
 
     private fun syncPlaybackNotification() {
@@ -2731,13 +2750,7 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
         val record = state.currentlyPlayingRecord
         if (record == null) {
             AudioPlaybackService.stop(getApplication())
-            StudioWidgetProvider.updateWidgetState(
-                context = getApplication(),
-                title = null,
-                subtitle = null,
-                isPlaying = false,
-                trackCount = libraryRecords.value.size
-            )
+            updateIdleWidgetState()
             refreshDynamicArtworkAccent()
             return
         }
@@ -3855,7 +3868,12 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
         aiJob?.cancel()
         aiJob = null
         _uiState.update {
-            it.copy(aiBusyTrackId = null, aiStreamingTranscript = null, aiStatusMessage = null)
+            it.copy(
+                aiBusyTrackId = null,
+                aiQueuedTrackIds = emptySet(),
+                aiStreamingTranscript = null,
+                aiStatusMessage = null
+            )
         }
     }
 

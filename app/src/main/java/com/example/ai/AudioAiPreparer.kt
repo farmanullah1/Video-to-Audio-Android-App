@@ -1,7 +1,6 @@
 package com.example.ai
 
 import android.content.Context
-import android.media.AudioFormat
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaExtractor
@@ -21,54 +20,157 @@ data class PreparedAiAudio(
     val wasCompressedPreview: Boolean
 )
 
+data class PreparedAiChunk(
+    val bytes: ByteArray,
+    val mimeType: String,
+    val offsetMs: Long,
+    val durationMs: Long,
+    val chunkIndex: Int,
+    val totalChunks: Int,
+    val wasCompressedPreview: Boolean
+)
+
 object AudioAiPreparer {
     private const val MAX_INLINE_BYTES = 16 * 1024 * 1024 // Safely below Gemini 20 MB inline limit
-    private const val PREVIEW_TARGET_DURATION_US = 12 * 60 * 1_000_000L // Up to 12 minutes at 40 kbps ~ 3.6 MB
+    internal const val SINGLE_PASS_MAX_DURATION_MS = 12 * 60 * 1_000L // Up to 12 minutes in one pass
+    internal const val CHUNK_DURATION_MS = 10 * 60 * 1_000L // 10-minute segments for long audio (~3 MB @ 40 kbps)
+    private const val MAX_CHUNKS = 18 // Up to 3 hours of continuous audio
+    private val DIRECT_INLINE_FORMATS = setOf("m4a", "aac", "mp3", "wav", "ogg", "flac")
 
-    suspend fun prepare(context: Context, record: AudioEntity): Result<PreparedAiAudio> = withContext(Dispatchers.IO) {
-        runCatching {
-            val file = File(record.filePath)
-            if (!file.exists() || file.length() <= 0L) {
-                error("Audio file is missing on device.")
-            }
+    internal fun computeChunkWindows(
+        totalDurationMs: Long,
+        singlePassMaxMs: Long = SINGLE_PASS_MAX_DURATION_MS,
+        chunkDurationMs: Long = CHUNK_DURATION_MS,
+        maxChunks: Int = MAX_CHUNKS
+    ): List<Pair<Long, Long>> {
+        if (totalDurationMs <= 0L) return listOf(0L to singlePassMaxMs)
+        if (totalDurationMs <= singlePassMaxMs) return listOf(0L to totalDurationMs)
 
-            val directMime = when (record.format.lowercase()) {
-                "m4a", "aac" -> "audio/mp4"
-                "mp3" -> "audio/mpeg"
-                "wav" -> "audio/wav"
-                "ogg", "opus" -> "audio/ogg"
-                "flac" -> "audio/flac"
-                else -> "audio/mp4"
-            }
-
-            if (file.length() <= MAX_INLINE_BYTES && record.format.lowercase() in setOf("m4a", "aac", "mp3", "wav", "ogg", "flac")) {
-                return@runCatching PreparedAiAudio(
-                    bytes = file.readBytes(),
-                    mimeType = directMime,
-                    wasCompressedPreview = false
-                )
-            }
-
-            val prepDir = File(context.cacheDir, "ai_prep").apply { if (!exists()) mkdirs() }
-            val tempM4a = File(prepDir, "ai_clip_${System.currentTimeMillis()}.m4a")
-            try {
-                transcodeCompactAac(file, tempM4a)
-                val outBytes = tempM4a.readBytes()
-                if (outBytes.isEmpty() || outBytes.size > MAX_INLINE_BYTES) {
-                    error("Prepared audio preview exceeds inline size limit.")
-                }
-                PreparedAiAudio(
-                    bytes = outBytes,
-                    mimeType = "audio/mp4",
-                    wasCompressedPreview = true
-                )
-            } finally {
-                runCatching { tempM4a.delete() }
-            }
+        val windows = mutableListOf<Pair<Long, Long>>()
+        var startMs = 0L
+        while (startMs < totalDurationMs && windows.size < maxChunks) {
+            val nominalEnd = minOf(startMs + chunkDurationMs, totalDurationMs)
+            val remainingAfter = totalDurationMs - nominalEnd
+            // Fold tiny trailing tail (<= 15s) into current chunk to avoid an extra request
+            val endMs = if (remainingAfter in 1L..15_000L) totalDurationMs else nominalEnd
+            windows.add(startMs to endMs)
+            startMs = endMs
         }
+        return windows
     }
 
-    private fun transcodeCompactAac(source: File, outM4a: File) {
+    suspend fun prepare(context: Context, record: AudioEntity): Result<PreparedAiAudio> =
+        prepareChunks(context, record).map { chunks ->
+            val first = chunks.first()
+            PreparedAiAudio(
+                bytes = first.bytes,
+                mimeType = first.mimeType,
+                wasCompressedPreview = first.wasCompressedPreview || chunks.size > 1
+            )
+        }
+
+    suspend fun prepareChunks(context: Context, record: AudioEntity): Result<List<PreparedAiChunk>> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val file = File(record.filePath)
+                if (!file.exists() || file.length() <= 0L) {
+                    error("Audio file is missing on device.")
+                }
+
+                val formatLower = record.format.lowercase()
+                val directMime = when (formatLower) {
+                    "m4a", "aac" -> "audio/mp4"
+                    "mp3" -> "audio/mpeg"
+                    "wav" -> "audio/wav"
+                    "ogg", "opus" -> "audio/ogg"
+                    "flac" -> "audio/flac"
+                    else -> "audio/mp4"
+                }
+
+                val resolvedDurationMs = if (record.durationMs > 0L) {
+                    record.durationMs
+                } else {
+                    probeFileDurationMs(file)
+                }
+
+                if (resolvedDurationMs in 1L..SINGLE_PASS_MAX_DURATION_MS &&
+                    file.length() <= MAX_INLINE_BYTES &&
+                    formatLower in DIRECT_INLINE_FORMATS
+                ) {
+                    return@runCatching listOf(
+                        PreparedAiChunk(
+                            bytes = file.readBytes(),
+                            mimeType = directMime,
+                            offsetMs = 0L,
+                            durationMs = resolvedDurationMs,
+                            chunkIndex = 0,
+                            totalChunks = 1,
+                            wasCompressedPreview = false
+                        )
+                    )
+                }
+
+                val windows = computeChunkWindows(resolvedDurationMs)
+                val prepDir = File(context.cacheDir, "ai_prep").apply { if (!exists()) mkdirs() }
+                val chunks = mutableListOf<PreparedAiChunk>()
+
+                windows.forEachIndexed { idx, (startMs, endMs) ->
+                    val tempM4a = File(prepDir, "ai_chunk_${idx}_${System.currentTimeMillis()}.m4a")
+                    try {
+                        transcodeCompactAacWindow(
+                            source = file,
+                            outM4a = tempM4a,
+                            windowStartUs = startMs * 1000L,
+                            windowEndUs = endMs * 1000L
+                        )
+                        val outBytes = tempM4a.readBytes()
+                        if (outBytes.isEmpty() || outBytes.size > MAX_INLINE_BYTES) {
+                            error("Prepared audio segment ${idx + 1} exceeds inline size limit.")
+                        }
+                        chunks.add(
+                            PreparedAiChunk(
+                                bytes = outBytes,
+                                mimeType = "audio/mp4",
+                                offsetMs = startMs,
+                                durationMs = (endMs - startMs).coerceAtLeast(1000L),
+                                chunkIndex = idx,
+                                totalChunks = windows.size,
+                                wasCompressedPreview = true
+                            )
+                        )
+                    } finally {
+                        runCatching { tempM4a.delete() }
+                    }
+                }
+
+                if (chunks.isEmpty()) error("No audio segments could be prepared for AI analysis.")
+                chunks
+            }
+        }
+
+    private fun probeFileDurationMs(file: File): Long = runCatching {
+        val extractor = MediaExtractor()
+        try {
+            extractor.setDataSource(file.absolutePath)
+            for (i in 0 until extractor.trackCount) {
+                val fmt = extractor.getTrackFormat(i)
+                val mime = fmt.getString(MediaFormat.KEY_MIME) ?: continue
+                if (mime.startsWith("audio/") && fmt.containsKey(MediaFormat.KEY_DURATION)) {
+                    return@runCatching (fmt.getLong(MediaFormat.KEY_DURATION) / 1000L).coerceAtLeast(0L)
+                }
+            }
+            0L
+        } finally {
+            runCatching { extractor.release() }
+        }
+    }.getOrDefault(0L)
+
+    private fun transcodeCompactAacWindow(
+        source: File,
+        outM4a: File,
+        windowStartUs: Long,
+        windowEndUs: Long
+    ) {
         val extractor = MediaExtractor()
         var decoder: MediaCodec? = null
         var encoder: MediaCodec? = null
@@ -90,6 +192,9 @@ object AudioAiPreparer {
             }
             if (audioTrack < 0 || inputFormat == null) error("No audio track found in file.")
             extractor.selectTrack(audioTrack)
+            if (windowStartUs > 0L) {
+                extractor.seekTo(windowStartUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+            }
 
             val inMime = inputFormat.getString(MediaFormat.KEY_MIME) ?: error("Unknown audio MIME.")
             val srcSampleRate = if (inputFormat.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
@@ -116,7 +221,7 @@ object AudioAiPreparer {
                         val inBuf = decoder.getInputBuffer(inIdx)!!
                         val sampleSize = extractor.readSampleData(inBuf, 0)
                         val pts = extractor.sampleTime
-                        if (sampleSize < 0 || pts > PREVIEW_TARGET_DURATION_US) {
+                        if (sampleSize < 0 || (windowEndUs > 0L && pts > windowEndUs + 20_000L)) {
                             decoder.queueInputBuffer(inIdx, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
                             decInputDone = true
                         } else {
@@ -130,7 +235,9 @@ object AudioAiPreparer {
                     if ((decInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
                         decOutputDone = true
                     }
-                    if (decInfo.size > 0) {
+                    val withinWindow = (decInfo.presentationTimeUs + 15_000L >= windowStartUs) &&
+                        (windowEndUs <= 0L || decInfo.presentationTimeUs <= windowEndUs)
+                    if (decInfo.size > 0 && withinWindow) {
                         val outBuf = decoder.getOutputBuffer(outIdx)
                         if (outBuf != null) {
                             outBuf.position(decInfo.offset)

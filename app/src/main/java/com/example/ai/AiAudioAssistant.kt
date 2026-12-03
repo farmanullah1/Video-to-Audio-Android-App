@@ -6,6 +6,8 @@ import com.example.data.AudioEntity
 import com.example.diagnostics.ErrorLogManager
 import com.example.diagnostics.ErrorSeverity
 import com.example.dsp.ChapterMarker
+import com.example.text.LrcCodec
+import com.example.text.SrtCodec
 import com.google.firebase.Firebase
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.Schema
@@ -81,7 +83,7 @@ class AiAudioAssistant {
 
     fun transcribeSrtStream(context: Context, record: AudioEntity): Flow<AiStreamEvent> = flow {
         emit(AiStreamEvent.Preparing)
-        val prep = AudioAiPreparer.prepare(context, record).getOrElse { err ->
+        val chunks = AudioAiPreparer.prepareChunks(context, record).getOrElse { err ->
             ErrorLogManager.recordNonFatal(
                 tag = "ai_prepare",
                 throwable = err,
@@ -94,34 +96,57 @@ class AiAudioAssistant {
             return@flow
         }
 
-        val prompt = buildString {
-            appendLine("Listen carefully to the attached audio track titled \"${record.title}\" (duration ${record.durationMs} ms).")
-            appendLine("Produce an accurate, properly punctuated SubRip (.srt) transcript with sequential cue numbers and realistic timestamps in HH:MM:SS,mmm --> HH:MM:SS,mmm format.")
-            appendLine("If the audio is purely instrumental music with no spoken words, return a single concise SRT cue noting [Instrumental Music] and key musical shifts.")
-            appendLine("Output ONLY valid SRT cues without markdown fences or extra commentary.")
-        }
-
-        val accumulated = StringBuilder()
+        val usedCompressed = chunks.any { it.wasCompressedPreview } || chunks.size > 1
         try {
-            withTimeout(60_000L) {
-                streamModel.generateContentStream(
-                    content {
-                        inlineData(prep.bytes, prep.mimeType)
-                        text(prompt)
-                    }
-                ).collect { chunk ->
-                    val piece = chunk.text.orEmpty()
-                    if (piece.isNotEmpty()) {
-                        accumulated.append(piece)
-                        emit(AiStreamEvent.Streaming(cleanCodeFences(accumulated.toString())))
+            if (chunks.size == 1) {
+                val prep = chunks.first()
+                val prompt = buildSrtPrompt(record.title, prep)
+                val accumulated = StringBuilder()
+                withTimeout(60_000L) {
+                    streamModel.generateContentStream(
+                        content {
+                            inlineData(prep.bytes, prep.mimeType)
+                            text(prompt)
+                        }
+                    ).collect { chunk ->
+                        val piece = chunk.text.orEmpty()
+                        if (piece.isNotEmpty()) {
+                            accumulated.append(piece)
+                            emit(AiStreamEvent.Streaming(cleanCodeFences(accumulated.toString())))
+                        }
                     }
                 }
-            }
-            val finalSrt = cleanCodeFences(accumulated.toString()).trim()
-            if (finalSrt.isBlank()) {
-                emit(AiStreamEvent.Error("Gemini returned an empty transcript."))
+                val finalSrt = cleanCodeFences(accumulated.toString()).trim()
+                if (finalSrt.isBlank()) {
+                    emit(AiStreamEvent.Error("Gemini returned an empty transcript."))
+                } else {
+                    emit(AiStreamEvent.Completed(finalSrt, usedCompressed))
+                }
             } else {
-                emit(AiStreamEvent.Completed(finalSrt, prep.wasCompressedPreview))
+                val completedChunks = mutableListOf<Pair<Long, String>>()
+                for (prep in chunks) {
+                    val prompt = buildSrtPrompt(record.title, prep)
+                    val response = withTimeout(60_000L) {
+                        streamModel.generateContent(
+                            content {
+                                inlineData(prep.bytes, prep.mimeType)
+                                text(prompt)
+                            }
+                        )
+                    }
+                    val chunkSrt = cleanCodeFences(response.text.orEmpty()).trim()
+                    if (chunkSrt.isNotEmpty()) {
+                        completedChunks.add(prep.offsetMs to chunkSrt)
+                        val partialMerged = SrtCodec.mergeChunkSrts(completedChunks)
+                        emit(AiStreamEvent.Streaming(partialMerged.ifBlank { chunkSrt }))
+                    }
+                }
+                val mergedSrt = SrtCodec.mergeChunkSrts(completedChunks)
+                if (mergedSrt.isBlank()) {
+                    emit(AiStreamEvent.Error("Gemini returned an empty transcript."))
+                } else {
+                    emit(AiStreamEvent.Completed(mergedSrt, usedCompressed))
+                }
             }
         } catch (e: TimeoutCancellationException) {
             Log.e(TAG, "AI transcription timed out", e)
@@ -151,7 +176,7 @@ class AiAudioAssistant {
     }
 
     suspend fun generateSyncedLrc(context: Context, record: AudioEntity): Result<String> {
-        val prep = AudioAiPreparer.prepare(context, record).getOrElse { err ->
+        val chunks = AudioAiPreparer.prepareChunks(context, record).getOrElse { err ->
             ErrorLogManager.recordNonFatal(
                 tag = "ai_prepare",
                 throwable = err,
@@ -161,23 +186,46 @@ class AiAudioAssistant {
             )
             return Result.failure(err)
         }
-        val prompt = buildString {
-            appendLine("Listen to the attached audio track \"${record.title}\" (${record.durationMs} ms).")
-            appendLine("Generate time-synced lyrics or spoken-line captions in standard LRC format: [mm:ss.xx] Line text.")
-            appendLine("Keep lines concise for karaoke/follow-along display. Output ONLY valid LRC lines without markdown code fences.")
-        }
         return try {
-            val response = withTimeout(60_000L) {
-                streamModel.generateContent(
-                    content {
-                        inlineData(prep.bytes, prep.mimeType)
-                        text(prompt)
+            if (chunks.size == 1) {
+                val prep = chunks.first()
+                val prompt = buildLrcPrompt(record.title, prep)
+                val response = withTimeout(60_000L) {
+                    streamModel.generateContent(
+                        content {
+                            inlineData(prep.bytes, prep.mimeType)
+                            text(prompt)
+                        }
+                    )
+                }
+                val text = cleanCodeFences(response.text.orEmpty()).trim()
+                if (text.isBlank()) Result.failure(IllegalStateException("Gemini returned empty LRC lyrics."))
+                else Result.success(text)
+            } else {
+                val lrcChunks = mutableListOf<Pair<Long, String>>()
+                for (prep in chunks) {
+                    val prompt = buildLrcPrompt(record.title, prep)
+                    val response = withTimeout(60_000L) {
+                        streamModel.generateContent(
+                            content {
+                                inlineData(prep.bytes, prep.mimeType)
+                                text(prompt)
+                            }
+                        )
                     }
+                    val piece = cleanCodeFences(response.text.orEmpty()).trim()
+                    if (piece.isNotEmpty()) {
+                        lrcChunks.add(prep.offsetMs to piece)
+                    }
+                }
+                val merged = LrcCodec.mergeChunkLrcs(
+                    chunks = lrcChunks,
+                    title = record.title,
+                    artist = record.artist
                 )
+                if (merged.isBlank()) Result.failure(IllegalStateException("Gemini returned empty LRC lyrics."))
+                else Result.success(merged)
             }
-            val text = cleanCodeFences(response.text.orEmpty()).trim()
-            if (text.isBlank()) Result.failure(IllegalStateException("Gemini returned empty LRC lyrics."))
-            else Result.success(text)
         } catch (e: TimeoutCancellationException) {
             Log.e(TAG, "AI LRC generation timed out", e)
             ErrorLogManager.recordNonFatal(
@@ -205,7 +253,7 @@ class AiAudioAssistant {
     }
 
     suspend fun analyzeTrackInsights(context: Context, record: AudioEntity): Result<AiTrackInsights> {
-        val prep = AudioAiPreparer.prepare(context, record).getOrElse { err ->
+        val chunks = AudioAiPreparer.prepareChunks(context, record).getOrElse { err ->
             ErrorLogManager.recordNonFatal(
                 tag = "ai_prepare",
                 throwable = err,
@@ -215,79 +263,39 @@ class AiAudioAssistant {
             )
             return Result.failure(err)
         }
-        val durationMs = record.durationMs.coerceAtLeast(1000L)
-        val prompt = buildString {
-            appendLine("Analyze the attached audio file (current title: \"${record.title}\", artist: \"${record.artist}\", total duration: $durationMs ms).")
-            appendLine("Provide a crisp summary, clean metadata suggestions, up to 8 smart tags, and chronological chapters.")
-            appendLine("Every chapter startMs must be between 0 and $durationMs.")
-            if (record.transcriptText.isNotBlank()) {
-                appendLine("Reference transcript excerpt:\n${record.transcriptText.take(2500)}")
-            }
-        }
+        val totalDurationMs = record.durationMs.coerceAtLeast(1000L)
         return try {
-            val response = withTimeout(60_000L) {
-                structuredInsightsModel.generateContent(
-                    content {
-                        inlineData(prep.bytes, prep.mimeType)
-                        text(prompt)
+            val chunkInsights = mutableListOf<AiTrackInsights>()
+            for (prep in chunks) {
+                val segDurationMs = prep.durationMs.coerceAtLeast(1000L)
+                val prompt = buildString {
+                    appendLine("Analyze the attached audio file (current title: \"${record.title}\", artist: \"${record.artist}\", segment ${prep.chunkIndex + 1} of ${prep.totalChunks}, segment duration: $segDurationMs ms).")
+                    appendLine("Provide a crisp summary, clean metadata suggestions, up to 8 smart tags, and chronological chapters.")
+                    appendLine("Every chapter startMs must be between 0 and $segDurationMs relative to the start of this attached audio.")
+                    if (record.transcriptText.isNotBlank()) {
+                        appendLine("Reference transcript excerpt:\n${record.transcriptText.take(2500)}")
                     }
+                }
+                val response = withTimeout(60_000L) {
+                    structuredInsightsModel.generateContent(
+                        content {
+                            inlineData(prep.bytes, prep.mimeType)
+                            text(prompt)
+                        }
+                    )
+                }
+                val jsonRaw = response.text?.trim()
+                    ?: return Result.failure(IllegalStateException("Gemini returned an empty JSON response."))
+                val parsed = parseInsightsJson(
+                    jsonRaw = jsonRaw,
+                    fallbackRecord = record,
+                    segmentDurationMs = segDurationMs,
+                    offsetMs = prep.offsetMs
                 )
-            }
-            val jsonRaw = response.text?.trim()
-                ?: return Result.failure(IllegalStateException("Gemini returned an empty JSON response."))
-            val json = JSONObject(jsonRaw)
-            val summary = json.optString("summary", "").trim()
-            val suggestedTitle = json.optString("suggestedTitle", record.title).trim().ifEmpty { record.title }
-            val suggestedArtist = json.optString("suggestedArtist", record.artist).trim()
-            val suggestedGenre = json.optString("suggestedGenre", record.genre).trim().ifEmpty { record.genre }
-
-            val tagsArr = json.optJSONArray("smartTags")
-            val tags = buildList {
-                if (tagsArr != null) {
-                    for (i in 0 until tagsArr.length()) {
-                        val t = tagsArr.optString(i, "").trim().lowercase()
-                        if (t.isNotEmpty()) add(t)
-                    }
-                }
-            }.distinct().take(8)
-
-            val chaptersArr = json.optJSONArray("chapters")
-            val rawChapters = buildList {
-                if (chaptersArr != null) {
-                    for (i in 0 until chaptersArr.length()) {
-                        val obj = chaptersArr.optJSONObject(i) ?: continue
-                        val start = obj.optLong("startMs", 0L).coerceIn(0L, durationMs)
-                        val chTitle = obj.optString("title", "Chapter ${i + 1}").trim()
-                        val chSummary = obj.optString("summary", "").trim()
-                        add(Triple(start, chTitle, chSummary))
-                    }
-                }
-            }.sortedBy { it.first }
-
-            val chapters = rawChapters.mapIndexed { idx, (start, chTitle, _) ->
-                val end = if (idx < rawChapters.lastIndex) {
-                    rawChapters[idx + 1].first.coerceAtLeast(start + 500L).coerceAtMost(durationMs)
-                } else {
-                    durationMs
-                }
-                ChapterMarker(
-                    index = idx + 1,
-                    title = chTitle.ifEmpty { "Chapter ${idx + 1}" },
-                    startMs = start,
-                    endMs = end
-                )
+                chunkInsights.add(parsed)
             }
 
-            Result.success(
-                AiTrackInsights(
-                    summary = summary,
-                    suggestedTitle = suggestedTitle,
-                    suggestedArtist = suggestedArtist,
-                    suggestedGenre = suggestedGenre,
-                    smartTags = tags,
-                    chapters = chapters
-                )
-            )
+            Result.success(mergeInsightsChunks(chunkInsights, totalDurationMs, record))
         } catch (e: TimeoutCancellationException) {
             Log.e(TAG, "AI structured insights timed out", e)
             ErrorLogManager.recordNonFatal(
@@ -314,6 +322,88 @@ class AiAudioAssistant {
         }
     }
 
+    private fun buildSrtPrompt(title: String, prep: PreparedAiChunk): String = buildString {
+        if (prep.totalChunks > 1) {
+            appendLine("Listen carefully to segment ${prep.chunkIndex + 1} of ${prep.totalChunks} from audio track \"$title\" (segment duration ${prep.durationMs} ms).")
+            appendLine("Produce an accurate SubRip (.srt) transcript with timestamps starting from 00:00:00,000 relative to the beginning of THIS audio segment.")
+        } else {
+            appendLine("Listen carefully to the attached audio track titled \"$title\" (duration ${prep.durationMs} ms).")
+            appendLine("Produce an accurate, properly punctuated SubRip (.srt) transcript with sequential cue numbers and realistic timestamps in HH:MM:SS,mmm --> HH:MM:SS,mmm format.")
+        }
+        appendLine("If the audio is purely instrumental music with no spoken words, return a single concise SRT cue noting [Instrumental Music] and key musical shifts.")
+        appendLine("Output ONLY valid SRT cues without markdown fences or extra commentary.")
+    }
+
+    private fun buildLrcPrompt(title: String, prep: PreparedAiChunk): String = buildString {
+        if (prep.totalChunks > 1) {
+            appendLine("Listen to segment ${prep.chunkIndex + 1} of ${prep.totalChunks} from audio track \"$title\" (segment duration ${prep.durationMs} ms).")
+            appendLine("Generate time-synced lyrics or spoken-line captions in standard LRC format: [mm:ss.xx] Line text, with timestamps relative to the start of THIS segment starting at [00:00.00].")
+        } else {
+            appendLine("Listen to the attached audio track \"$title\" (${prep.durationMs} ms).")
+            appendLine("Generate time-synced lyrics or spoken-line captions in standard LRC format: [mm:ss.xx] Line text.")
+        }
+        appendLine("Keep lines concise for karaoke/follow-along display. Output ONLY valid LRC lines without markdown code fences.")
+    }
+
+    private fun parseInsightsJson(
+        jsonRaw: String,
+        fallbackRecord: AudioEntity,
+        segmentDurationMs: Long,
+        offsetMs: Long
+    ): AiTrackInsights {
+        val json = JSONObject(jsonRaw)
+        val summary = json.optString("summary", "").trim()
+        val suggestedTitle = json.optString("suggestedTitle", fallbackRecord.title).trim().ifEmpty { fallbackRecord.title }
+        val suggestedArtist = json.optString("suggestedArtist", fallbackRecord.artist).trim()
+        val suggestedGenre = json.optString("suggestedGenre", fallbackRecord.genre).trim().ifEmpty { fallbackRecord.genre }
+
+        val tagsArr = json.optJSONArray("smartTags")
+        val tags = buildList {
+            if (tagsArr != null) {
+                for (i in 0 until tagsArr.length()) {
+                    val t = tagsArr.optString(i, "").trim().lowercase()
+                    if (t.isNotEmpty()) add(t)
+                }
+            }
+        }.distinct().take(8)
+
+        val chaptersArr = json.optJSONArray("chapters")
+        val rawChapters = buildList {
+            if (chaptersArr != null) {
+                for (i in 0 until chaptersArr.length()) {
+                    val obj = chaptersArr.optJSONObject(i) ?: continue
+                    val start = offsetMs + obj.optLong("startMs", 0L).coerceIn(0L, segmentDurationMs)
+                    val chTitle = obj.optString("title", "Chapter ${i + 1}").trim()
+                    add(start to chTitle)
+                }
+            }
+        }.sortedBy { it.first }
+
+        val maxEnd = offsetMs + segmentDurationMs
+        val chapters = rawChapters.mapIndexed { idx, (start, chTitle) ->
+            val end = if (idx < rawChapters.lastIndex) {
+                rawChapters[idx + 1].first.coerceAtLeast(start + 500L).coerceAtMost(maxEnd)
+            } else {
+                maxEnd
+            }
+            ChapterMarker(
+                index = idx + 1,
+                title = chTitle.ifEmpty { "Chapter ${idx + 1}" },
+                startMs = start,
+                endMs = end
+            )
+        }
+
+        return AiTrackInsights(
+            summary = summary,
+            suggestedTitle = suggestedTitle,
+            suggestedArtist = suggestedArtist,
+            suggestedGenre = suggestedGenre,
+            smartTags = tags,
+            chapters = chapters
+        )
+    }
+
     private fun cleanCodeFences(raw: String): String {
         val trimmed = raw.trim()
         if (!trimmed.startsWith("```")) return trimmed
@@ -324,5 +414,81 @@ class AiAudioAssistant {
             .removePrefix("```")
             .removeSuffix("```")
             .trim()
+    }
+
+    companion object {
+        internal fun mergeInsightsChunks(
+            chunks: List<AiTrackInsights>,
+            totalDurationMs: Long,
+            fallbackRecord: AudioEntity
+        ): AiTrackInsights {
+            if (chunks.isEmpty()) {
+                return AiTrackInsights(
+                    summary = "",
+                    suggestedTitle = fallbackRecord.title,
+                    suggestedArtist = fallbackRecord.artist,
+                    suggestedGenre = fallbackRecord.genre,
+                    smartTags = emptyList(),
+                    chapters = emptyList()
+                )
+            }
+            if (chunks.size == 1) return chunks.first()
+
+            val mergedSummary = chunks
+                .map { it.summary.trim() }
+                .filter { it.isNotEmpty() }
+                .distinct()
+                .joinToString(" ")
+                .take(1200)
+
+            val title = chunks.firstOrNull {
+                it.suggestedTitle.isNotBlank() && it.suggestedTitle != fallbackRecord.title
+            }?.suggestedTitle ?: chunks.first().suggestedTitle.ifBlank { fallbackRecord.title }
+
+            val artist = chunks.firstOrNull {
+                it.suggestedArtist.isNotBlank() && it.suggestedArtist != fallbackRecord.artist
+            }?.suggestedArtist ?: chunks.first().suggestedArtist
+
+            val genre = chunks.firstOrNull {
+                it.suggestedGenre.isNotBlank() && !it.suggestedGenre.equals("General", ignoreCase = true)
+            }?.suggestedGenre ?: chunks.first().suggestedGenre.ifBlank { fallbackRecord.genre }
+
+            val tags = chunks.flatMap { it.smartTags }
+                .groupingBy { it }
+                .eachCount()
+                .entries
+                .sortedByDescending { it.value }
+                .map { it.key }
+                .take(8)
+
+            val clampedDuration = totalDurationMs.coerceAtLeast(1000L)
+            val rawChapters = chunks
+                .flatMap { it.chapters }
+                .sortedBy { it.startMs }
+                .distinctBy { it.startMs to it.title }
+
+            val mergedChapters = rawChapters.mapIndexed { idx, ch ->
+                val start = ch.startMs.coerceIn(0L, clampedDuration)
+                val end = if (idx < rawChapters.lastIndex) {
+                    rawChapters[idx + 1].startMs.coerceIn(start + 500L, clampedDuration)
+                } else {
+                    clampedDuration
+                }
+                ch.copy(
+                    index = idx + 1,
+                    startMs = start,
+                    endMs = end
+                )
+            }
+
+            return AiTrackInsights(
+                summary = mergedSummary,
+                suggestedTitle = title,
+                suggestedArtist = artist,
+                suggestedGenre = genre,
+                smartTags = tags,
+                chapters = mergedChapters
+            )
+        }
     }
 }

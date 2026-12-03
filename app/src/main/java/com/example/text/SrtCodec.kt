@@ -81,6 +81,36 @@ object SrtCodec {
         return result
     }
 
+    fun shiftSegments(segments: List<TranscriptSegment>, offsetMs: Long): List<TranscriptSegment> {
+        if (offsetMs == 0L) return segments
+        return segments.map { seg ->
+            val shiftedStart = (seg.startMs + offsetMs).coerceAtLeast(0L)
+            val shiftedEnd = (seg.endMs + offsetMs).coerceAtLeast(shiftedStart + 100L)
+            seg.copy(startMs = shiftedStart, endMs = shiftedEnd)
+        }
+    }
+
+    fun mergeChunkSrts(chunks: List<Pair<Long, String>>): String {
+        if (chunks.isEmpty()) return ""
+        val parsedChunks = chunks.map { (offsetMs, srt) ->
+            shiftSegments(parse(srt), offsetMs)
+        }
+        val allSegments = parsedChunks.flatten()
+        if (allSegments.isEmpty()) {
+            return chunks.joinToString("\n\n") { it.second.trim() }.trim()
+        }
+        val hasSpeech = allSegments.any { !it.text.equals("[Instrumental Music]", ignoreCase = true) }
+        val filtered = if (hasSpeech && chunks.size > 1) {
+            allSegments.filterNot { it.text.equals("[Instrumental Music]", ignoreCase = true) }
+        } else {
+            allSegments
+        }
+        val ordered = filtered
+            .sortedBy { it.startMs }
+            .mapIndexed { idx, seg -> seg.copy(id = idx + 1) }
+        return formatSrt(ordered).trim()
+    }
+
     private fun formatTimestampSrt(ms: Long): String {
         val hours = ms / 3600000
         val rem1 = ms % 3600000

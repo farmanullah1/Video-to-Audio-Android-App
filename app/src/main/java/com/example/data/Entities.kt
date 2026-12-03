@@ -122,15 +122,6 @@ data class PlaylistWithTracks(
         get() = tracks.sumOf { it.durationMs.coerceAtLeast(0L) }
 }
 
-@Entity(tableName = "naming_presets")
-data class NamingPresetEntity(
-    @PrimaryKey(autoGenerate = true)
-    val id: Long = 0,
-    val name: String,
-    val template: String,
-    val isDefault: Boolean = false
-)
-
 @Entity(
     tableName = "error_logs",
     indices = [

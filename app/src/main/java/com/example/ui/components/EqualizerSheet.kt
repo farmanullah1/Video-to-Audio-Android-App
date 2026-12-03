@@ -256,7 +256,7 @@ fun EqualizerSheet(
                         Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
                             Text(text = "Speech Vocal Enhancer", style = StudioType.body, color = c.label)
                             Text(
-                                text = "Reduces rumble & clarifies dialogue when baking FX / converting",
+                                text = "Reduces rumble & boosts speech presence live & when baking FX",
                                 style = StudioType.caption,
                                 color = c.labelSecondary
                             )

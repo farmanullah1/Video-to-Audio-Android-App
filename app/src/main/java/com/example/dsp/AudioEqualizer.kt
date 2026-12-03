@@ -2,7 +2,9 @@ package com.example.dsp
 
 import android.media.MediaPlayer
 import android.media.audiofx.BassBoost
+import android.media.audiofx.DynamicsProcessing
 import android.media.audiofx.Equalizer
+import android.os.Build
 
 data class EqualizerState(
     val isEnabled: Boolean = false,
@@ -23,10 +25,30 @@ object AudioEqualizerHelper {
         "Rock" to listOf(6, 3, -2, 2, 5)
     )
 
+    val supportsRealtimeDynamics: Boolean
+        get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+
     private var equalizer: Equalizer? = null
     private var bassBoost: BassBoost? = null
+    private var dynamicsProcessing: DynamicsProcessing? = null
 
-    fun attach(player: MediaPlayer, state: EqualizerState) {
+    internal fun computeEffectiveBandLevels(state: EqualizerState): List<Int> {
+        val base = List(5) { idx -> state.bandLevels.getOrElse(idx) { 0 }.coerceIn(-12, 12) }
+        if (!state.isEnabled || !state.vocalEnhancer) return base
+        return base.mapIndexed { idx, db ->
+            when (idx) {
+                0 -> (db - 2).coerceIn(-12, 12) // Reduce low-end rumble
+                3 -> (db + 3).coerceIn(-12, 12) // Boost 3.6 kHz speech presence
+                else -> db
+            }
+        }
+    }
+
+    fun attach(
+        player: MediaPlayer,
+        state: EqualizerState,
+        compressDynamics: Boolean = false
+    ) {
         release()
         try {
             val sessionId = player.audioSessionId
@@ -41,16 +63,70 @@ object AudioEqualizerHelper {
                         setStrength(state.bassBoostStrength.toShort())
                     }
                 }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && compressDynamics) {
+                    attachRealtimeDynamics(sessionId)
+                }
             }
         } catch (_: Exception) {}
+    }
+
+    private fun attachRealtimeDynamics(sessionId: Int) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return
+        try {
+            val config = DynamicsProcessing.Config.Builder(
+                DynamicsProcessing.VARIANT_FAVOR_FREQUENCY_RESOLUTION,
+                2,
+                false,
+                0,
+                true,
+                1,
+                false,
+                0,
+                true
+            ).build()
+
+            val mbcBand = DynamicsProcessing.MbcBand(
+                true,      // enabled
+                20_000f,   // cutoffFrequencyHz (full-band soft compressor)
+                15f,       // attackTimeMs
+                120f,      // releaseTimeMs
+                3.0f,      // ratio
+                -18f,      // thresholdDb
+                6f,        // kneeWidthDb
+                -70f,      // noiseGateThresholdDb
+                1.0f,      // expanderRatio
+                0f,        // preGainDb
+                2.5f       // postGainDb makeup
+            )
+            config.setMbcBandAllChannelsTo(0, mbcBand)
+
+            val limiter = DynamicsProcessing.Limiter(
+                true,   // inUse
+                true,   // enabled
+                0,      // linkGroup
+                2f,     // attackTimeMs
+                50f,    // releaseTimeMs
+                10f,    // ratio
+                -1.5f,  // thresholdDb
+                0f      // postGainDb
+            )
+            config.setLimiterAllChannelsTo(limiter)
+
+            dynamicsProcessing = DynamicsProcessing(0, sessionId, config).apply {
+                enabled = true
+            }
+        } catch (_: Exception) {
+            dynamicsProcessing = null
+        }
     }
 
     fun applyState(eq: Equalizer, state: EqualizerState) {
         try {
             eq.enabled = state.isEnabled
             val numBands = eq.numberOfBands.toInt().coerceAtMost(5)
+            val effectiveBands = computeEffectiveBandLevels(state)
             for (i in 0 until numBands) {
-                val db = state.bandLevels.getOrElse(i) { 0 }
+                val db = effectiveBands.getOrElse(i) { 0 }
                 // Equalizer uses millibels (mB), so 1 dB = 100 mB
                 val minMb = eq.bandLevelRange[0]
                 val maxMb = eq.bandLevelRange[1]
@@ -69,5 +145,11 @@ object AudioEqualizerHelper {
             bassBoost?.release()
         } catch (_: Exception) {}
         bassBoost = null
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            try {
+                dynamicsProcessing?.release()
+            } catch (_: Exception) {}
+        }
+        dynamicsProcessing = null
     }
 }

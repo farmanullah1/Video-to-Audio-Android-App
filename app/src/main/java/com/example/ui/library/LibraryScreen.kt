@@ -30,6 +30,7 @@ import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.Audiotrack
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.Clear
@@ -46,6 +47,7 @@ import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -137,6 +139,10 @@ fun LibraryScreen(
     onBatchShareZip: (Set<Long>) -> Unit = {},
     onBatchMerge: (Set<Long>) -> Unit = {},
     onBatchTagAndCollection: (ids: Set<Long>, collectionName: String, artist: String, album: String, genre: String) -> Unit = { _, _, _, _, _ -> },
+    aiBusyTrackId: Long? = null,
+    aiQueuedTrackIds: Set<Long> = emptySet(),
+    aiStatusMessage: String? = null,
+    onCancelAi: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val c = Studio.colors
@@ -601,6 +607,52 @@ fun LibraryScreen(
             }
         }
 
+        AnimatedVisibility(visible = aiBusyTrackId != null || aiQueuedTrackIds.isNotEmpty()) {
+            GroupedCard(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 12.dp)
+                    .testTag("library_ai_banner")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                        color = c.accent
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = aiStatusMessage?.takeIf { it.isNotBlank() } ?: "Gemini AI processing...",
+                            style = StudioType.subhead,
+                            color = c.label,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (aiQueuedTrackIds.isNotEmpty()) {
+                            Text(
+                                text = "${aiQueuedTrackIds.size} track${if (aiQueuedTrackIds.size == 1) "" else "s"} queued in background",
+                                style = StudioType.caption,
+                                color = c.labelSecondary
+                            )
+                        }
+                    }
+                    TextAction(
+                        text = "Cancel",
+                        onClick = onCancelAi,
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("library_ai_cancel_button")
+                    )
+                }
+            }
+        }
+
         Spacer(modifier = Modifier.height(12.dp))
 
         if (selectedFilter == LibraryFilter.PLAYLISTS && selectedFormatFilter == null && selectedCollectionFilter == null) {
@@ -908,6 +960,115 @@ fun LibraryScreen(
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis
                                                 )
+                                            }
+                                        }
+                                    }
+
+                                    val isAiBusy = record.id == aiBusyTrackId
+                                    val isAiQueued = !isAiBusy && (record.id in aiQueuedTrackIds)
+                                    val hasSrt = record.transcriptText.isNotBlank()
+                                    val hasLrc = record.lyricsText.isNotBlank()
+                                    val hasAiSummary = record.aiSummary.isNotBlank() || record.smartTagList.isNotEmpty()
+                                    if (isAiBusy || isAiQueued || hasSrt || hasLrc || hasAiSummary) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            if (isAiBusy) {
+                                                Row(
+                                                    modifier = Modifier
+                                                        .clip(RoundedCornerShape(6.dp))
+                                                        .background(c.accentSoft)
+                                                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                                                        .testTag("library_ai_busy_${record.id}"),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                ) {
+                                                    CircularProgressIndicator(
+                                                        modifier = Modifier.size(10.dp),
+                                                        strokeWidth = 1.5.dp,
+                                                        color = c.accent
+                                                    )
+                                                    Text(
+                                                        text = "Gemini AI...",
+                                                        style = StudioType.mono,
+                                                        fontSize = 10.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = c.accent
+                                                    )
+                                                }
+                                            } else if (isAiQueued) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .clip(RoundedCornerShape(6.dp))
+                                                        .background(c.surface)
+                                                        .border(0.75.dp, c.separator, RoundedCornerShape(6.dp))
+                                                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                                                        .testTag("library_ai_queued_${record.id}")
+                                                ) {
+                                                    Text(
+                                                        text = "AI Queued",
+                                                        style = StudioType.mono,
+                                                        fontSize = 10.sp,
+                                                        color = c.labelSecondary
+                                                    )
+                                                }
+                                            }
+                                            if (hasSrt) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .clip(RoundedCornerShape(6.dp))
+                                                        .background(c.success.copy(alpha = 0.14f))
+                                                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                                                ) {
+                                                    Text(
+                                                        text = "SRT",
+                                                        style = StudioType.mono,
+                                                        fontSize = 10.sp,
+                                                        fontWeight = FontWeight.Medium,
+                                                        color = c.success
+                                                    )
+                                                }
+                                            }
+                                            if (hasLrc) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .clip(RoundedCornerShape(6.dp))
+                                                        .background(c.success.copy(alpha = 0.14f))
+                                                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                                                ) {
+                                                    Text(
+                                                        text = "LRC",
+                                                        style = StudioType.mono,
+                                                        fontSize = 10.sp,
+                                                        fontWeight = FontWeight.Medium,
+                                                        color = c.success
+                                                    )
+                                                }
+                                            }
+                                            if (hasAiSummary) {
+                                                Row(
+                                                    modifier = Modifier
+                                                        .clip(RoundedCornerShape(6.dp))
+                                                        .background(c.accentSoft)
+                                                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Default.AutoAwesome,
+                                                        contentDescription = null,
+                                                        tint = c.accent,
+                                                        modifier = Modifier.size(10.dp)
+                                                    )
+                                                    Text(
+                                                        text = "AI",
+                                                        style = StudioType.mono,
+                                                        fontSize = 10.sp,
+                                                        fontWeight = FontWeight.Medium,
+                                                        color = c.accent
+                                                    )
+                                                }
                                             }
                                         }
                                     }

@@ -292,6 +292,133 @@ class AudioTaggerUnitTest {
         }
     }
 
+    @Test
+    fun writeMp4IlstTags_shiftsStcoAndCo64OffsetsWhenMoovPrecedesMdat() {
+        val m4aFile = File.createTempFile("tag_mp4_moov_first_", ".m4a")
+        try {
+            fun mp4Box(type: String, body: ByteArray): ByteArray {
+                val out = ByteArray(8 + body.size)
+                ByteBuffer.wrap(out, 0, 4).order(ByteOrder.BIG_ENDIAN).putInt(out.size)
+                System.arraycopy(type.toByteArray(Charsets.US_ASCII), 0, out, 4, 4)
+                System.arraycopy(body, 0, out, 8, body.size)
+                return out
+            }
+
+            fun buildSampleMp4(moovBeforeMdat: Boolean): Triple<ByteArray, Int, Int> {
+                val ftyp = mp4Box("ftyp", "M4A ".toByteArray(Charsets.US_ASCII) + ByteArray(8))
+                val mdatPayload = byteArrayOf(0xDE.toByte(), 0xAD.toByte(), 0xBE.toByte(), 0xEF.toByte(), 0x01, 0x02)
+                val mdat = mp4Box("mdat", mdatPayload)
+
+                fun buildMoov(chunkOffset: Int): ByteArray {
+                    val stcoBody = ByteBuffer.allocate(12).order(ByteOrder.BIG_ENDIAN).apply {
+                        putInt(0) // version/flags
+                        putInt(1) // entry count
+                        putInt(chunkOffset)
+                    }.array()
+                    val co64Body = ByteBuffer.allocate(16).order(ByteOrder.BIG_ENDIAN).apply {
+                        putInt(0) // version/flags
+                        putInt(1) // entry count
+                        putLong(chunkOffset.toLong())
+                    }.array()
+                    val stbl = mp4Box("stbl", mp4Box("stco", stcoBody) + mp4Box("co64", co64Body))
+                    val minf = mp4Box("minf", stbl)
+                    val mdia = mp4Box("mdia", minf)
+                    val trak = mp4Box("trak", mdia)
+                    val oldUdta = mp4Box("udta", ByteArray(4))
+                    return mp4Box("moov", trak + oldUdta)
+                }
+
+                return if (moovBeforeMdat) {
+                    val dummyMoov = buildMoov(0)
+                    val mdatDataOffset = ftyp.size + dummyMoov.size + 8
+                    val moov = buildMoov(mdatDataOffset)
+                    Triple(ftyp + moov + mdat, mdatDataOffset, (ftyp + moov + mdat).size)
+                } else {
+                    val mdatDataOffset = ftyp.size + 8
+                    val moov = buildMoov(mdatDataOffset)
+                    Triple(ftyp + mdat + moov, mdatDataOffset, (ftyp + mdat + moov).size)
+                }
+            }
+
+            val (initialBytes, initialMdatDataOffset, initialSize) = buildSampleMp4(moovBeforeMdat = true)
+            m4aFile.writeBytes(initialBytes)
+
+            val fakeCover = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte(), 0x11, 0x22)
+            assertTrue(
+                AudioTagger.writeTags(
+                    file = m4aFile,
+                    formatExt = "m4a",
+                    title = "MP4 Faststart Track",
+                    artist = "Studio Engineer",
+                    album = "Masters",
+                    genre = "Podcast",
+                    year = "2026",
+                    coverBytes = fakeCover
+                )
+            )
+
+            val updatedBytes = m4aFile.readBytes()
+            val delta = updatedBytes.size - initialSize
+            assertTrue(delta > 0)
+
+            val updatedText = String(updatedBytes, Charsets.ISO_8859_1)
+            assertTrue(updatedText.contains("MP4 Faststart Track"))
+            assertTrue(updatedText.contains("Studio Engineer"))
+
+            val stcoMarker = "stco".toByteArray(Charsets.US_ASCII)
+            val stcoIdx = updatedBytes.indices.first { i ->
+                i + 12 < updatedBytes.size &&
+                    updatedBytes[i] == stcoMarker[0] &&
+                    updatedBytes[i + 1] == stcoMarker[1] &&
+                    updatedBytes[i + 2] == stcoMarker[2] &&
+                    updatedBytes[i + 3] == stcoMarker[3]
+            }
+            val shiftedStcoOffset = ByteBuffer.wrap(updatedBytes, stcoIdx + 12, 4).order(ByteOrder.BIG_ENDIAN).int
+            assertEquals(initialMdatDataOffset + delta, shiftedStcoOffset)
+
+            val co64Marker = "co64".toByteArray(Charsets.US_ASCII)
+            val co64Idx = updatedBytes.indices.first { i ->
+                i + 16 < updatedBytes.size &&
+                    updatedBytes[i] == co64Marker[0] &&
+                    updatedBytes[i + 1] == co64Marker[1] &&
+                    updatedBytes[i + 2] == co64Marker[2] &&
+                    updatedBytes[i + 3] == co64Marker[3]
+            }
+            val shiftedCo64Offset = ByteBuffer.wrap(updatedBytes, co64Idx + 12, 8).order(ByteOrder.BIG_ENDIAN).long
+            assertEquals((initialMdatDataOffset + delta).toLong(), shiftedCo64Offset)
+
+            // Verify shifted offset still points directly at mdat sample payload
+            assertArrayEquals(
+                byteArrayOf(0xDE.toByte(), 0xAD.toByte(), 0xBE.toByte(), 0xEF.toByte(), 0x01, 0x02),
+                updatedBytes.copyOfRange(shiftedStcoOffset, shiftedStcoOffset + 6)
+            )
+
+            // Also verify mdat-before-moov leaves stco offset untouched
+            val (mdatFirstBytes, mdatFirstOffset, _) = buildSampleMp4(moovBeforeMdat = false)
+            m4aFile.writeBytes(mdatFirstBytes)
+            assertTrue(
+                AudioTagger.writeTags(
+                    file = m4aFile,
+                    formatExt = "m4a",
+                    title = "Tail Moov",
+                    artist = "Studio"
+                )
+            )
+            val mdatFirstUpdated = m4aFile.readBytes()
+            val stcoIdx2 = mdatFirstUpdated.indices.first { i ->
+                i + 12 < mdatFirstUpdated.size &&
+                    mdatFirstUpdated[i] == stcoMarker[0] &&
+                    mdatFirstUpdated[i + 1] == stcoMarker[1] &&
+                    mdatFirstUpdated[i + 2] == stcoMarker[2] &&
+                    mdatFirstUpdated[i + 3] == stcoMarker[3]
+            }
+            val unshiftedOffset = ByteBuffer.wrap(mdatFirstUpdated, stcoIdx2 + 12, 4).order(ByteOrder.BIG_ENDIAN).int
+            assertEquals(mdatFirstOffset, unshiftedOffset)
+        } finally {
+            m4aFile.delete()
+        }
+    }
+
     private fun buildTestOggPage(
         serialNo: Int,
         seqNo: Int,

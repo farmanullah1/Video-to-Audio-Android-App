@@ -693,6 +693,10 @@ fun StudioApp(
                                             onRemoveTrackFromPlaylist = { plId, trackId -> viewModel.removeTrackFromPlaylist(plId, trackId) },
                                             onMoveTrackInPlaylist = { plId, fromIdx, toIdx -> viewModel.moveTrackInPlaylist(plId, fromIdx, toIdx) },
                                             onPlayPlaylist = { pl -> viewModel.playPlaylist(pl) },
+                                            aiBusyTrackId = uiState.aiBusyTrackId,
+                                            aiQueuedTrackIds = uiState.aiQueuedTrackIds,
+                                            aiStatusMessage = uiState.aiStatusMessage,
+                                            onCancelAi = { viewModel.cancelAiJob() },
                                             modifier = Modifier.weight(0.45f)
                                         )
 
@@ -871,7 +875,11 @@ fun StudioApp(
                                         onAddTracksToPlaylist = { plId, ids -> viewModel.addTracksToPlaylist(plId, ids) },
                                         onRemoveTrackFromPlaylist = { plId, trackId -> viewModel.removeTrackFromPlaylist(plId, trackId) },
                                         onMoveTrackInPlaylist = { plId, fromIdx, toIdx -> viewModel.moveTrackInPlaylist(plId, fromIdx, toIdx) },
-                                        onPlayPlaylist = { pl -> viewModel.playPlaylist(pl) }
+                                        onPlayPlaylist = { pl -> viewModel.playPlaylist(pl) },
+                                        aiBusyTrackId = uiState.aiBusyTrackId,
+                                        aiQueuedTrackIds = uiState.aiQueuedTrackIds,
+                                        aiStatusMessage = uiState.aiStatusMessage,
+                                        onCancelAi = { viewModel.cancelAiJob() }
                                     )
                                 }
 

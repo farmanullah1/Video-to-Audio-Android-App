@@ -95,12 +95,19 @@ class AudioPlaybackService : Service() {
                 updateSessionMetadata(title, artist, album, albumArtUri, durationMs, positionMs, isPlaying, canPrev, canNext, playbackSpeed)
                 val notification = buildMediaNotification(title, artist, isPlaying, canPrev, canNext)
 
-                try {
-                    val fgsType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                        ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
-                    } else 0
-                    ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, fgsType)
-                } catch (_: Exception) {
+                if (isPlaying) {
+                    try {
+                        val fgsType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                            ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+                        } else 0
+                        ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, fgsType)
+                    } catch (_: Exception) {
+                        if (AudioExtractionService.canPostNotifications(this)) {
+                            runCatching { notificationManager.notify(NOTIFICATION_ID, notification) }
+                        }
+                    }
+                } else {
+                    runCatching { ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_DETACH) }
                     if (AudioExtractionService.canPostNotifications(this)) {
                         runCatching { notificationManager.notify(NOTIFICATION_ID, notification) }
                     }

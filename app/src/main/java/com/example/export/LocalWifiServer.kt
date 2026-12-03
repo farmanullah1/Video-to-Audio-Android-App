@@ -95,17 +95,16 @@ class LocalWifiServer(private val context: Context) {
                 val file = File(record.filePath)
                 when {
                     requestLine.startsWith("GET /bundle.zip") -> {
-                        val zipFile = ZipPackager.createBundleFile(context, record).getOrNull()
-                        if (zipFile != null && zipFile.exists()) {
-                            serveFileDownload(output, zipFile, zipFile.name, "application/zip")
-                        } else {
-                            serveFileDownload(
-                                output,
-                                file,
-                                record.outputFileName,
-                                com.example.engine.EngineRouter.mimeForExtension(record.format)
-                            )
-                        }
+                        val safeBundleName = record.title
+                            .replace(Regex("""[^\w.-]"""), "_")
+                            .ifBlank { "audio_bundle" } + "_bundle.zip"
+                        val header = "HTTP/1.1 200 OK\r\n" +
+                            "Content-Type: application/zip\r\n" +
+                            "Content-Disposition: attachment; filename=\"$safeBundleName\"\r\n" +
+                            "Connection: close\r\n\r\n"
+                        output.write(header.toByteArray(Charsets.US_ASCII))
+                        ZipPackager.writeBundleToStream(record, output)
+                        output.flush()
                     }
                     requestLine.startsWith("GET /download") -> {
                         serveFileDownload(
