@@ -4,14 +4,20 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Close
@@ -42,6 +48,7 @@ import com.example.ui.components.studioTextFieldColors
 import com.example.ui.theme.Studio
 import com.example.ui.theme.StudioType
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun DetailBookmarksSection(
     durationMs: Long,
@@ -60,19 +67,21 @@ internal fun DetailBookmarksSection(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Row(
+        FlowRow(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Text(
                 text = if (bookmarks.isEmpty()) "BOOKMARKS" else "BOOKMARKS (${bookmarks.size})",
                 style = StudioType.sectionLabel,
-                color = c.labelSecondary
+                color = c.labelSecondary,
+                modifier = Modifier.align(Alignment.CenterVertically)
             )
-            Row(
+            FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.align(Alignment.CenterVertically)
             ) {
                 Row(
                     modifier = Modifier
@@ -100,7 +109,8 @@ internal fun DetailBookmarksSection(
                         text = "Note",
                         style = StudioType.caption,
                         color = c.label,
-                        fontWeight = FontWeight.Medium
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1
                     )
                 }
                 Row(
@@ -125,10 +135,12 @@ internal fun DetailBookmarksSection(
                         modifier = Modifier.size(15.dp)
                     )
                     Text(
-                        text = "+ Pin @ ${AudioRepository.formatDuration(currentPositionMs)}",
+                        text = "Pin @ ${AudioRepository.formatDuration(currentPositionMs)}",
                         style = StudioType.caption,
                         color = c.accent,
-                        fontWeight = FontWeight.SemiBold
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -203,6 +215,7 @@ internal fun DetailBookmarksSection(
         AlertDialog(
             onDismissRequest = { showBookmarkNoteDialog = false },
             containerColor = c.surfaceElevated,
+            shape = Studio.cardShape,
             title = {
                 Text(
                     text = "Pin Bookmark @ ${AudioRepository.formatDuration(currentPositionMs)}",
@@ -211,17 +224,24 @@ internal fun DetailBookmarksSection(
                 )
             },
             text = {
-                OutlinedTextField(
-                    value = bookmarkNoteInput,
-                    onValueChange = { if (it.length <= 40) bookmarkNoteInput = it },
-                    label = { Text("Optional Note") },
-                    placeholder = { Text("e.g. Intro hook, Key quote") },
-                    singleLine = true,
-                    colors = studioTextFieldColors(),
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .testTag("bookmark_note_input")
-                )
+                        .verticalScroll(rememberScrollState())
+                        .imePadding()
+                ) {
+                    OutlinedTextField(
+                        value = bookmarkNoteInput,
+                        onValueChange = { if (it.length <= 40) bookmarkNoteInput = it },
+                        label = { Text("Optional Note") },
+                        placeholder = { Text("e.g. Intro hook, Key quote") },
+                        singleLine = true,
+                        colors = studioTextFieldColors(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("bookmark_note_input")
+                    )
+                }
             },
             confirmButton = {
                 TextButton(
@@ -230,13 +250,18 @@ internal fun DetailBookmarksSection(
                         onAddBookmark(bookmarkNoteInput.trim())
                         showBookmarkNoteDialog = false
                     },
-                    modifier = Modifier.testTag("confirm_bookmark_note_button")
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("confirm_bookmark_note_button")
                 ) {
                     Text("Pin Bookmark", color = c.accent)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showBookmarkNoteDialog = false }) {
+                TextButton(
+                    onClick = { showBookmarkNoteDialog = false },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
                     Text("Cancel", color = c.labelSecondary)
                 }
             }

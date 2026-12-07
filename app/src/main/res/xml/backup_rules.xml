@@ -2,6 +2,4 @@
 <full-backup-content>
     <include domain="database" path="video_to_audio_db" />
     <include domain="file" path="datastore/studio_settings.preferences_pb" />
-    <exclude domain="file" path="cover_art/" />
-    <exclude domain="file" path="audiograms/" />
 </full-backup-content>

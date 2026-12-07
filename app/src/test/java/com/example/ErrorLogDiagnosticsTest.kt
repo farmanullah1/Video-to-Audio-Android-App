@@ -99,6 +99,9 @@ class ErrorLogDiagnosticsTest {
         assertEquals("[REDACTED]", parsed.getString("filePath"))
         assertEquals("m4a", parsed.getString("format"))
         assertEquals("192", parsed.getString("bitrate_kbps"))
+
+        assertEquals("Error: fa", PrivacyRedactor.redactText("Error: failed", maxLength = 9))
+        assertEquals("", PrivacyRedactor.redactText("Error: failed", maxLength = 0))
     }
 
     @Test

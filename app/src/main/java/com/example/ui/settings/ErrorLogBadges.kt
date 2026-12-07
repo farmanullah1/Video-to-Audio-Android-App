@@ -11,8 +11,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Share
@@ -34,6 +37,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.diagnostics.ErrorCause
 import com.example.diagnostics.ErrorExportFormat
@@ -75,7 +80,7 @@ fun causeColor(cause: ErrorCause): Color {
         ErrorCause.APP -> c.accent
         ErrorCause.DEVICE -> c.warning
         ErrorCause.NETWORK -> c.labelSecondary
-        ErrorCause.THIRD_PARTY_SERVICE -> Color(0xFF9333EA)
+        ErrorCause.THIRD_PARTY_SERVICE -> c.thirdParty
         ErrorCause.UNKNOWN -> c.labelTertiary
     }
 }
@@ -124,12 +129,18 @@ fun ErrorExportDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        shape = Studio.cardShape,
         containerColor = c.surfaceElevated,
         title = {
             Text(text = title, style = StudioType.title, color = c.label)
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier
+                    .verticalScroll(rememberScrollState())
+                    .imePadding(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 Text(
                     text = "Sensitive tokens, emails, IPs, and media file paths remain redacted in every export format.",
                     style = StudioType.caption,
@@ -166,7 +177,10 @@ fun ErrorExportDialog(
                                     text = label,
                                     style = StudioType.caption,
                                     fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-                                    color = if (active) Color.White else c.label
+                                    color = if (active) Color.White else c.label,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    textAlign = TextAlign.Center
                                 )
                             }
                         }
@@ -227,7 +241,10 @@ fun ErrorExportDialog(
         },
         confirmButton = {},
         dismissButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.heightIn(min = 48.dp)
+            ) {
                 Text("Cancel", color = c.labelSecondary)
             }
         }

@@ -11,6 +11,7 @@ import android.media.MediaMuxer
 import android.media.MediaRecorder
 import com.example.domain.OutputFormat
 import com.example.extractor.WavWriter
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -150,6 +151,8 @@ class AudioRecorderController {
                         break
                     }
                 }
+            } catch (ce: CancellationException) {
+                throw ce
             } catch (e: Exception) {
                 withContext(Dispatchers.Main) {
                     onError(e.localizedMessage ?: "Recording interrupted.")
@@ -298,12 +301,14 @@ class AudioRecorderController {
             setInteger(MediaFormat.KEY_BIT_RATE, bitrateBps)
             setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 32 * 1024)
         }
-        val encoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
-        val muxer = MediaMuxer(outFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+        var encoder: MediaCodec? = null
+        var muxer: MediaMuxer? = null
         var muxerStarted = false
         var trackIndex = -1
 
         try {
+            encoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
+            muxer = MediaMuxer(outFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
             encoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
             encoder.start()
 
@@ -312,30 +317,42 @@ class AudioRecorderController {
             var framesEncoded = 0L
             var inputDone = false
             var outputDone = false
+            var postEosSpins = 0
 
             FileInputStream(pcmFile).use { fis ->
-                while (!outputDone) {
+                while (!outputDone && postEosSpins < 300) {
                     if (!inputDone) {
                         val inIdx = encoder.dequeueInputBuffer(5000L)
                         if (inIdx >= 0) {
-                            val inBuf = encoder.getInputBuffer(inIdx)!!
-                            inBuf.clear()
-                            val toRead = minOf(chunk.size, inBuf.capacity())
-                            val read = fis.read(chunk, 0, toRead)
-                            if (read <= 0) {
+                            val inBuf = encoder.getInputBuffer(inIdx)
+                            if (inBuf == null) {
                                 val ptsUs = (framesEncoded * 1_000_000L) / sampleRate
                                 encoder.queueInputBuffer(inIdx, 0, 0, ptsUs, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
                                 inputDone = true
                             } else {
-                                inBuf.put(chunk, 0, read)
-                                val ptsUs = (framesEncoded * 1_000_000L) / sampleRate
-                                encoder.queueInputBuffer(inIdx, 0, read, ptsUs, 0)
-                                framesEncoded += (read / (channels * 2))
+                                inBuf.clear()
+                                val frameBytes = (channels * 2).coerceAtLeast(2)
+                                val rawMax = minOf(chunk.size, inBuf.capacity())
+                                val toRead = ((rawMax / frameBytes) * frameBytes).coerceAtLeast(frameBytes)
+                                val read = fis.read(chunk, 0, toRead)
+                                if (read <= 0) {
+                                    val ptsUs = (framesEncoded * 1_000_000L) / sampleRate
+                                    encoder.queueInputBuffer(inIdx, 0, 0, ptsUs, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                                    inputDone = true
+                                } else {
+                                    inBuf.put(chunk, 0, read)
+                                    val ptsUs = (framesEncoded * 1_000_000L) / sampleRate
+                                    encoder.queueInputBuffer(inIdx, 0, read, ptsUs, 0)
+                                    framesEncoded += (read / (channels * 2))
+                                }
                             }
                         }
                     }
 
                     var outIdx = encoder.dequeueOutputBuffer(info, 5000L)
+                    if (inputDone && outIdx == MediaCodec.INFO_TRY_AGAIN_LATER) {
+                        postEosSpins++
+                    }
                     while (outIdx >= 0 || outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                         if (outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                             if (!muxerStarted) {
@@ -363,10 +380,10 @@ class AudioRecorderController {
                 }
             }
         } finally {
-            runCatching { encoder.stop() }
-            runCatching { encoder.release() }
-            runCatching { if (muxerStarted) muxer.stop() }
-            runCatching { muxer.release() }
+            runCatching { encoder?.stop() }
+            runCatching { encoder?.release() }
+            runCatching { if (muxerStarted) muxer?.stop() }
+            runCatching { muxer?.release() }
         }
     }
 }

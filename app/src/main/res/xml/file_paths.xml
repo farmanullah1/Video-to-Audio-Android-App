@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths xmlns:android="http://schemas.android.com/apk/res/android">
     <files-path name="audio_records" path="audio/" />
+    <files-path name="covers_internal" path="covers/" />
     <cache-path name="audio_cache" path="audio/" />
     <cache-path name="sample_videos" path="samples/" />
     <cache-path name="zip_bundles" path="bundles/" />

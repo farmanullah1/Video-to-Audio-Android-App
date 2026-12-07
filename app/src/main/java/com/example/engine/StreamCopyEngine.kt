@@ -101,11 +101,11 @@ class StreamCopyEngine : AudioEngine {
 
             emit(EngineEvent.Stage("Copying audio frames"))
 
-            val maxBufferSize = if (trackFormat.containsKey(MediaFormat.KEY_MAX_INPUT_SIZE)) {
+            val maxBufferSize = (if (trackFormat.containsKey(MediaFormat.KEY_MAX_INPUT_SIZE)) {
                 trackFormat.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE)
             } else {
                 256 * 1024
-            }
+            }).coerceIn(64 * 1024, 4 * 1024 * 1024)
             val buffer = ByteBuffer.allocate(maxBufferSize)
             val bufferInfo = MediaCodec.BufferInfo()
 
@@ -122,7 +122,7 @@ class StreamCopyEngine : AudioEngine {
                     bufferInfo.offset = 0
                     bufferInfo.size = sampleSize
                     bufferInfo.presentationTimeUs = (sampleTime - startUs).coerceAtLeast(0L)
-                    bufferInfo.flags = extractor.sampleFlags
+                    bufferInfo.flags = mapExtractorFlagsToCodecFlags(extractor.sampleFlags)
                     muxer.writeSampleData(muxerTrackIndex, buffer, bufferInfo)
 
                     val progress = ((sampleTime - startUs).toFloat() / rangeUs.toFloat()).coerceIn(0f, 0.98f)
@@ -205,19 +205,29 @@ class StreamCopyEngine : AudioEngine {
                 var localPeak = 0f
                 var decodedFrames = 0
                 var inputDone = false
-                while (decodedFrames < 2) {
+                var loopIterations = 0
+                while (decodedFrames < 2 && loopIterations++ < 150) {
                     if (!inputDone) {
                         val inIdx = codec.dequeueInputBuffer(5_000L)
                         if (inIdx >= 0) {
                             val inBuf = codec.getInputBuffer(inIdx)
-                            if (inBuf != null) {
+                            if (inBuf == null) {
+                                codec.queueInputBuffer(inIdx, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                                inputDone = true
+                            } else {
                                 inBuf.clear()
                                 val size = extractor.readSampleData(inBuf, 0)
                                 if (size < 0) {
                                     codec.queueInputBuffer(inIdx, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
                                     inputDone = true
                                 } else {
-                                    codec.queueInputBuffer(inIdx, 0, size, extractor.sampleTime, extractor.sampleFlags)
+                                    codec.queueInputBuffer(
+                                        inIdx,
+                                        0,
+                                        size,
+                                        extractor.sampleTime,
+                                        mapExtractorFlagsToCodecFlags(extractor.sampleFlags)
+                                    )
                                     extractor.advance()
                                 }
                             }
@@ -260,5 +270,18 @@ class StreamCopyEngine : AudioEngine {
             try { codec?.release() } catch (_: Exception) {}
             try { extractor.release() } catch (_: Exception) {}
         }
+    }
+
+    private fun mapExtractorFlagsToCodecFlags(sampleFlags: Int): Int {
+        var flags = 0
+        if ((sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC) != 0) {
+            flags = flags or MediaCodec.BUFFER_FLAG_KEY_FRAME
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            (sampleFlags and MediaExtractor.SAMPLE_FLAG_PARTIAL_FRAME) != 0
+        ) {
+            flags = flags or MediaCodec.BUFFER_FLAG_PARTIAL_FRAME
+        }
+        return flags
     }
 }

@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -56,8 +58,10 @@ import com.example.ui.components.AlbumCoverArt
 import com.example.ui.components.GroupedCard
 import com.example.ui.components.Hairline
 import com.example.ui.components.PrimaryButton
+import com.example.ui.components.SheetDragHandle
 import com.example.ui.components.StudioSwitch
 import com.example.ui.components.studioTextFieldColors
+import com.example.ui.theme.LocalReduceTransparency
 import com.example.ui.theme.Studio
 import com.example.ui.theme.StudioType
 
@@ -160,23 +164,16 @@ fun MergeSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = c.surfaceElevated,
+        containerColor = if (LocalReduceTransparency.current) c.surfaceElevated else c.glassHighlight,
         shape = Studio.sheetShape,
-        dragHandle = {
-            Box(
-                modifier = Modifier
-                    .padding(vertical = 10.dp)
-                    .width(36.dp)
-                    .height(4.dp)
-                    .clip(CircleShape)
-                    .background(c.separator)
-            )
-        }
+        dragHandle = { SheetDragHandle() }
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
+                .navigationBarsPadding()
+                .imePadding()
                 .padding(horizontal = Studio.screenPadding)
                 .padding(bottom = 36.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
@@ -241,7 +238,7 @@ fun MergeSheet(
                                 size = 34.dp,
                                 cornerRadius = 8.dp
                             )
-                            Column(modifier = Modifier.weight(1f)) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 4.dp)) {
                                 Text(
                                     text = item.title,
                                     style = StudioType.subhead,
@@ -255,7 +252,11 @@ fun MergeSheet(
                                     color = c.labelSecondary
                                 )
                             }
-                            IconButton(onClick = { moveItem(idx, idx - 1) }, enabled = idx > 0) {
+                            IconButton(
+                                onClick = { moveItem(idx, idx - 1) },
+                                enabled = idx > 0,
+                                modifier = Modifier.size(48.dp)
+                            ) {
                                 Icon(
                                     imageVector = Icons.Default.ArrowUpward,
                                     contentDescription = "Move Up",
@@ -263,7 +264,11 @@ fun MergeSheet(
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
-                            IconButton(onClick = { moveItem(idx, idx + 1) }, enabled = idx < orderedItems.lastIndex) {
+                            IconButton(
+                                onClick = { moveItem(idx, idx + 1) },
+                                enabled = idx < orderedItems.lastIndex,
+                                modifier = Modifier.size(48.dp)
+                            ) {
                                 Icon(
                                     imageVector = Icons.Default.ArrowDownward,
                                     contentDescription = "Move Down",
@@ -273,7 +278,8 @@ fun MergeSheet(
                             }
                             if (orderedItems.size > 2) {
                                 IconButton(
-                                    onClick = { orderedItems = orderedItems.filterNot { it.key == item.key } }
+                                    onClick = { orderedItems = orderedItems.filterNot { it.key == item.key } },
+                                    modifier = Modifier.size(48.dp)
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.Close,

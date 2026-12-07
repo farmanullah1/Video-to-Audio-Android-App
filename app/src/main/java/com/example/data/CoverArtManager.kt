@@ -61,9 +61,8 @@ object CoverArtManager {
         recordId: Long
     ): String? = withContext(Dispatchers.IO) {
         try {
-            val decoded = context.contentResolver.openInputStream(pickedUri)?.use { stream ->
-                BitmapFactory.decodeStream(stream)
-            } ?: return@withContext null
+            val decoded = decodeSampledFromUri(context, pickedUri, MAX_DIM_PX)
+                ?: return@withContext null
 
             val scaled = scaleBitmap(decoded)
             if (scaled !== decoded) decoded.recycle()
@@ -82,7 +81,9 @@ object CoverArtManager {
 
     fun deleteCoverIfInternal(context: Context, uriString: String?) {
         if (uriString.isNullOrBlank()) return
-        sessionBitmapCache.remove(uriString)
+        sessionBitmapCache.snapshot().keys
+            .filter { it == uriString || it.startsWith("${uriString}_") }
+            .forEach { sessionBitmapCache.remove(it) }
         try {
             val uri = Uri.parse(uriString)
             if (uri.scheme == "file") {
@@ -96,33 +97,94 @@ object CoverArtManager {
         } catch (_: Exception) {}
     }
 
-    fun loadBitmapForSession(context: Context, uriString: String?): Bitmap? {
+    fun loadBitmapForSession(context: Context, uriString: String?, maxDimPx: Int = MAX_DIM_PX): Bitmap? {
         if (uriString.isNullOrBlank()) return null
-        sessionBitmapCache.get(uriString)?.let { cached ->
+        val cacheKey = "${uriString}_$maxDimPx"
+        sessionBitmapCache.get(cacheKey)?.let { cached ->
             if (!cached.isRecycled) return cached
-            sessionBitmapCache.remove(uriString)
+            sessionBitmapCache.remove(cacheKey)
         }
         return try {
             val uri = Uri.parse(uriString)
-            val decoded = if (uri.scheme == "file") {
-                val path = uri.path ?: return null
-                BitmapFactory.decodeFile(path)
-            } else {
-                context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
-            }
+            val decoded = decodeSampledFromUri(context, uri, maxDimPx)
             if (decoded != null) {
-                sessionBitmapCache.put(uriString, decoded)
+                val scaled = scaleBitmap(decoded, maxDimPx)
+                if (scaled !== decoded) decoded.recycle()
+                sessionBitmapCache.put(cacheKey, scaled)
+                scaled
+            } else {
+                null
             }
-            decoded
         } catch (_: Exception) {
             null
         }
     }
 
-    private fun scaleBitmap(source: Bitmap): Bitmap {
+    fun getCachedBitmap(uriString: String?, maxDimPx: Int = MAX_DIM_PX): Bitmap? {
+        if (uriString.isNullOrBlank()) return null
+        val cached = sessionBitmapCache.get("${uriString}_$maxDimPx") ?: return null
+        return if (!cached.isRecycled) cached else null
+    }
+
+    fun decodeSampledResource(context: Context, resId: Int, maxDimPx: Int = 256): Bitmap? {
+        val key = "res_${resId}_$maxDimPx"
+        sessionBitmapCache.get(key)?.let { cached ->
+            if (!cached.isRecycled) return cached
+            sessionBitmapCache.remove(key)
+        }
+        return runCatching {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeResource(context.resources, resId, bounds)
+            val sampleSize = calculateInSampleSize(bounds.outWidth, bounds.outHeight, maxDimPx, maxDimPx)
+            val opts = BitmapFactory.Options().apply {
+                inSampleSize = sampleSize
+                inPreferredConfig = Bitmap.Config.RGB_565
+            }
+            val raw = BitmapFactory.decodeResource(context.resources, resId, opts) ?: return null
+            val scaled = scaleBitmap(raw, maxDimPx)
+            if (scaled !== raw) raw.recycle()
+            sessionBitmapCache.put(key, scaled)
+            scaled
+        }.getOrNull()
+    }
+
+    private fun decodeSampledFromUri(context: Context, uri: Uri, maxDimPx: Int): Bitmap? {
+        return if (uri.scheme == "file") {
+            val path = uri.path ?: return null
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(path, bounds)
+            val sampleSize = calculateInSampleSize(bounds.outWidth, bounds.outHeight, maxDimPx, maxDimPx)
+            val opts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+            BitmapFactory.decodeFile(path, opts)
+        } else {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            context.contentResolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, bounds)
+            }
+            val sampleSize = calculateInSampleSize(bounds.outWidth, bounds.outHeight, maxDimPx, maxDimPx)
+            val opts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+            context.contentResolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, opts)
+            }
+        }
+    }
+
+    private fun calculateInSampleSize(rawWidth: Int, rawHeight: Int, reqWidth: Int, reqHeight: Int): Int {
+        var inSampleSize = 1
+        if (rawHeight > reqHeight || rawWidth > reqWidth) {
+            val halfHeight = rawHeight / 2
+            val halfWidth = rawWidth / 2
+            while ((halfHeight / inSampleSize) >= reqHeight && (halfWidth / inSampleSize) >= reqWidth) {
+                inSampleSize *= 2
+            }
+        }
+        return inSampleSize.coerceAtLeast(1)
+    }
+
+    private fun scaleBitmap(source: Bitmap, maxDimPx: Int = MAX_DIM_PX): Bitmap {
         val longest = max(source.width, source.height)
-        if (longest <= MAX_DIM_PX || longest <= 0) return source
-        val ratio = MAX_DIM_PX.toFloat() / longest.toFloat()
+        if (longest <= maxDimPx || longest <= 0) return source
+        val ratio = maxDimPx.toFloat() / longest.toFloat()
         val w = (source.width * ratio).roundToInt().coerceAtLeast(1)
         val h = (source.height * ratio).roundToInt().coerceAtLeast(1)
         return Bitmap.createScaledBitmap(source, w, h, true)

@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.AltRoute
 import androidx.compose.material.icons.filled.Archive
@@ -34,6 +35,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -44,6 +46,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
@@ -109,7 +113,12 @@ fun SettingsScreen(
     modifier: Modifier = Modifier
 ) {
     val c = Studio.colors
-    var templateText by remember(namingTemplate) { mutableStateOf(namingTemplate) }
+    var templateText by remember { mutableStateOf(namingTemplate) }
+    LaunchedEffect(namingTemplate) {
+        if (templateText != namingTemplate) {
+            templateText = namingTemplate
+        }
+    }
 
     val namingPreview = remember(templateText, defaultFormat) {
         NamingEngine.applyTemplate(
@@ -165,7 +174,7 @@ fun SettingsScreen(
                                     .background(if (active) c.accent else c.surfaceElevated)
                                     .border(0.75.dp, if (active) c.accent else c.separator, Studio.pill)
                                     .clickable { onAppearanceChange(mode) }
-                                    .padding(vertical = 12.dp)
+                                    .padding(horizontal = 6.dp, vertical = 10.dp)
                                     .testTag("appearance_${mode.name}"),
                                 contentAlignment = Alignment.Center
                             ) {
@@ -173,7 +182,10 @@ fun SettingsScreen(
                                     text = label,
                                     style = StudioType.caption,
                                     fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-                                    color = if (active) Color.White else c.label
+                                    color = if (active) Color.White else c.label,
+                                    maxLines = 2,
+                                    textAlign = TextAlign.Center,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
@@ -220,7 +232,12 @@ fun SettingsScreen(
                     Hairline()
 
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { onDynamicArtworkTintChange(!dynamicArtworkTint) }
+                            .padding(vertical = 4.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -238,7 +255,12 @@ fun SettingsScreen(
                     Hairline()
 
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { onReduceTransparencyChange(!reduceTransparency) }
+                            .padding(vertical = 4.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -399,7 +421,7 @@ fun SettingsScreen(
                                     .background(if (active) c.accent else c.surfaceElevated)
                                     .border(0.75.dp, if (active) c.accent else c.separator, Studio.pill)
                                     .clickable { onCaptureWorkflowChange(mode) }
-                                    .padding(vertical = 10.dp)
+                                    .padding(horizontal = 6.dp, vertical = 10.dp)
                                     .testTag("capture_workflow_${mode.name.lowercase()}"),
                                 contentAlignment = Alignment.Center
                             ) {
@@ -407,7 +429,10 @@ fun SettingsScreen(
                                     text = shortLabel,
                                     style = StudioType.caption,
                                     fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-                                    color = if (active) Color.White else c.label
+                                    color = if (active) Color.White else c.label,
+                                    maxLines = 2,
+                                    textAlign = TextAlign.Center,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
@@ -440,7 +465,7 @@ fun SettingsScreen(
                                     .background(if (active) c.accent else c.surfaceElevated)
                                     .border(0.75.dp, if (active) c.accent else c.separator, Studio.pill)
                                     .clickable { onShareWorkflowChange(mode) }
-                                    .padding(vertical = 10.dp)
+                                    .padding(horizontal = 6.dp, vertical = 10.dp)
                                     .testTag("share_workflow_${mode.name.lowercase()}"),
                                 contentAlignment = Alignment.Center
                             ) {
@@ -448,7 +473,10 @@ fun SettingsScreen(
                                     text = shortLabel,
                                     style = StudioType.caption,
                                     fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-                                    color = if (active) Color.White else c.label
+                                    color = if (active) Color.White else c.label,
+                                    maxLines = 2,
+                                    textAlign = TextAlign.Center,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
@@ -684,8 +712,21 @@ private fun StorageMetricRow(label: String, value: String, accent: Color) {
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(text = label, style = StudioType.body, color = c.label, modifier = Modifier.weight(1f))
-        Text(text = value, style = StudioType.mono, color = accent, fontWeight = FontWeight.Medium)
+        Text(
+            text = label,
+            style = StudioType.body,
+            color = c.label,
+            modifier = Modifier
+                .weight(1f)
+                .padding(end = 12.dp)
+        )
+        Text(
+            text = value,
+            style = StudioType.mono,
+            color = accent,
+            fontWeight = FontWeight.Medium,
+            textAlign = TextAlign.End
+        )
     }
 }
 
@@ -697,8 +738,20 @@ private fun CodecRow(name: String, status: String) {
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(text = name, style = StudioType.body, color = c.label, modifier = Modifier.weight(1f))
-        Text(text = status, style = StudioType.footnote, color = c.accent)
+        Text(
+            text = name,
+            style = StudioType.body,
+            color = c.label,
+            modifier = Modifier
+                .weight(1f)
+                .padding(end = 12.dp)
+        )
+        Text(
+            text = status,
+            style = StudioType.footnote,
+            color = c.accent,
+            textAlign = TextAlign.End
+        )
     }
 }
 

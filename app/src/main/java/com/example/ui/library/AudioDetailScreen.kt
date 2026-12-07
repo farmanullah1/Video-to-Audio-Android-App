@@ -142,6 +142,7 @@ fun AudioDetailScreen(
     onApplyAiInsights: (AiTrackInsights) -> Unit = {},
     onCancelAiJob: () -> Unit = {},
     onExportAudiogram: () -> Unit = {},
+    onShowMessage: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     BackHandler(enabled = showBackButton) { onBack() }
@@ -164,7 +165,9 @@ fun AudioDetailScreen(
             if (showBackButton) {
                 IconButton(
                     onClick = onBack,
-                    modifier = Modifier.testTag("detail_back_button")
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("detail_back_button")
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowBack,
@@ -184,7 +187,7 @@ fun AudioDetailScreen(
                 textAlign = if (showBackButton) TextAlign.Center else TextAlign.Start,
                 modifier = Modifier
                     .weight(1f)
-                    .padding(horizontal = 6.dp)
+                    .padding(horizontal = 4.dp)
             )
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -388,7 +391,8 @@ fun AudioDetailScreen(
                             onShareZipBundle = onShareZipBundle,
                             onStartWifiShare = onStartWifiShare,
                             onExportToMusic = onExportToMusic,
-                            onShare = onShare
+                            onShare = onShare,
+                            onShowMessage = onShowMessage
                         )
                     }
                 }

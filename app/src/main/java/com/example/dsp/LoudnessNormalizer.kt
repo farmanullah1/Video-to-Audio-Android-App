@@ -71,35 +71,97 @@ object LoudnessNormalizer {
     }
 
     /**
-     * Converts 16-bit PCM byte arrays between mono (1ch) and stereo (2ch).
+     * Converts 16-bit PCM byte arrays from 1..8 input channels into mono (1ch) or stereo (2ch).
      */
     fun mixChannels(chunk: ByteArray, inputChannels: Int, targetChannels: Int): ByteArray {
-        if (inputChannels == targetChannels || inputChannels !in 1..2 || targetChannels !in 1..2) {
+        val safeIn = inputChannels.coerceIn(1, 8)
+        if (safeIn == targetChannels || targetChannels !in 1..2 || chunk.size < safeIn * 2) {
             return chunk
         }
-        val shortBuf = ByteBuffer.wrap(chunk).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
-        val inCount = shortBuf.remaining()
-        val inSamples = ShortArray(inCount)
+        val frameCount = chunk.size / (safeIn * 2)
+        if (frameCount <= 0) return ByteArray(0)
+        val shortBuf = ByteBuffer.wrap(chunk, 0, frameCount * safeIn * 2)
+            .order(ByteOrder.LITTLE_ENDIAN)
+            .asShortBuffer()
+        val inSamples = ShortArray(frameCount * safeIn)
         shortBuf.get(inSamples)
 
-        return if (inputChannels == 2 && targetChannels == 1) {
-            val frameCount = inCount / 2
+        if (targetChannels == 1) {
             val outBytes = ByteArray(frameCount * 2)
             val outBuf = ByteBuffer.wrap(outBytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
             for (f in 0 until frameCount) {
-                val mixed = (inSamples[f * 2].toInt() + inSamples[f * 2 + 1].toInt()) / 2
+                val base = f * safeIn
+                var sum = 0L
+                for (c in 0 until safeIn) {
+                    sum += inSamples[base + c].toLong()
+                }
+                val mixed = (sum / safeIn).toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
                 outBuf.put(mixed.toShort())
             }
-            outBytes
-        } else {
-            // 1 -> 2 channels
-            val outBytes = ByteArray(inCount * 4)
+            return outBytes
+        }
+
+        // targetChannels == 2
+        if (safeIn == 1) {
+            val outBytes = ByteArray(frameCount * 4)
             val outBuf = ByteBuffer.wrap(outBytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
-            for (s in inSamples) {
+            for (f in 0 until frameCount) {
+                val s = inSamples[f]
                 outBuf.put(s)
                 outBuf.put(s)
             }
-            outBytes
+            return outBytes
         }
+
+        // Downmix 3..8ch surround (L, R, C, [LFE], Ls, Rs, [Lrs, Rrs]) to stereo
+        val outBytes = ByteArray(frameCount * 4)
+        val outBuf = ByteBuffer.wrap(outBytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+        val surroundGain = 0.707f
+        val lfeGain = 0.25f
+        for (f in 0 until frameCount) {
+            val base = f * safeIn
+            var left = inSamples[base].toFloat()
+            var right = inSamples[base + 1].toFloat()
+
+            when (safeIn) {
+                3 -> {
+                    val center = inSamples[base + 2].toFloat() * surroundGain
+                    left += center
+                    right += center
+                }
+                4 -> {
+                    left += inSamples[base + 2].toFloat() * surroundGain
+                    right += inSamples[base + 3].toFloat() * surroundGain
+                }
+                5 -> {
+                    val center = inSamples[base + 2].toFloat() * surroundGain
+                    left += center + inSamples[base + 3].toFloat() * surroundGain
+                    right += center + inSamples[base + 4].toFloat() * surroundGain
+                }
+                else -> {
+                    // 6ch (5.1) / 7ch / 8ch (7.1): L, R, C, LFE, Ls, Rs, ...
+                    val center = inSamples[base + 2].toFloat() * surroundGain
+                    val lfe = inSamples[base + 3].toFloat() * lfeGain
+                    left += center + lfe
+                    right += center + lfe
+                    var c = 4
+                    while (c < safeIn) {
+                        if (c + 1 < safeIn) {
+                            left += inSamples[base + c].toFloat() * surroundGain
+                            right += inSamples[base + c + 1].toFloat() * surroundGain
+                            c += 2
+                        } else {
+                            val remCenter = inSamples[base + c].toFloat() * surroundGain
+                            left += remCenter
+                            right += remCenter
+                            c++
+                        }
+                    }
+                }
+            }
+            outBuf.put(softLimit(left))
+            outBuf.put(softLimit(right))
+        }
+        return outBytes
     }
 }

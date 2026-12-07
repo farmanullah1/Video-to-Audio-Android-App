@@ -1,11 +1,18 @@
 package com.example.ui.library
 
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -35,11 +42,16 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
@@ -62,7 +74,9 @@ import com.example.ui.components.SpectrumVisualizer
 import com.example.ui.components.WaveformScrubber
 import com.example.ui.theme.Studio
 import com.example.ui.theme.StudioType
+import com.example.ui.theme.glass
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun DetailPlayerSection(
     record: AudioEntity,
@@ -159,7 +173,9 @@ internal fun DetailPlayerSection(
                     text = "${record.artist} • ${record.album.ifBlank { record.genre }}",
                     style = StudioType.subhead,
                     color = c.labelSecondary,
-                    textAlign = TextAlign.Center
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
                 Box(
                     modifier = Modifier
@@ -232,12 +248,38 @@ internal fun DetailPlayerSection(
                     )
                 }
 
+                val playInteraction = remember { MutableInteractionSource() }
+                val playPressed by playInteraction.collectIsPressedAsState()
+                val playScale by animateFloatAsState(
+                    targetValue = if (playPressed) 0.92f else 1f,
+                    animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                    label = "detail_play_scale"
+                )
+                val playBrush = remember(c.accent) {
+                    Brush.verticalGradient(
+                        colors = listOf(lerp(c.accent, Color.White, 0.16f), c.accent)
+                    )
+                }
                 Box(
                     modifier = Modifier
                         .size(64.dp)
+                        .graphicsLayer {
+                            scaleX = playScale
+                            scaleY = playScale
+                        }
+                        .shadow(
+                            elevation = if (c.isDark) 12.dp else 6.dp,
+                            shape = CircleShape,
+                            spotColor = c.accent.copy(alpha = 0.45f)
+                        )
                         .clip(CircleShape)
-                        .background(c.accent)
-                        .clickable {
+                        .background(brush = playBrush)
+                        .border(0.85.dp, Color.White.copy(alpha = 0.30f), CircleShape)
+                        .clickable(
+                            interactionSource = playInteraction,
+                            indication = androidx.compose.material3.ripple(),
+                            role = Role.Button
+                        ) {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onTogglePlay()
                         }
@@ -369,14 +411,13 @@ internal fun DetailPlayerSection(
                     }
                 }
 
-                Row(
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Row(
                         modifier = Modifier
-                            .weight(1f)
                             .heightIn(min = 48.dp)
                             .clip(Studio.pill)
                             .background(if (isShuffleEnabled) c.accent else c.surfaceElevated)
@@ -387,7 +428,7 @@ internal fun DetailPlayerSection(
                                 stateDescription = if (isShuffleEnabled) "On" else "Off"
                             }
                             .clickable { onToggleShuffle() }
-                            .padding(horizontal = 8.dp, vertical = 10.dp)
+                            .padding(horizontal = 12.dp, vertical = 10.dp)
                             .testTag("player_shuffle_button"),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.Center
@@ -398,7 +439,7 @@ internal fun DetailPlayerSection(
                             tint = if (isShuffleEnabled) Color.White else c.labelSecondary,
                             modifier = Modifier.size(15.dp)
                         )
-                        Spacer(modifier = Modifier.width(4.dp))
+                        Spacer(modifier = Modifier.width(5.dp))
                         Text(
                             text = "Shuffle",
                             style = StudioType.caption,
@@ -416,7 +457,6 @@ internal fun DetailPlayerSection(
                     }
                     Row(
                         modifier = Modifier
-                            .weight(1f)
                             .heightIn(min = 48.dp)
                             .clip(Studio.pill)
                             .background(if (repeatActive) c.accent else c.surfaceElevated)
@@ -427,7 +467,7 @@ internal fun DetailPlayerSection(
                                 stateDescription = repeatText
                             }
                             .clickable { onCycleRepeat() }
-                            .padding(horizontal = 8.dp, vertical = 10.dp)
+                            .padding(horizontal = 12.dp, vertical = 10.dp)
                             .testTag("player_repeat_button"),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.Center
@@ -438,7 +478,7 @@ internal fun DetailPlayerSection(
                             tint = if (repeatActive) Color.White else c.labelSecondary,
                             modifier = Modifier.size(15.dp)
                         )
-                        Spacer(modifier = Modifier.width(4.dp))
+                        Spacer(modifier = Modifier.width(5.dp))
                         Text(
                             text = repeatText,
                             style = StudioType.caption,
@@ -450,7 +490,6 @@ internal fun DetailPlayerSection(
 
                     Row(
                         modifier = Modifier
-                            .weight(1f)
                             .heightIn(min = 48.dp)
                             .clip(Studio.pill)
                             .background(if (autoPlayNext) c.accent else c.surfaceElevated)
@@ -461,7 +500,7 @@ internal fun DetailPlayerSection(
                                 stateDescription = if (autoPlayNext) "On" else "Off"
                             }
                             .clickable { onToggleAutoPlayNext() }
-                            .padding(horizontal = 8.dp, vertical = 10.dp)
+                            .padding(horizontal = 12.dp, vertical = 10.dp)
                             .testTag("auto_play_next_toggle"),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.Center
@@ -478,9 +517,7 @@ internal fun DetailPlayerSection(
                     Row(
                         modifier = Modifier
                             .heightIn(min = 48.dp)
-                            .clip(Studio.pill)
-                            .background(c.surfaceElevated)
-                            .border(0.75.dp, c.separator, Studio.pill)
+                            .glass(Studio.pill)
                             .clickable { onOpenQueue() }
                             .padding(horizontal = 14.dp, vertical = 12.dp)
                             .testTag("player_queue_button"),
@@ -505,7 +542,7 @@ internal fun DetailPlayerSection(
                                 contentDescription = "Open Equalizer"
                             }
                             .clickable { onOpenEqualizer() }
-                            .padding(horizontal = 12.dp, vertical = 12.dp),
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
@@ -525,20 +562,21 @@ internal fun DetailPlayerSection(
                 }
 
                 // A–B Loop Strip
-                Row(
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
                         text = "A–B",
                         style = StudioType.sectionLabel,
                         color = c.labelSecondary,
-                        modifier = Modifier.width(34.dp)
+                        modifier = Modifier
+                            .align(Alignment.CenterVertically)
+                            .padding(end = 2.dp)
                     )
                     Box(
                         modifier = Modifier
-                            .weight(1f)
                             .heightIn(min = 48.dp)
                             .clip(Studio.pill)
                             .background(if (abLoopStartMs != null) c.accentSoft else c.surfaceElevated)
@@ -547,19 +585,20 @@ internal fun DetailPlayerSection(
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 onSetAbLoopStart()
                             }
-                            .padding(horizontal = 8.dp, vertical = 8.dp)
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
                             .testTag("ab_set_a"),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
                             text = abLoopStartMs?.let { "A ${AudioRepository.formatDuration(it)}" } ?: "Set A",
                             style = StudioType.mono,
-                            color = if (abLoopStartMs != null) c.accent else c.label
+                            color = if (abLoopStartMs != null) c.accent else c.label,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                     Box(
                         modifier = Modifier
-                            .weight(1f)
                             .heightIn(min = 48.dp)
                             .clip(Studio.pill)
                             .background(if (abLoopEndMs != null) c.accentSoft else c.surfaceElevated)
@@ -568,14 +607,16 @@ internal fun DetailPlayerSection(
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 onSetAbLoopEnd()
                             }
-                            .padding(horizontal = 8.dp, vertical = 8.dp)
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
                             .testTag("ab_set_b"),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
                             text = abLoopEndMs?.let { "B ${AudioRepository.formatDuration(it)}" } ?: "Set B",
                             style = StudioType.mono,
-                            color = if (abLoopEndMs != null) c.accent else c.label
+                            color = if (abLoopEndMs != null) c.accent else c.label,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                     Row(
@@ -588,7 +629,7 @@ internal fun DetailPlayerSection(
                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                 onToggleAbLoop()
                             }
-                            .padding(horizontal = 10.dp, vertical = 8.dp)
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
                             .testTag("ab_loop_toggle"),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -603,7 +644,8 @@ internal fun DetailPlayerSection(
                             text = "Loop",
                             style = StudioType.caption,
                             color = if (isAbLoopEnabled) Color.White else c.labelSecondary,
-                            fontWeight = FontWeight.SemiBold
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1
                         )
                     }
                     if (abLoopStartMs != null || abLoopEndMs != null) {

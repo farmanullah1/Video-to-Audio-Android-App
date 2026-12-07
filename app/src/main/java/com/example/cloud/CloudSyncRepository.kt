@@ -3,6 +3,7 @@ package com.example.cloud
 import android.content.Context
 import com.example.R
 import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestore
@@ -24,10 +25,11 @@ class CloudSyncRepository(private val db: FirebaseFirestore) {
         )
     )
 
-    private val auth = Firebase.auth
+    private val auth: FirebaseAuth?
+        get() = runCatching { Firebase.auth }.getOrNull()
 
     private fun requireUserId(): String {
-        return auth.currentUser?.uid
+        return auth?.currentUser?.uid
             ?: throw IllegalStateException("User must be signed in with Google before accessing Cloud Sync.")
     }
 
@@ -94,7 +96,7 @@ class CloudSyncRepository(private val db: FirebaseFirestore) {
     }
 
     suspend fun upsertUserProfile(profile: CloudUserProfile): Result<Unit> {
-        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}"
+        var docPath = "users/${auth?.currentUser?.uid ?: "unauthenticated"}"
         return try {
             val uid = requireUserId()
             val safeId = sanitizeFirestoreId(uid)
@@ -117,7 +119,7 @@ class CloudSyncRepository(private val db: FirebaseFirestore) {
 
     suspend fun upsertTrack(trackId: String, track: CloudTrack): Result<Unit> {
         val safeId = sanitizeFirestoreId(trackId)
-        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/tracks/$safeId"
+        var docPath = "users/${auth?.currentUser?.uid ?: "unauthenticated"}/tracks/$safeId"
         return try {
             val uid = requireUserId()
             val ref = db.collection("users").document(uid).collection("tracks").document(safeId)
@@ -139,7 +141,7 @@ class CloudSyncRepository(private val db: FirebaseFirestore) {
 
     suspend fun upsertPlaylist(playlistId: String, playlist: CloudPlaylist): Result<Unit> {
         val safeId = sanitizeFirestoreId(playlistId)
-        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/playlists/$safeId"
+        var docPath = "users/${auth?.currentUser?.uid ?: "unauthenticated"}/playlists/$safeId"
         return try {
             val uid = requireUserId()
             val ref = db.collection("users").document(uid).collection("playlists").document(safeId)
@@ -161,7 +163,7 @@ class CloudSyncRepository(private val db: FirebaseFirestore) {
 
     suspend fun upsertBookmark(bookmarkId: String, bookmark: CloudBookmark): Result<Unit> {
         val safeId = sanitizeFirestoreId(bookmarkId)
-        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/bookmarks/$safeId"
+        var docPath = "users/${auth?.currentUser?.uid ?: "unauthenticated"}/bookmarks/$safeId"
         return try {
             val uid = requireUserId()
             val ref = db.collection("users").document(uid).collection("bookmarks").document(safeId)
@@ -183,7 +185,7 @@ class CloudSyncRepository(private val db: FirebaseFirestore) {
 
     suspend fun deleteTrack(trackId: String): Result<Unit> {
         val safeId = sanitizeFirestoreId(trackId)
-        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/tracks/$safeId"
+        var docPath = "users/${auth?.currentUser?.uid ?: "unauthenticated"}/tracks/$safeId"
         return try {
             val uid = requireUserId()
             val ref = db.collection("users").document(uid).collection("tracks").document(safeId)
@@ -200,7 +202,7 @@ class CloudSyncRepository(private val db: FirebaseFirestore) {
 
     suspend fun deletePlaylist(playlistId: String): Result<Unit> {
         val safeId = sanitizeFirestoreId(playlistId)
-        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/playlists/$safeId"
+        var docPath = "users/${auth?.currentUser?.uid ?: "unauthenticated"}/playlists/$safeId"
         return try {
             val uid = requireUserId()
             val ref = db.collection("users").document(uid).collection("playlists").document(safeId)
@@ -221,7 +223,7 @@ class CloudSyncRepository(private val db: FirebaseFirestore) {
             .firstOrNull()
         if (firestoreError == null && error is CancellationException) throw error
         val exceptionToLog = firestoreError ?: (error as? Exception)
-        if (exceptionToLog != null && auth.currentUser?.uid == expectedUid) {
+        if (exceptionToLog != null && auth?.currentUser?.uid == expectedUid) {
             handleFirestoreError(exceptionToLog, op, path)
         }
     }

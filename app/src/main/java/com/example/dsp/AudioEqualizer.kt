@@ -28,6 +28,7 @@ object AudioEqualizerHelper {
     val supportsRealtimeDynamics: Boolean
         get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
 
+    private val lock = Any()
     private var equalizer: Equalizer? = null
     private var bassBoost: BassBoost? = null
     private var dynamicsProcessing: DynamicsProcessing? = null
@@ -49,25 +50,29 @@ object AudioEqualizerHelper {
         state: EqualizerState,
         compressDynamics: Boolean = false
     ) {
-        release()
-        try {
-            val sessionId = player.audioSessionId
-            if (sessionId != 0) {
-                equalizer = Equalizer(0, sessionId).apply {
-                    enabled = state.isEnabled
-                    applyState(this, state)
-                }
-                bassBoost = BassBoost(0, sessionId).apply {
-                    enabled = state.isEnabled && state.bassBoostStrength > 0
-                    if (strengthSupported) {
-                        setStrength(state.bassBoostStrength.toShort())
+        synchronized(lock) {
+            releaseInternal()
+            try {
+                val sessionId = player.audioSessionId
+                if (sessionId > 0) {
+                    equalizer = Equalizer(0, sessionId).apply {
+                        enabled = state.isEnabled
+                        applyState(this, state)
+                    }
+                    bassBoost = BassBoost(0, sessionId).apply {
+                        enabled = state.isEnabled && state.bassBoostStrength > 0
+                        if (strengthSupported) {
+                            setStrength(state.bassBoostStrength.coerceIn(0, 1000).toShort())
+                        }
+                    }
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && compressDynamics) {
+                        attachRealtimeDynamics(sessionId)
                     }
                 }
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && compressDynamics) {
-                    attachRealtimeDynamics(sessionId)
-                }
+            } catch (_: Throwable) {
+                releaseInternal()
             }
-        } catch (_: Exception) {}
+        }
     }
 
     private fun attachRealtimeDynamics(sessionId: Int) {
@@ -115,7 +120,7 @@ object AudioEqualizerHelper {
             dynamicsProcessing = DynamicsProcessing(0, sessionId, config).apply {
                 enabled = true
             }
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
             dynamicsProcessing = null
         }
     }
@@ -133,22 +138,22 @@ object AudioEqualizerHelper {
                 val targetMb = (db * 100).toShort().coerceIn(minMb, maxMb)
                 eq.setBandLevel(i.toShort(), targetMb)
             }
-        } catch (_: Exception) {}
+        } catch (_: Throwable) {}
     }
 
     fun release() {
-        try {
-            equalizer?.release()
-        } catch (_: Exception) {}
+        synchronized(lock) {
+            releaseInternal()
+        }
+    }
+
+    private fun releaseInternal() {
+        runCatching { equalizer?.release() }
         equalizer = null
-        try {
-            bassBoost?.release()
-        } catch (_: Exception) {}
+        runCatching { bassBoost?.release() }
         bassBoost = null
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            try {
-                dynamicsProcessing?.release()
-            } catch (_: Exception) {}
+            runCatching { dynamicsProcessing?.release() }
         }
         dynamicsProcessing = null
     }

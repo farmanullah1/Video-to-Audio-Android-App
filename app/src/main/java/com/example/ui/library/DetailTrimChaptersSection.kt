@@ -80,6 +80,11 @@ internal fun DetailTrimChaptersSection(
     val haptic = LocalHapticFeedback.current
     val maxDuration = record.durationMs.toFloat().coerceAtLeast(1000f)
     var sliderRange by remember(record.id, record.durationMs) { mutableStateOf(0f..maxDuration) }
+    val safeSliderRange = remember(sliderRange, maxDuration) {
+        val s = sliderRange.start.coerceIn(0f, maxDuration)
+        val e = sliderRange.endInclusive.coerceIn(s, maxDuration)
+        s..e
+    }
 
     var detectedChapters by remember(record.id, record.durationMs) {
         mutableStateOf(SilenceDetector.detectChapters(File(record.filePath), record.durationMs))
@@ -122,13 +127,13 @@ internal fun DetailTrimChaptersSection(
                     waveform = record.waveformList,
                     progress = playbackProgress,
                     durationMs = record.durationMs,
-                    trimStartFraction = sliderRange.start / maxDuration,
-                    trimEndFraction = sliderRange.endInclusive / maxDuration,
+                    trimStartFraction = safeSliderRange.start / maxDuration,
+                    trimEndFraction = safeSliderRange.endInclusive / maxDuration,
                     onSeek = onSeek
                 )
 
                 RangeSlider(
-                    value = sliderRange,
+                    value = safeSliderRange,
                     onValueChange = { sliderRange = it },
                     valueRange = 0f..maxDuration,
                     colors = SliderDefaults.colors(
@@ -192,37 +197,37 @@ internal fun DetailTrimChaptersSection(
                 ) {
                     Column {
                         Text(text = "Start", style = StudioType.caption, color = c.labelSecondary)
-                        Text(text = AudioRepository.formatDuration(sliderRange.start.toLong()), style = StudioType.mono, color = c.label)
+                        Text(text = AudioRepository.formatDuration(safeSliderRange.start.toLong()), style = StudioType.mono, color = c.label)
                     }
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(text = "Length", style = StudioType.caption, color = c.labelSecondary)
                         Text(
-                            text = AudioRepository.formatDuration((sliderRange.endInclusive - sliderRange.start).toLong()),
+                            text = AudioRepository.formatDuration((safeSliderRange.endInclusive - safeSliderRange.start).toLong()),
                             style = StudioType.mono,
                             color = c.accent
                         )
                     }
                     Column(horizontalAlignment = Alignment.End) {
                         Text(text = "End", style = StudioType.caption, color = c.labelSecondary)
-                        Text(text = AudioRepository.formatDuration(sliderRange.endInclusive.toLong()), style = StudioType.mono, color = c.label)
+                        Text(text = AudioRepository.formatDuration(safeSliderRange.endInclusive.toLong()), style = StudioType.mono, color = c.label)
                     }
                 }
 
                 SecondaryButton(
                     text = if (isTrimPreviewPlaying) "Stop Range Preview" else "Preview Selection Loop",
                     icon = if (isTrimPreviewPlaying) Icons.Default.Stop else Icons.Default.PlayArrow,
-                    enabled = !isBusy && (sliderRange.endInclusive - sliderRange.start >= 500f),
+                    enabled = !isBusy && (safeSliderRange.endInclusive - safeSliderRange.start >= 500f),
                     onClick = {
-                        onToggleTrimPreview(sliderRange.start.toLong(), sliderRange.endInclusive.toLong())
+                        onToggleTrimPreview(safeSliderRange.start.toLong(), safeSliderRange.endInclusive.toLong())
                     },
                     modifier = Modifier.testTag("trim_preview_button")
                 )
 
                 PrimaryButton(
                     text = if (isBusy) "Saving Trimmed Clip..." else "Save Trimmed Clip",
-                    enabled = !isBusy && (sliderRange.endInclusive - sliderRange.start >= 500f),
+                    enabled = !isBusy && (safeSliderRange.endInclusive - safeSliderRange.start >= 500f),
                     onClick = {
-                        onTrimAndSave(sliderRange.start.toLong(), sliderRange.endInclusive.toLong())
+                        onTrimAndSave(safeSliderRange.start.toLong(), safeSliderRange.endInclusive.toLong())
                     }
                 )
             }
@@ -263,7 +268,7 @@ internal fun DetailTrimChaptersSection(
 
                 DetailToolPillButton(
                     icon = Icons.Default.Add,
-                    label = "+ Split Marker @ ${AudioRepository.formatDuration(targetPosForMarker)}",
+                    label = "Split Marker @ ${AudioRepository.formatDuration(targetPosForMarker)}",
                     enabled = !isBusy && record.durationMs >= 1500L,
                     onClick = {
                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -323,17 +328,26 @@ internal fun DetailTrimChaptersSection(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Row(
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Icon(imageVector = Icons.Default.Bookmark, contentDescription = null, tint = c.accent, modifier = Modifier.size(16.dp))
-                            Text(text = chapter.title, style = StudioType.body, color = c.label)
+                            Text(
+                                text = chapter.title,
+                                style = StudioType.body,
+                                color = c.label,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                         Text(
                             text = "${AudioRepository.formatDuration(chapter.startMs)} – ${AudioRepository.formatDuration(chapter.endMs)}",
                             style = StudioType.mono,
-                            color = c.labelSecondary
+                            color = c.labelSecondary,
+                            maxLines = 1
                         )
                     }
                     if (i < effectiveChapters.lastIndex) Hairline()

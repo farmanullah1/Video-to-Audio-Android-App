@@ -534,7 +534,7 @@ object PcmDspProcessor {
                 inputFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE).coerceIn(8000, 192000)
             } else 44100
             var channels = if (inputFormat.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
-                inputFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceIn(1, 2)
+                inputFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceIn(1, 8)
             } else 2
 
             decoder = MediaCodec.createDecoderByType(mime).apply {
@@ -545,6 +545,7 @@ object PcmDspProcessor {
             val info = MediaCodec.BufferInfo()
             var inputDone = false
             var outputDone = false
+            var postEosSpins = 0
             var firstActiveMs: Long? = null
             var lastActiveMs: Long? = null
 
@@ -553,32 +554,40 @@ object PcmDspProcessor {
             var windowStartMs = boundStartMs
             var windowSamples = ((sampleRate / 40) * channels).coerceAtLeast(200) // ~25ms windows
 
-            while (!outputDone) {
+            while (!outputDone && postEosSpins < 300) {
                 if (!inputDone) {
                     val inIdx = decoder.dequeueInputBuffer(3000L)
                     if (inIdx >= 0) {
-                        val inBuf = decoder.getInputBuffer(inIdx)!!
-                        inBuf.clear()
-                        val size = extractor.readSampleData(inBuf, 0)
-                        val timeUs = extractor.sampleTime
-                        if (size < 0 || (endUs > 0L && timeUs > endUs)) {
+                        val inBuf = decoder.getInputBuffer(inIdx)
+                        if (inBuf == null) {
                             decoder.queueInputBuffer(inIdx, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
                             inputDone = true
                         } else {
-                            decoder.queueInputBuffer(inIdx, 0, size, timeUs, 0)
-                            extractor.advance()
+                            inBuf.clear()
+                            val size = extractor.readSampleData(inBuf, 0)
+                            val timeUs = extractor.sampleTime
+                            if (size < 0 || (endUs > 0L && timeUs > endUs)) {
+                                decoder.queueInputBuffer(inIdx, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                                inputDone = true
+                            } else {
+                                decoder.queueInputBuffer(inIdx, 0, size, timeUs, 0)
+                                extractor.advance()
+                            }
                         }
                     }
                 }
 
                 var outIdx = decoder.dequeueOutputBuffer(info, 3000L)
+                if (inputDone && outIdx == MediaCodec.INFO_TRY_AGAIN_LATER) {
+                    postEosSpins++
+                }
                 if (outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                     val fmt = decoder.outputFormat
                     if (fmt.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
                         sampleRate = fmt.getInteger(MediaFormat.KEY_SAMPLE_RATE).coerceIn(8000, 192000)
                     }
                     if (fmt.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
-                        channels = fmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceIn(1, 2)
+                        channels = fmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceIn(1, 8)
                     }
                     windowSamples = ((sampleRate / 40) * channels).coerceAtLeast(200)
                     outIdx = decoder.dequeueOutputBuffer(info, 0L)

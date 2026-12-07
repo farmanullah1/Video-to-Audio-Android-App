@@ -10,12 +10,15 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.filled.Add
@@ -54,7 +57,9 @@ import com.example.ui.components.AlbumCoverArt
 import com.example.ui.components.GroupedCard
 import com.example.ui.components.PrimaryButton
 import com.example.ui.components.SecondaryButton
+import com.example.ui.components.SheetDragHandle
 import com.example.ui.components.studioTextFieldColors
+import com.example.ui.theme.LocalReduceTransparency
 import com.example.ui.theme.Studio
 import com.example.ui.theme.StudioType
 
@@ -77,7 +82,12 @@ fun PlaylistEditorDialog(
         shape = Studio.cardShape,
         title = { Text(dialogTitle, style = StudioType.title, color = c.label) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier
+                    .verticalScroll(rememberScrollState())
+                    .imePadding(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
@@ -104,13 +114,15 @@ fun PlaylistEditorDialog(
                 onClick = {
                     onConfirm(name.trim().ifEmpty { "Untitled Playlist" }, description.trim())
                 },
-                modifier = Modifier.testTag("confirm_playlist_dialog_button")
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("confirm_playlist_dialog_button")
             ) {
                 Text(confirmLabel, color = c.accent, fontWeight = FontWeight.SemiBold)
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 48.dp)) {
                 Text("Cancel", color = c.labelSecondary)
             }
         }
@@ -140,7 +152,12 @@ fun AddToPlaylistDialog(
             )
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier
+                    .verticalScroll(rememberScrollState())
+                    .imePadding(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 if (playlists.isNotEmpty()) {
                     playlists.forEach { pl ->
                         Row(
@@ -158,7 +175,7 @@ fun AddToPlaylistDialog(
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.weight(1f)
+                                modifier = Modifier.weight(1f).padding(end = 8.dp)
                             ) {
                                 Icon(Icons.AutoMirrored.Filled.PlaylistAdd, contentDescription = null, tint = c.accent, modifier = Modifier.size(18.dp))
                                 Text(pl.playlist.name, style = StudioType.subhead, color = c.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -180,13 +197,16 @@ fun AddToPlaylistDialog(
         },
         confirmButton = {
             if (newName.isNotBlank()) {
-                TextButton(onClick = { onCreateNewWithTracks(newName.trim()) }) {
+                TextButton(
+                    onClick = { onCreateNewWithTracks(newName.trim()) },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
                     Text("Create & Add", color = c.accent, fontWeight = FontWeight.SemiBold)
                 }
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 48.dp)) {
                 Text("Close", color = c.labelSecondary)
             }
         }
@@ -215,8 +235,9 @@ fun PlaylistDetailSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = c.background,
-        shape = Studio.sheetShape
+        containerColor = if (LocalReduceTransparency.current) c.surfaceElevated else c.glassHighlight,
+        shape = Studio.sheetShape,
+        dragHandle = { SheetDragHandle() }
     ) {
         Column(
             modifier = Modifier
@@ -307,7 +328,7 @@ fun PlaylistDetailSheet(
                         .heightIn(max = 380.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    itemsIndexed(playlistWithTracks.tracks, key = { _, rec -> rec.id }) { index, track ->
+                    itemsIndexed(playlistWithTracks.tracks, key = { index, rec -> "${index}_${rec.id}" }) { index, track ->
                         GroupedCard {
                             Row(
                                 modifier = Modifier
@@ -413,7 +434,7 @@ fun PlaylistDetailSheet(
                         modifier = Modifier.heightIn(max = 320.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        itemsIndexed(candidates, key = { _, rec -> rec.id }) { _, rec ->
+                        itemsIndexed(candidates, key = { index, rec -> "${index}_${rec.id}" }) { _, rec ->
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -437,7 +458,7 @@ fun PlaylistDetailSheet(
                 }
             },
             confirmButton = {
-                TextButton(onClick = { showAddTracksDialog = false }) {
+                TextButton(onClick = { showAddTracksDialog = false }, modifier = Modifier.heightIn(min = 48.dp)) {
                     Text("Done", color = c.accent)
                 }
             }

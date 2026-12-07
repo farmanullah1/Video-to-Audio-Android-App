@@ -10,13 +10,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -45,6 +44,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.ErrorLogEntity
 import com.example.diagnostics.ErrorCause
@@ -91,13 +92,15 @@ fun ErrorLogDetailSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = c.surfaceElevated,
-        shape = Studio.sheetShape
+        containerColor = if (com.example.ui.theme.LocalReduceTransparency.current) c.surfaceElevated else c.glassHighlight,
+        shape = Studio.sheetShape,
+        dragHandle = { com.example.ui.components.SheetDragHandle() }
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
+                .imePadding()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -270,17 +273,27 @@ fun ErrorLogDetailSheet(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(text = "STACK TRACE (REDACTED)", style = StudioType.sectionLabel, color = c.labelSecondary)
+                        Text(
+                            text = "STACK TRACE (REDACTED)",
+                            style = StudioType.sectionLabel,
+                            color = c.labelSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 8.dp)
+                        )
                         if (entry.stackTrace.isNotBlank()) {
                             Row(
                                 modifier = Modifier
+                                    .heightIn(min = 48.dp)
                                     .clip(Studio.pill)
                                     .background(c.accentSoft)
                                     .clickable {
                                         clipboard.setText(AnnotatedString(entry.stackTrace))
                                         onCopiedTrace()
                                     }
-                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                                    .padding(horizontal = 12.dp, vertical = 8.dp)
                                     .testTag("copy_stack_trace_button"),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -330,13 +343,12 @@ fun ErrorLogDetailSheet(
                         .weight(1f)
                         .testTag("error_detail_delete_button")
                 )
-                Spacer(modifier = Modifier.width(2.dp))
                 PrimaryButton(
                     text = "Export / Share",
                     icon = Icons.Default.Share,
                     onClick = { showExportDialog = true },
                     modifier = Modifier
-                        .weight(1.3f)
+                        .weight(1f)
                         .testTag("error_detail_export_button")
                 )
             }
@@ -392,7 +404,9 @@ private fun DetailMetaRow(label: String, value: String) {
         Text(
             text = value.ifBlank { "-" },
             style = StudioType.mono,
-            color = c.label
+            color = c.label,
+            textAlign = TextAlign.End,
+            modifier = Modifier.weight(1f)
         )
     }
 }

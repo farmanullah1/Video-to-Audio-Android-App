@@ -51,8 +51,10 @@ import com.example.ui.theme.Studio
 import com.example.ui.theme.StudioAccentPalette
 import com.example.ui.theme.StudioType
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
+import kotlinx.coroutines.flow.flowOf
 
 @Composable
 fun CloudSyncCard(
@@ -67,8 +69,17 @@ fun CloudSyncCard(
     modifier: Modifier = Modifier
 ) {
     val c = Studio.colors
-    val currentUser by remember { Firebase.auth.authStateFlow() }
-        .collectAsState(initial = Firebase.auth.currentUser)
+    val context = LocalContext.current
+    val firebaseAuth = remember(context) {
+        val ready = runCatching {
+            FirebaseApp.getApps(context).isNotEmpty() || FirebaseApp.initializeApp(context) != null
+        }.getOrDefault(false)
+        if (ready) runCatching { Firebase.auth }.getOrNull() else null
+    }
+    val authFlow = remember(firebaseAuth) {
+        firebaseAuth?.authStateFlow() ?: flowOf(null)
+    }
+    val currentUser by authFlow.collectAsState(initial = firebaseAuth?.currentUser)
     var authError by remember { mutableStateOf<String?>(null) }
 
     GroupedCard(modifier = modifier) {
@@ -96,7 +107,13 @@ fun CloudSyncCard(
             }
 
             val user = currentUser
-            if (user == null) {
+            if (firebaseAuth == null) {
+                Text(
+                    text = "Cloud Sync is not initialized for this build configuration. All tracks, playlists, and bookmarks remain safely stored locally on your device.",
+                    style = StudioType.footnote,
+                    color = c.labelSecondary
+                )
+            } else if (user == null) {
                 Text(
                     text = "Optional Google Sign-In syncs your track tags, transcripts, lyrics, AI insights, playlists, and bookmarks to Cloud Firestore. Large audio files stay private on your device.",
                     style = StudioType.footnote,

@@ -15,11 +15,14 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
@@ -31,6 +34,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RangeSlider
+import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -45,6 +49,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -59,11 +65,14 @@ import com.example.ui.components.AlbumCoverArt
 import com.example.ui.components.GroupedCard
 import com.example.ui.components.Hairline
 import com.example.ui.components.PrimaryButton
+import com.example.ui.components.SheetDragHandle
 import com.example.ui.components.StudioErrorBanner
 import com.example.ui.components.StudioSwitch
 import com.example.ui.components.studioTextFieldColors
+import com.example.ui.theme.LocalReduceTransparency
 import com.example.ui.theme.Studio
 import com.example.ui.theme.StudioType
+import com.example.ui.theme.glass
 
 data class ItemCustomSettings(
     val title: String,
@@ -92,9 +101,11 @@ fun ItemSheet(
     currentSettings: ItemCustomSettings,
     onSave: (ItemCustomSettings) -> Unit,
     onDismiss: () -> Unit,
-    globalOptions: GlobalConversionOptions = GlobalConversionOptions()
+    globalOptions: GlobalConversionOptions = GlobalConversionOptions(),
+    onShowMessage: (String) -> Unit = {}
 ) {
     val c = Studio.colors
+    val haptic = LocalHapticFeedback.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val caps = remember { CapabilityProber.probe() }
 
@@ -102,7 +113,7 @@ fun ItemSheet(
         probe.durationMs?.toFloat()?.coerceAtLeast(1000f) ?: 60_000f
     }
 
-    var sliderRange by remember(currentSettings) {
+    var sliderRange by remember(currentSettings, maxDuration) {
         val initialStart = currentSettings.startMs.toFloat().coerceIn(0f, maxDuration)
         val initialEnd = if (currentSettings.endMs > initialStart) {
             currentSettings.endMs.toFloat().coerceIn(initialStart, maxDuration)
@@ -110,6 +121,11 @@ fun ItemSheet(
             maxDuration
         }
         mutableStateOf(initialStart..initialEnd)
+    }
+    val safeSliderRange = remember(sliderRange, maxDuration) {
+        val s = sliderRange.start.coerceIn(0f, maxDuration)
+        val e = sliderRange.endInclusive.coerceIn(s, maxDuration)
+        s..e
     }
 
     var title by remember(currentSettings.title) { mutableStateOf(currentSettings.title) }
@@ -120,8 +136,8 @@ fun ItemSheet(
 
     var trackIndex by remember(currentSettings.selectedTrackIndex) { mutableIntStateOf(currentSettings.selectedTrackIndex) }
     var format by remember(currentSettings.format) { mutableStateOf(currentSettings.format) }
-    val bitrateKbps by remember(currentSettings.bitrateKbps) { mutableIntStateOf(currentSettings.bitrateKbps) }
-    val gainMultiplier by remember(currentSettings.gainMultiplier) { mutableFloatStateOf(currentSettings.gainMultiplier) }
+    var bitrateKbps by remember(currentSettings.bitrateKbps) { mutableIntStateOf(currentSettings.bitrateKbps) }
+    var gainMultiplier by remember(currentSettings.gainMultiplier) { mutableFloatStateOf(currentSettings.gainMultiplier) }
     var fadeInOut by remember(currentSettings.fadeInOut) { mutableStateOf(currentSettings.fadeInOut) }
     var noiseReduction by remember(currentSettings.noiseReduction) { mutableStateOf(currentSettings.noiseReduction) }
     var trimSilence by remember(currentSettings.trimSilence) { mutableStateOf(currentSettings.trimSilence) }
@@ -142,23 +158,16 @@ fun ItemSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = c.surfaceElevated,
+        containerColor = if (LocalReduceTransparency.current) c.surfaceElevated else c.glassHighlight,
         shape = Studio.sheetShape,
-        dragHandle = {
-            Box(
-                modifier = Modifier
-                    .padding(vertical = 10.dp)
-                    .width(36.dp)
-                    .height(4.dp)
-                    .clip(CircleShape)
-                    .background(c.separator)
-            )
-        }
+        dragHandle = { SheetDragHandle() }
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
+                .navigationBarsPadding()
+                .imePadding()
                 .padding(horizontal = Studio.screenPadding)
                 .padding(bottom = 36.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
@@ -235,15 +244,15 @@ fun ItemSheet(
                 probe,
                 format,
                 bitrateKbps,
-                sliderRange,
+                safeSliderRange,
                 trackIndex,
                 globalOptions
             ) {
                 ConversionEstimator.estimateProbeBytes(
                     probe = probe,
                     custom = currentSettings.copy(
-                        startMs = sliderRange.start.toLong(),
-                        endMs = sliderRange.endInclusive.toLong(),
+                        startMs = safeSliderRange.start.toLong(),
+                        endMs = safeSliderRange.endInclusive.toLong(),
                         selectedTrackIndex = trackIndex,
                         format = format,
                         bitrateKbps = bitrateKbps
@@ -298,6 +307,48 @@ fun ItemSheet(
                             color = c.warning
                         )
                     }
+                    if (format.hasBitrate) {
+                        Hairline()
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(text = "TARGET BITRATE", style = StudioType.sectionLabel, color = c.labelSecondary)
+                            Text(text = "$bitrateKbps kbps", style = StudioType.mono, color = c.accent)
+                        }
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            listOf(64, 96, 128, 192, 256, 320).forEach { br ->
+                                val active = br == bitrateKbps
+                                Box(
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .then(
+                                            if (active) {
+                                                Modifier
+                                                    .clip(Studio.pill)
+                                                    .background(c.accent)
+                                                    .border(0.75.dp, c.accent, Studio.pill)
+                                            } else {
+                                                Modifier.glass(Studio.pill)
+                                            }
+                                        )
+                                        .clickable { bitrateKbps = br }
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = "$br k",
+                                        style = StudioType.mono,
+                                        color = if (active) Color.White else c.label
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
 
@@ -314,7 +365,7 @@ fun ItemSheet(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(text = "TRIM RANGE", style = StudioType.sectionLabel, color = c.labelSecondary)
-                        val trimmedDuration = (sliderRange.endInclusive - sliderRange.start).toLong()
+                        val trimmedDuration = (safeSliderRange.endInclusive - safeSliderRange.start).toLong()
                         Text(
                             text = AudioRepository.formatDuration(trimmedDuration),
                             style = StudioType.mono,
@@ -323,7 +374,7 @@ fun ItemSheet(
                     }
 
                     RangeSlider(
-                        value = sliderRange,
+                        value = safeSliderRange,
                         onValueChange = { sliderRange = it },
                         valueRange = 0f..maxDuration,
                         colors = SliderDefaults.colors(
@@ -338,9 +389,9 @@ fun ItemSheet(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column {
+                        Column(modifier = Modifier.padding(end = 8.dp)) {
                             Text(text = "Start", style = StudioType.caption, color = c.labelSecondary)
-                            Text(text = AudioRepository.formatDuration(sliderRange.start.toLong()), style = StudioType.mono, color = c.label)
+                            Text(text = AudioRepository.formatDuration(safeSliderRange.start.toLong()), style = StudioType.mono, color = c.label)
                         }
                         Box(
                             modifier = Modifier
@@ -352,9 +403,12 @@ fun ItemSheet(
                         ) {
                             Text(text = "Reset Trim", style = StudioType.caption, color = c.accent, fontWeight = FontWeight.SemiBold)
                         }
-                        Column(horizontalAlignment = Alignment.End) {
+                        Column(
+                            modifier = Modifier.padding(start = 8.dp),
+                            horizontalAlignment = Alignment.End
+                        ) {
                             Text(text = "End", style = StudioType.caption, color = c.labelSecondary)
-                            Text(text = AudioRepository.formatDuration(sliderRange.endInclusive.toLong()), style = StudioType.mono, color = c.label)
+                            Text(text = AudioRepository.formatDuration(safeSliderRange.endInclusive.toLong()), style = StudioType.mono, color = c.label)
                         }
                     }
                 }
@@ -439,13 +493,15 @@ fun ItemSheet(
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 52.dp)
-                            .clip(Studio.pill)
-                            .background(c.surfaceElevated)
-                            .border(0.75.dp, c.separator, Studio.pill)
+                            .glass(Studio.pill)
                             .clickable {
-                                photoPickerLauncher.launch(
-                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                )
+                                try {
+                                    photoPickerLauncher.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                } catch (_: Throwable) {
+                                    onShowMessage("Unable to open photo picker")
+                                }
                             }
                             .padding(horizontal = 12.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -503,6 +559,38 @@ fun ItemSheet(
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(text = "VOLUME GAIN", style = StudioType.sectionLabel, color = c.labelSecondary)
+                        Text(
+                            text = "${(gainMultiplier * 100).toInt()}%",
+                            style = StudioType.mono,
+                            color = c.accent
+                        )
+                    }
+                    Slider(
+                        value = gainMultiplier,
+                        onValueChange = { gainMultiplier = it },
+                        valueRange = 0.5f..3.0f,
+                        steps = 5,
+                        colors = SliderDefaults.colors(
+                            thumbColor = c.accent,
+                            activeTrackColor = c.accent,
+                            inactiveTrackColor = c.separator
+                        )
+                    )
+                    Hairline()
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                noiseReduction = !noiseReduction
+                            }
+                            .padding(vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
@@ -512,12 +600,23 @@ fun ItemSheet(
                         }
                         StudioSwitch(
                             checked = noiseReduction,
-                            onCheckedChange = { noiseReduction = it }
+                            onCheckedChange = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                noiseReduction = it
+                            }
                         )
                     }
                     Hairline()
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                trimSilence = !trimSilence
+                            }
+                            .padding(vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
@@ -527,12 +626,23 @@ fun ItemSheet(
                         }
                         StudioSwitch(
                             checked = trimSilence,
-                            onCheckedChange = { trimSilence = it }
+                            onCheckedChange = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                trimSilence = it
+                            }
                         )
                     }
                     Hairline()
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                fadeInOut = !fadeInOut
+                            }
+                            .padding(vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
@@ -542,12 +652,23 @@ fun ItemSheet(
                         }
                         StudioSwitch(
                             checked = fadeInOut,
-                            onCheckedChange = { fadeInOut = it }
+                            onCheckedChange = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                fadeInOut = it
+                            }
                         )
                     }
                     Hairline()
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                transcribe = !transcribe
+                            }
+                            .padding(vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
@@ -557,12 +678,23 @@ fun ItemSheet(
                         }
                         StudioSwitch(
                             checked = transcribe,
-                            onCheckedChange = { transcribe = it }
+                            onCheckedChange = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                transcribe = it
+                            }
                         )
                     }
                     Hairline()
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                lyrics = !lyrics
+                            }
+                            .padding(vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
@@ -572,7 +704,10 @@ fun ItemSheet(
                         }
                         StudioSwitch(
                             checked = lyrics,
-                            onCheckedChange = { lyrics = it }
+                            onCheckedChange = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                lyrics = it
+                            }
                         )
                     }
                 }
@@ -591,8 +726,8 @@ fun ItemSheet(
                             album = album.trim(),
                             genre = genre.trim().ifEmpty { "General" },
                             albumArtUri = albumArtUri,
-                            startMs = sliderRange.start.toLong(),
-                            endMs = sliderRange.endInclusive.toLong(),
+                            startMs = safeSliderRange.start.toLong(),
+                            endMs = safeSliderRange.endInclusive.toLong(),
                             selectedTrackIndex = trackIndex,
                             hasCustomSettings = true,
                             format = format,

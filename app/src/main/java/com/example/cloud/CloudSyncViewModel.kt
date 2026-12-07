@@ -14,6 +14,9 @@ import com.example.domain.Preset
 import com.example.ui.theme.StudioAccentPalette
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -106,15 +109,15 @@ class CloudSyncViewModel(
         viewModelScope.launch {
             _syncStatus.update { it.copy(isSyncing = true, errorMessage = null, statusMessage = "Syncing library...") }
             try {
-                // 1. Push profile preferences
+                // 1. Push profile preferences (clamped to firestore.rules limits)
                 repository.upsertUserProfile(
                     CloudUserProfile(
                         userId = currentUserId,
-                        displayName = displayName,
-                        accentTheme = accentPalette.name,
+                        displayName = displayName.ifBlank { "Studio User" }.take(100),
+                        accentTheme = accentPalette.name.take(32),
                         dynamicArtworkTint = dynamicArtworkTint,
-                        defaultFormat = defaultFormat.name,
-                        defaultPreset = defaultPreset.name
+                        defaultFormat = defaultFormat.name.ifBlank { "M4A" }.take(16),
+                        defaultPreset = defaultPreset.name.ifBlank { "PODCAST" }.take(32)
                     )
                 ).getOrThrow()
 
@@ -123,9 +126,11 @@ class CloudSyncViewModel(
                 val localBookmarks = audioRepository.getAllBookmarksSnapshot()
                 val currentCloud = (cloudSnapshot.value as? CloudStreamState.Success)?.data ?: CloudSyncSnapshot()
 
-                // 2. Push local tracks
+                // 2. Sync tracks (pull newer cloud metadata or push local tracks in parallel batches)
                 val syncIdByLocalId = mutableMapOf<Long, String>()
-                var pushedTracks = 0
+                val toPull = mutableListOf<AudioEntity>()
+                val toPush = mutableListOf<Pair<String, CloudTrack>>()
+
                 for (rec in localRecords) {
                     val syncId = sanitizeFirestoreId(rec.effectiveSyncId())
                     syncIdByLocalId[rec.id] = syncId
@@ -133,8 +138,7 @@ class CloudSyncViewModel(
                     val cloudUpdatedMs = cloudMatch?.updatedAt?.toDate()?.time ?: 0L
 
                     if (cloudMatch != null && cloudUpdatedMs > rec.updatedAtMs + 2000L) {
-                        // Cloud copy is newer: pull metadata, AI insights, transcripts, lyrics into Room
-                        audioRepository.updateRecord(
+                        toPull.add(
                             rec.copy(
                                 title = cloudMatch.title.ifBlank { rec.title },
                                 artist = cloudMatch.artist.ifBlank { rec.artist },
@@ -151,50 +155,68 @@ class CloudSyncViewModel(
                             )
                         )
                     } else {
-                        repository.upsertTrack(
-                            syncId,
-                            CloudTrack(
+                        toPush.add(
+                            syncId to CloudTrack(
                                 userId = currentUserId,
-                                title = rec.title,
-                                artist = rec.artist,
-                                album = rec.album,
-                                genre = rec.genre,
-                                collectionName = rec.collectionName,
-                                format = rec.format,
-                                bitrateKbps = rec.bitrateKbps.toLong(),
-                                sampleRateHz = rec.sampleRateHz.toLong(),
-                                channels = rec.channels.toLong(),
-                                durationMs = rec.durationMs,
-                                fileSizeBytes = rec.fileSizeBytes,
+                                title = rec.title.ifBlank { "Untitled Track" }.take(160),
+                                artist = rec.artist.take(120),
+                                album = rec.album.take(120),
+                                genre = rec.genre.take(80),
+                                collectionName = rec.collectionName.take(80),
+                                format = rec.format.ifBlank { "m4a" }.take(16),
+                                bitrateKbps = rec.bitrateKbps.toLong().coerceIn(0L, 10_000L),
+                                sampleRateHz = rec.sampleRateHz.toLong().coerceIn(0L, 384_000L),
+                                channels = rec.channels.toLong().coerceIn(0L, 16L),
+                                durationMs = rec.durationMs.coerceAtLeast(0L),
+                                fileSizeBytes = rec.fileSizeBytes.coerceAtLeast(0L),
                                 favorite = rec.favorite,
-                                smartTags = rec.smartTagList,
-                                aiSummary = rec.aiSummary,
-                                transcriptText = rec.transcriptText,
-                                lyricsText = rec.lyricsText,
-                                outputFileName = rec.outputFileName
+                                smartTags = rec.smartTagList.take(12),
+                                aiSummary = rec.aiSummary.take(4000),
+                                transcriptText = rec.transcriptText.take(30_000),
+                                lyricsText = rec.lyricsText.take(30_000),
+                                outputFileName = rec.outputFileName.take(200)
                             )
-                        ).getOrThrow()
-                        pushedTracks++
+                        )
                     }
                 }
 
-                // 3. Push local playlists
+                for (pulled in toPull) {
+                    audioRepository.updateRecord(pulled)
+                }
+
+                var pushedTracks = 0
+                toPush.chunked(8).forEach { batch ->
+                    coroutineScope {
+                        batch.map { (syncId, cloudTrack) ->
+                            async { repository.upsertTrack(syncId, cloudTrack).getOrThrow() }
+                        }.awaitAll()
+                    }
+                    pushedTracks += batch.size
+                }
+
+                // 3. Push local playlists in bounded parallel batches
                 var pushedPlaylists = 0
-                for (plWithTracks: PlaylistWithTracks in localPlaylists) {
-                    val pl = plWithTracks.playlist
-                    val plSyncId = sanitizeFirestoreId(pl.effectiveSyncId())
-                    val trackIds = plWithTracks.tracks.map { sanitizeFirestoreId(it.effectiveSyncId()) }
-                    repository.upsertPlaylist(
-                        plSyncId,
-                        CloudPlaylist(
-                            userId = currentUserId,
-                            name = pl.name,
-                            description = pl.description,
-                            accentHex = pl.accentHex,
-                            trackSyncIds = trackIds
-                        )
-                    ).getOrThrow()
-                    pushedPlaylists++
+                localPlaylists.chunked(8).forEach { batch ->
+                    coroutineScope {
+                        batch.map { plWithTracks: PlaylistWithTracks ->
+                            async {
+                                val pl = plWithTracks.playlist
+                                val plSyncId = sanitizeFirestoreId(pl.effectiveSyncId())
+                                val trackIds = plWithTracks.tracks.map { sanitizeFirestoreId(it.effectiveSyncId()) }.take(200)
+                                repository.upsertPlaylist(
+                                    plSyncId,
+                                    CloudPlaylist(
+                                        userId = currentUserId,
+                                        name = pl.name.ifBlank { "Playlist" }.take(100),
+                                        description = pl.description.take(400),
+                                        accentHex = pl.accentHex.take(16),
+                                        trackSyncIds = trackIds
+                                    )
+                                ).getOrThrow()
+                            }
+                        }.awaitAll()
+                    }
+                    pushedPlaylists += batch.size
                 }
 
                 // 4. Pull remote playlists whose referenced local tracks exist on this device
@@ -214,19 +236,23 @@ class CloudSyncViewModel(
                     }
                 }
 
-                // 5. Push bookmarks
-                for (bm in localBookmarks) {
-                    val trackSync = syncIdByLocalId[bm.recordId] ?: continue
+                // 5. Push bookmarks in bounded parallel batches
+                val bookmarkTasks = localBookmarks.mapNotNull { bm ->
+                    val trackSync = syncIdByLocalId[bm.recordId] ?: return@mapNotNull null
                     val bmSyncId = sanitizeFirestoreId(bm.effectiveSyncId(trackSync))
-                    repository.upsertBookmark(
-                        bmSyncId,
-                        CloudBookmark(
-                            userId = currentUserId,
-                            trackSyncId = trackSync,
-                            positionMs = bm.positionMs,
-                            label = bm.label
-                        )
-                    ).getOrThrow()
+                    bmSyncId to CloudBookmark(
+                        userId = currentUserId,
+                        trackSyncId = trackSync,
+                        positionMs = bm.positionMs.coerceAtLeast(0L),
+                        label = bm.label.take(160)
+                    )
+                }
+                bookmarkTasks.chunked(8).forEach { batch ->
+                    coroutineScope {
+                        batch.map { (bmSyncId, cloudBm) ->
+                            async { repository.upsertBookmark(bmSyncId, cloudBm).getOrThrow() }
+                        }.awaitAll()
+                    }
                 }
 
                 val now = System.currentTimeMillis()

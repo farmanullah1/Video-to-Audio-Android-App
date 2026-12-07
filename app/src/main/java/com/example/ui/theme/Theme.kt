@@ -23,11 +23,13 @@ import androidx.core.view.WindowCompat
 enum class AppearanceMode { SYSTEM, LIGHT, DARK }
 
 val LocalStudioColors = staticCompositionLocalOf { LightColors }
+val LocalReduceTransparency = staticCompositionLocalOf { false }
+val LocalReduceMotion = staticCompositionLocalOf { false }
 
 object Studio {
     val colors: StudioColors
         @Composable get() = LocalStudioColors.current
-    val cardShape = RoundedCornerShape(20.dp)
+    val cardShape = RoundedCornerShape(22.dp)
     val chipShape = RoundedCornerShape(percent = 50)
     val sheetShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
     val pill = RoundedCornerShape(percent = 50)
@@ -42,7 +44,8 @@ fun StudioTheme(
     mode: AppearanceMode = AppearanceMode.SYSTEM,
     accentPalette: StudioAccentPalette = StudioAccentPalette.AZURE,
     dynamicArtworkAccent: Color? = null,
-    reduceMotion: Boolean = false,
+    reduceTransparency: Boolean = false,
+    reduceMotion: Boolean = reduceTransparency,
     content: @Composable () -> Unit
 ) {
     val dark = when (mode) {
@@ -59,7 +62,7 @@ fun StudioTheme(
     )
     val c = base.copy(
         accent = animatedAccent,
-        accentSoft = animatedAccent.copy(alpha = if (dark) 0.16f else 0.10f)
+        accentSoft = animatedAccent.copy(alpha = if (dark) 0.18f else 0.11f)
     )
 
     val scheme = if (dark) {
@@ -132,6 +135,8 @@ fun StudioTheme(
 
     CompositionLocalProvider(
         LocalStudioColors provides c,
+        LocalReduceTransparency provides reduceTransparency,
+        LocalReduceMotion provides reduceMotion,
         LocalContentColor provides c.label
     ) {
         MaterialTheme(
@@ -140,7 +145,7 @@ fun StudioTheme(
             shapes = Shapes(
                 small = RoundedCornerShape(12.dp),
                 medium = RoundedCornerShape(16.dp),
-                large = RoundedCornerShape(20.dp)
+                large = RoundedCornerShape(22.dp)
             ),
             content = content
         )

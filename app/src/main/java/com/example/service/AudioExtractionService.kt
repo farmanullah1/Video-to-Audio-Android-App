@@ -28,6 +28,9 @@ class AudioExtractionService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private lateinit var notificationManager: NotificationManager
 
+    @Volatile
+    private var isForegroundPromoted = false
+
     inner class LocalBinder : Binder() {
         fun getService(): AudioExtractionService = this@AudioExtractionService
     }
@@ -36,52 +39,71 @@ class AudioExtractionService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        activeInstance = this
         notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         createNotificationChannel()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        activeInstance = this
+        val title = intent?.getStringExtra(EXTRA_ITEM_TITLE) ?: "Preparing extraction..."
+        val progress = intent?.getIntExtra(EXTRA_PROGRESS, 0)?.coerceIn(0, 100) ?: 0
+        promoteForegroundIfNeeded(title, progress)
+
         when (intent?.action) {
             ACTION_STOP -> {
                 finishProcessing()
                 return START_NOT_STICKY
             }
             ACTION_UPDATE -> {
-                val title = intent.getStringExtra(EXTRA_ITEM_TITLE) ?: "Processing audio..."
-                val progress = intent.getIntExtra(EXTRA_PROGRESS, 0).coerceIn(0, 100)
+                if (pendingStop) {
+                    finishProcessing()
+                    return START_NOT_STICKY
+                }
+                val updateTitle = intent.getStringExtra(EXTRA_ITEM_TITLE) ?: "Processing audio..."
                 if (canPostNotifications(this)) {
-                    notificationManager.notify(NOTIFICATION_ID, buildNotification(title, progress))
+                    runCatching { notificationManager.notify(NOTIFICATION_ID, buildNotification(updateTitle, progress)) }
                 }
                 return START_NOT_STICKY
             }
             else -> {
-                val title = intent?.getStringExtra(EXTRA_ITEM_TITLE) ?: "Preparing extraction..."
-                val progress = intent?.getIntExtra(EXTRA_PROGRESS, 0)?.coerceIn(0, 100) ?: 0
-                val notification = buildNotification(title, progress)
-                try {
-                    val fgsType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                        ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-                    } else {
-                        0
-                    }
-                    ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, fgsType)
-                } catch (_: Exception) {
-                    // Fallback gracefully if foreground start is restricted by OEM background policy
+                if (pendingStop || intent == null) {
+                    finishProcessing()
                 }
                 return START_NOT_STICKY
             }
         }
     }
 
+    private fun promoteForegroundIfNeeded(title: String, progress: Int) {
+        if (isForegroundPromoted) return
+        val notification = buildNotification(title, progress)
+        try {
+            val fgsType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+            } else {
+                0
+            }
+            ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, fgsType)
+            isForegroundPromoted = true
+        } catch (_: Throwable) {
+            isForegroundPromoted = false
+            runCatching { stopSelf() }
+        }
+    }
+
     fun updateProgress(itemTitle: String, progressPercent: Int) {
         if (!canPostNotifications(this)) return
         val notification = buildNotification(itemTitle, progressPercent.coerceIn(0, 100))
-        notificationManager.notify(NOTIFICATION_ID, notification)
+        runCatching { notificationManager.notify(NOTIFICATION_ID, notification) }
     }
 
     fun finishProcessing() {
-        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
-        stopSelf()
+        pendingStop = false
+        isForegroundPromoted = false
+        activeInstance = null
+        runCatching { ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE) }
+        runCatching { stopSelf() }
     }
 
     private fun buildNotification(title: String, progress: Int): Notification {
@@ -98,7 +120,7 @@ class AudioExtractionService : Service() {
         val progressText = if (progress in 1..99) "$progress% complete" else "Converting audio on-device..."
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("Video to Audio Tool")
+            .setContentTitle("AuraExtract Studio")
             .setContentText("$title • $progressText")
             .setSmallIcon(android.R.drawable.stat_sys_download)
             .setOngoing(true)
@@ -125,6 +147,8 @@ class AudioExtractionService : Service() {
     }
 
     override fun onDestroy() {
+        if (activeInstance === this) activeInstance = null
+        isForegroundPromoted = false
         super.onDestroy()
         serviceScope.cancel()
     }
@@ -138,6 +162,11 @@ class AudioExtractionService : Service() {
         const val EXTRA_ITEM_TITLE = "extra_item_title"
         const val EXTRA_PROGRESS = "extra_progress"
 
+        @Volatile
+        private var activeInstance: AudioExtractionService? = null
+        @Volatile
+        private var pendingStop: Boolean = false
+
         fun canPostNotifications(context: Context): Boolean {
             return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 ContextCompat.checkSelfPermission(
@@ -150,39 +179,37 @@ class AudioExtractionService : Service() {
         }
 
         fun start(context: Context, itemTitle: String) {
+            pendingStop = false
+            val existing = activeInstance
+            if (existing != null) {
+                existing.updateProgress(itemTitle, 0)
+                return
+            }
             val intent = Intent(context, AudioExtractionService::class.java).apply {
                 action = ACTION_START
                 putExtra(EXTRA_ITEM_TITLE, itemTitle)
                 putExtra(EXTRA_PROGRESS, 0)
             }
             try {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    context.startForegroundService(intent)
-                } else {
-                    context.startService(intent)
-                }
-            } catch (_: Exception) {}
+                ContextCompat.startForegroundService(context, intent)
+            } catch (_: Throwable) {}
         }
 
         fun update(context: Context, itemTitle: String, progressPercent: Int) {
             if (!canPostNotifications(context)) return
-            val intent = Intent(context, AudioExtractionService::class.java).apply {
-                action = ACTION_UPDATE
-                putExtra(EXTRA_ITEM_TITLE, itemTitle)
-                putExtra(EXTRA_PROGRESS, progressPercent.coerceIn(0, 100))
-            }
-            try {
-                context.startService(intent)
-            } catch (_: Exception) {}
+            activeInstance?.updateProgress(itemTitle, progressPercent)
         }
 
         fun stop(context: Context) {
+            pendingStop = true
+            val existing = activeInstance
+            if (existing != null) {
+                existing.finishProcessing()
+                return
+            }
             try {
-                val intent = Intent(context, AudioExtractionService::class.java).apply {
-                    action = ACTION_STOP
-                }
-                context.stopService(intent)
-            } catch (_: Exception) {}
+                context.stopService(Intent(context, AudioExtractionService::class.java))
+            } catch (_: Throwable) {}
         }
     }
 }

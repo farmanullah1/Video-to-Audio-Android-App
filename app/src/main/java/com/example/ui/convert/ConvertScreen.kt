@@ -6,6 +6,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -49,13 +51,17 @@ import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -80,6 +86,7 @@ import com.example.ui.components.StudioProgress
 import com.example.ui.components.StudioScreenHeader
 import com.example.ui.theme.Studio
 import com.example.ui.theme.StudioType
+import com.example.ui.theme.glass
 
 @Composable
 fun ConvertScreen(
@@ -228,25 +235,40 @@ private fun EmptyConvertState(
 
             Box(
                 modifier = Modifier
-                    .size(84.dp)
-                    .clip(CircleShape)
-                    .background(c.accentSoft)
-                    .border(0.75.dp, c.accent.copy(alpha = 0.25f), CircleShape),
+                    .size(102.dp)
+                    .glass(CircleShape, accentTint = c.accent, elevated = true)
+                    .background(
+                        Brush.radialGradient(
+                            colors = listOf(
+                                c.accent.copy(alpha = if (c.isDark) 0.28f else 0.16f),
+                                Color.Transparent
+                            )
+                        )
+                    ),
                 contentAlignment = Alignment.Center
             ) {
-                if (isProbing || isLoadingSample) {
-                    CircularProgressIndicator(
-                        color = c.accent,
-                        strokeWidth = 2.5.dp,
-                        modifier = Modifier.size(32.dp)
-                    )
-                } else {
-                    Icon(
-                        imageVector = Icons.Default.GraphicEq,
-                        contentDescription = null,
-                        tint = c.accent,
-                        modifier = Modifier.size(38.dp)
-                    )
+                Box(
+                    modifier = Modifier
+                        .size(72.dp)
+                        .clip(CircleShape)
+                        .background(c.accentSoft)
+                        .border(0.85.dp, c.accent.copy(alpha = 0.35f), CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (isProbing || isLoadingSample) {
+                        CircularProgressIndicator(
+                            color = c.accent,
+                            strokeWidth = 2.5.dp,
+                            modifier = Modifier.size(30.dp)
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Default.GraphicEq,
+                            contentDescription = null,
+                            tint = c.accent,
+                            modifier = Modifier.size(36.dp)
+                        )
+                    }
                 }
             }
 
@@ -428,14 +450,15 @@ private fun QueueConvertContent(
     modifier: Modifier = Modifier
 ) {
     val c = Studio.colors
-    val totalDurationMs = probes.sumOf { it.durationMs ?: 0L }
+    val uniqueProbes = remember(probes) { probes.distinctBy { it.uri.toString() } }
+    val totalDurationMs = uniqueProbes.sumOf { it.durationMs ?: 0L }
     val formattedTotalDuration = AudioRepository.formatDuration(totalDurationMs)
-    val estimatedOutputBytes = remember(probes, customSettings, globalOptions) {
-        ConversionEstimator.estimateQueueBytes(probes, customSettings, globalOptions)
+    val estimatedOutputBytes = remember(uniqueProbes, customSettings, globalOptions) {
+        ConversionEstimator.estimateQueueBytes(uniqueProbes, customSettings, globalOptions)
     }
-    val failedCount = probes.count { it.uri.toString() in conversionErrors }
-    val convertibleCount = probes.count { it.isConvertible }
-    val invalidCount = probes.size - convertibleCount
+    val failedCount = uniqueProbes.count { it.uri.toString() in conversionErrors }
+    val convertibleCount = uniqueProbes.count { it.isConvertible }
+    val invalidCount = uniqueProbes.size - convertibleCount
     var showAddMenu by remember { mutableStateOf(false) }
 
     if (isWideLayout) {
@@ -446,13 +469,15 @@ private fun QueueConvertContent(
         ) {
             StudioScreenHeader(
                 title = "Convert Queue",
-                subtitle = "${probes.size} item${if (probes.size == 1) "" else "s"} • $formattedTotalDuration total",
+                subtitle = "${uniqueProbes.size} item${if (uniqueProbes.size == 1) "" else "s"} • $formattedTotalDuration total",
                 actions = {
                     if (!isConverting) {
                         Box {
                             IconButton(
                                 onClick = { showAddMenu = true },
-                                modifier = Modifier.testTag("queue_add_button")
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("queue_add_button")
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Add,
@@ -520,7 +545,9 @@ private fun QueueConvertContent(
                         }
                         IconButton(
                             onClick = onClearAll,
-                            modifier = Modifier.testTag("queue_clear_button")
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("queue_clear_button")
                         ) {
                             Icon(
                                 imageVector = Icons.Default.DeleteOutline,
@@ -574,7 +601,7 @@ private fun QueueConvertContent(
                             )
                         }
                     }
-                    items(probes, key = { it.uri.toString() }) { probe ->
+                    items(uniqueProbes, key = { it.uri.toString() }) { probe ->
                         SwipeableQueueProbeCard(
                             probe = probe,
                             settings = customSettings[probe.uri.toString()],
@@ -637,7 +664,7 @@ private fun QueueConvertContent(
         item {
             StudioScreenHeader(
                 title = "Convert Queue",
-                subtitle = "${probes.size} item${if (probes.size == 1) "" else "s"} • $formattedTotalDuration total",
+                subtitle = "${uniqueProbes.size} item${if (uniqueProbes.size == 1) "" else "s"} • $formattedTotalDuration total",
                 actions = {
                     if (!isConverting) {
                         Box {
@@ -791,7 +818,7 @@ private fun QueueConvertContent(
         }
 
         // Queue Items
-        items(probes, key = { it.uri.toString() }) { probe ->
+        items(uniqueProbes, key = { it.uri.toString() }) { probe ->
             SwipeableQueueProbeCard(
                 probe = probe,
                 settings = customSettings[probe.uri.toString()],
@@ -902,7 +929,9 @@ private fun GlobalOptionsSummaryCard(
                     Text(
                         text = "Preset: ${globalOptions.preset.label}",
                         style = StudioType.headline,
-                        color = c.label
+                        color = c.label,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Text(
                         text = buildString {
@@ -918,7 +947,7 @@ private fun GlobalOptionsSummaryCard(
                         },
                         style = StudioType.footnote,
                         color = c.labelSecondary,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
@@ -928,7 +957,8 @@ private fun GlobalOptionsSummaryCard(
                 text = "Options ›",
                 style = StudioType.subhead,
                 fontWeight = FontWeight.SemiBold,
-                color = c.accent
+                color = c.accent,
+                modifier = Modifier.padding(start = 8.dp)
             )
         }
     }
@@ -1020,14 +1050,15 @@ private fun SwipeableQueueProbeCard(
         return
     }
 
+    val currentOnRemove by rememberUpdatedState(onRemoveProbe)
     val dismissState = rememberSwipeToDismissBoxState(
-        confirmValueChange = { target ->
-            if (target == SwipeToDismissBoxValue.EndToStart) {
-                onRemoveProbe()
-                true
-            } else false
-        }
+        confirmValueChange = { target -> target == SwipeToDismissBoxValue.EndToStart }
     )
+    LaunchedEffect(dismissState.currentValue) {
+        if (dismissState.currentValue == SwipeToDismissBoxValue.EndToStart) {
+            currentOnRemove()
+        }
+    }
 
     SwipeToDismissBox(
         state = dismissState,
@@ -1061,6 +1092,7 @@ private fun SwipeableQueueProbeCard(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun QueueProbeCard(
     probe: MediaProbe,
@@ -1142,8 +1174,8 @@ private fun QueueProbeCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
+                    FlowRow(
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text(

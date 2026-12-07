@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -24,7 +25,9 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
@@ -68,6 +71,7 @@ import com.example.ui.components.StudioConfirmDialog
 import com.example.ui.components.studioTextFieldColors
 import com.example.ui.theme.Studio
 import com.example.ui.theme.StudioType
+import com.example.ui.theme.glass
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -137,14 +141,16 @@ fun ErrorLogSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = c.surfaceElevated,
-        shape = Studio.sheetShape
+        containerColor = if (com.example.ui.theme.LocalReduceTransparency.current) c.surfaceElevated else c.glassHighlight,
+        shape = Studio.sheetShape,
+        dragHandle = { com.example.ui.components.SheetDragHandle() }
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .fillMaxHeight(0.92f)
-                .navigationBarsPadding(),
+                .navigationBarsPadding()
+                .imePadding(),
             contentAlignment = Alignment.TopCenter
         ) {
             Column(
@@ -247,7 +253,10 @@ fun ErrorLogSheet(
                     },
                     trailingIcon = {
                         if (searchQuery.isNotEmpty()) {
-                            IconButton(onClick = { searchQuery = "" }) {
+                            IconButton(
+                                onClick = { searchQuery = "" },
+                                modifier = Modifier.size(48.dp)
+                            ) {
                                 Icon(imageVector = Icons.Default.Close, contentDescription = "Clear search")
                             }
                         }
@@ -436,10 +445,16 @@ fun ErrorLogSheet(
     if (showClearDialog) {
         AlertDialog(
             onDismissRequest = { showClearDialog = false },
+            shape = Studio.cardShape,
             containerColor = c.surfaceElevated,
             title = { Text("Clear Error Logs", style = StudioType.title, color = c.label) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(
+                    modifier = Modifier
+                        .verticalScroll(rememberScrollState())
+                        .imePadding(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                     Text(
                         text = "Choose whether to clear only resolved issues or wipe all ${logs.size} stored logs.",
                         style = StudioType.subhead,
@@ -467,7 +482,10 @@ fun ErrorLogSheet(
             },
             confirmButton = {},
             dismissButton = {
-                TextButton(onClick = { showClearDialog = false }) {
+                TextButton(
+                    onClick = { showClearDialog = false },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
                     Text("Cancel", color = c.labelSecondary)
                 }
             }
@@ -499,14 +517,19 @@ private fun SummaryStatTile(
     val c = Studio.colors
     Column(
         modifier = modifier
-            .clip(Studio.cardShape)
-            .background(c.surface)
-            .border(0.75.dp, c.separator, Studio.cardShape)
+            .glass(Studio.cardShape, accentTint = accent)
             .padding(horizontal = 12.dp, vertical = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Text(text = value, style = StudioType.title, color = accent, fontWeight = FontWeight.Bold)
-        Text(text = label, style = StudioType.caption, color = c.labelSecondary)
+        Text(
+            text = label,
+            style = StudioType.caption,
+            color = c.labelSecondary,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center
+        )
     }
 }
 
@@ -567,7 +590,9 @@ private fun ErrorLogListCard(
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 8.dp)
                 ) {
                     DiagnosticBadgePill(severity.label.uppercase(), severityColor(severity))
                     DiagnosticBadgePill(cause.shortLabel, causeColor(cause))

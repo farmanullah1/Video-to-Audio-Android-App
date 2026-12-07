@@ -65,6 +65,7 @@ import com.example.ui.components.TextAction
 import com.example.ui.components.studioTextFieldColors
 import com.example.ui.theme.Studio
 import com.example.ui.theme.StudioType
+import com.example.ui.theme.glass
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -87,7 +88,8 @@ internal fun DetailInfoExportSection(
     onShareZipBundle: () -> Unit,
     onStartWifiShare: () -> Unit,
     onExportToMusic: () -> Unit,
-    onShare: () -> Unit
+    onShare: () -> Unit,
+    onShowMessage: (String) -> Unit = {}
 ) {
     val c = Studio.colors
     val haptic = LocalHapticFeedback.current
@@ -145,9 +147,13 @@ internal fun DetailInfoExportSection(
                             text = "Choose Cover Photo",
                             icon = Icons.Default.Image,
                             onClick = {
-                                coverPickerLauncher.launch(
-                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                )
+                                try {
+                                    coverPickerLauncher.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                } catch (_: Throwable) {
+                                    onShowMessage("Unable to open photo picker")
+                                }
                             },
                             modifier = Modifier.testTag("choose_cover_photo_button")
                         )
@@ -494,9 +500,7 @@ private fun ExportActionTile(
         modifier = modifier
             .fillMaxWidth()
             .heightIn(min = 56.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .background(c.surfaceElevated)
-            .border(0.75.dp, c.separator, RoundedCornerShape(16.dp))
+            .glass(RoundedCornerShape(16.dp))
             .clickable { onClick() }
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -512,7 +516,14 @@ private fun ExportActionTile(
             Icon(imageVector = icon, contentDescription = null, tint = c.accent, modifier = Modifier.size(18.dp))
         }
         Column(modifier = Modifier.weight(1f)) {
-            Text(text = title, style = StudioType.subhead, fontWeight = FontWeight.SemiBold, color = c.label)
+            Text(
+                text = title,
+                style = StudioType.subhead,
+                fontWeight = FontWeight.SemiBold,
+                color = c.label,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
             Text(text = subtitle, style = StudioType.caption, color = c.labelSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }

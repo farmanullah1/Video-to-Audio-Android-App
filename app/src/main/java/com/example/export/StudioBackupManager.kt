@@ -18,13 +18,16 @@ import com.example.ui.RepeatMode
 import com.example.ui.theme.AppearanceMode
 import com.example.ui.theme.StudioAccentPalette
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import kotlin.coroutines.coroutineContext
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
@@ -113,8 +116,9 @@ object StudioBackupManager {
                         var coverEntryPath = ""
                         if (!rec.albumArtUri.isNullOrBlank()) {
                             val uri = Uri.parse(rec.albumArtUri)
-                            if (uri.scheme == "file" && !uri.path.isNullOrBlank()) {
-                                val coverFile = File(uri.path!!)
+                            val uriPath = uri.path
+                            if (uri.scheme == "file" && !uriPath.isNullOrBlank()) {
+                                val coverFile = File(uriPath)
                                 if (coverFile.exists() && coverFile.isFile) {
                                     val cCandidate = "covers/${sanitizeZipName(coverFile.name)}"
                                     coverEntryPath = uniqueZipEntry(cCandidate, usedCoverEntries)
@@ -217,22 +221,47 @@ object StudioBackupManager {
         try {
             var manifestJson: JSONObject? = null
             val extractedEntries = mutableMapOf<String, File>()
+            val copyBuf = ByteArray(32 * 1024)
+            var totalExtractedBytes = 0L
+            val maxArchiveBytes = 4L * 1024L * 1024L * 1024L // 4 GB safety guard
+            val maxManifestBytes = 16 * 1024 * 1024
 
             context.contentResolver.openInputStream(sourceUri)?.use { rawIn ->
                 ZipInputStream(rawIn).use { zis ->
                     var entry = zis.nextEntry
                     while (entry != null) {
+                        coroutineContext.ensureActive()
                         val name = entry.name
                         if (!entry.isDirectory && name.isNotBlank()) {
                             if (name == MANIFEST_NAME) {
-                                val text = zis.readBytes().toString(Charsets.UTF_8)
-                                manifestJson = JSONObject(text)
+                                val baos = ByteArrayOutputStream()
+                                var manifestTotal = 0
+                                while (true) {
+                                    val r = zis.read(copyBuf)
+                                    if (r <= 0) break
+                                    manifestTotal += r
+                                    if (manifestTotal > maxManifestBytes) {
+                                        error("Backup manifest exceeds allowed size.")
+                                    }
+                                    baos.write(copyBuf, 0, r)
+                                }
+                                manifestJson = JSONObject(baos.toString(Charsets.UTF_8.name()))
                             } else {
                                 val target = File(tempExtractDir, name)
                                 val canonicalBase = tempExtractDir.canonicalPath + File.separator
                                 if (target.canonicalPath.startsWith(canonicalBase)) {
                                     target.parentFile?.mkdirs()
-                                    FileOutputStream(target).use { out -> zis.copyTo(out) }
+                                    FileOutputStream(target).use { out ->
+                                        while (true) {
+                                            val r = zis.read(copyBuf)
+                                            if (r <= 0) break
+                                            totalExtractedBytes += r
+                                            if (totalExtractedBytes > maxArchiveBytes) {
+                                                error("Backup archive exceeds supported size limit.")
+                                            }
+                                            out.write(copyBuf, 0, r)
+                                        }
+                                    }
                                     extractedEntries[name] = target
                                 }
                             }

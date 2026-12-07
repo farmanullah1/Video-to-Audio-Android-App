@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -38,6 +39,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.AudioEntity
 import com.example.data.AudioRepository
@@ -46,8 +49,10 @@ import com.example.ui.components.AlbumCoverArt
 import com.example.ui.components.GroupedCard
 import com.example.ui.components.PrimaryButton
 import com.example.ui.components.SecondaryButton
+import com.example.ui.components.SheetDragHandle
 import com.example.ui.components.StudioProgress
 import com.example.ui.components.StudioSwitch
+import com.example.ui.theme.LocalReduceTransparency
 import com.example.ui.theme.Studio
 import com.example.ui.theme.StudioType
 import java.io.File
@@ -74,13 +79,15 @@ fun AudiogramExportSheet(
     ModalBottomSheet(
         onDismissRequest = { if (!isRendering) onDismiss() },
         sheetState = sheetState,
-        containerColor = c.background,
-        shape = Studio.sheetShape
+        containerColor = if (LocalReduceTransparency.current) c.surfaceElevated else c.glassHighlight,
+        shape = Studio.sheetShape,
+        dragHandle = { SheetDragHandle() }
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
+                .imePadding()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = Studio.screenPadding)
                 .padding(bottom = 24.dp),
@@ -123,7 +130,13 @@ fun AudiogramExportSheet(
                         cornerRadius = 12.dp
                     )
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(text = record.title, style = StudioType.headline, color = c.label, maxLines = 1)
+                        Text(
+                            text = record.title,
+                            style = StudioType.headline,
+                            color = c.label,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                         Text(
                             text = "${AudioRepository.formatDuration(minOf(record.durationMs, 180_000L))} clip • ${record.format.uppercase()}",
                             style = StudioType.caption,
@@ -169,7 +182,10 @@ fun AudiogramExportSheet(
                                     text = aspect.label,
                                     style = StudioType.caption,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = if (active) Color.White else c.label
+                                    color = if (active) Color.White else c.label,
+                                    maxLines = 2,
+                                    textAlign = TextAlign.Center,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }

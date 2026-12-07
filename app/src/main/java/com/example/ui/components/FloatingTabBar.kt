@@ -1,6 +1,9 @@
 package com.example.ui.components
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -14,6 +17,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Audiotrack
@@ -30,7 +34,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -40,6 +46,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.ui.theme.LocalReduceTransparency
 import com.example.ui.theme.Studio
 import com.example.ui.theme.StudioType
 import com.example.ui.theme.glass
@@ -54,7 +61,7 @@ enum class Tab(val label: String) {
 fun FloatingTabBar(
     selected: Tab,
     onSelect: (Tab) -> Unit,
-    reduceTransparency: Boolean = false,
+    reduceTransparency: Boolean = LocalReduceTransparency.current,
     queueBadgeCount: Int = 0,
     modifier: Modifier = Modifier
 ) {
@@ -71,12 +78,12 @@ fun FloatingTabBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .shadow(
-                    elevation = if (c.isDark) 12.dp else 6.dp,
+                    elevation = if (c.isDark) 14.dp else 8.dp,
                     shape = pillShape,
-                    spotColor = Color.Black.copy(alpha = if (c.isDark) 0.55f else 0.10f)
+                    spotColor = Color.Black.copy(alpha = if (c.isDark) 0.58f else 0.12f)
                 )
-                .glass(pillShape, opaque = reduceTransparency)
-                .padding(4.dp),
+                .glass(pillShape, opaque = reduceTransparency, elevated = true)
+                .padding(5.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -90,50 +97,90 @@ fun FloatingTabBar(
 
                 val itemBg by animateColorAsState(
                     targetValue = if (active) c.accentSoft else Color.Transparent,
-                    animationSpec = tween(180),
+                    animationSpec = tween(200),
                     label = "tabBg"
                 )
                 val itemTint by animateColorAsState(
                     targetValue = if (active) c.accent else c.labelSecondary,
-                    animationSpec = tween(180),
+                    animationSpec = tween(200),
                     label = "tabTint"
+                )
+                val itemScale by animateFloatAsState(
+                    targetValue = if (active) 1f else 0.96f,
+                    animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                    label = "tabScale"
                 )
 
                 Box(
                     modifier = Modifier
                         .weight(1f)
                         .heightIn(min = 48.dp)
+                        .graphicsLayer {
+                            scaleX = itemScale
+                            scaleY = itemScale
+                        }
                         .clip(pillShape)
                         .background(itemBg)
                         .then(
-                            if (active) Modifier.border(0.75.dp, c.accent.copy(alpha = 0.3f), pillShape)
-                            else Modifier
+                            if (active) {
+                                Modifier.border(
+                                    width = 0.85.dp,
+                                    brush = Brush.verticalGradient(
+                                        listOf(
+                                            Color.White.copy(alpha = if (c.isDark) 0.35f else 0.80f),
+                                            c.accent.copy(alpha = 0.38f)
+                                        )
+                                    ),
+                                    shape = pillShape
+                                )
+                            } else {
+                                Modifier
+                            }
                         )
                         .clickable(role = Role.Tab) { onSelect(tab) }
                         .semantics {
                             this.selected = active
-                            contentDescription = tab.label
+                            contentDescription = if (tab == Tab.CONVERT && queueBadgeCount > 0) {
+                                "${tab.label}, $queueBadgeCount queued"
+                            } else {
+                                tab.label
+                            }
                         }
                         .testTag("tab_${tab.name.lowercase()}"),
                     contentAlignment = Alignment.Center
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp)
                     ) {
-                        Icon(
-                            imageVector = icon,
-                            contentDescription = null,
-                            tint = itemTint,
-                            modifier = Modifier.size(18.dp)
-                        )
+                        Box(contentAlignment = Alignment.TopEnd) {
+                            Icon(
+                                imageVector = icon,
+                                contentDescription = null,
+                                tint = itemTint,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            if (tab == Tab.CONVERT && queueBadgeCount > 0) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(c.accent)
+                                        .padding(horizontal = 4.dp, vertical = 0.5.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = queueBadgeCount.toString(),
+                                        style = StudioType.mono,
+                                        fontSize = 8.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White
+                                    )
+                                }
+                            }
+                        }
                         Text(
-                            text = if (tab == Tab.CONVERT && queueBadgeCount > 0) {
-                                "${tab.label} ($queueBadgeCount)"
-                            } else {
-                                tab.label
-                            },
+                            text = tab.label,
                             style = StudioType.subhead,
                             fontSize = 13.sp,
                             fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
@@ -152,23 +199,23 @@ fun FloatingTabBar(
 fun StudioNavigationRail(
     selected: Tab,
     onSelect: (Tab) -> Unit,
-    reduceTransparency: Boolean = false,
+    reduceTransparency: Boolean = LocalReduceTransparency.current,
     queueBadgeCount: Int = 0,
     modifier: Modifier = Modifier
 ) {
     val c = Studio.colors
-    val railShape = RoundedCornerShape(24.dp)
+    val railShape = RoundedCornerShape(26.dp)
 
     Column(
         modifier = modifier
             .width(96.dp)
             .padding(vertical = 12.dp, horizontal = 10.dp)
             .shadow(
-                elevation = if (c.isDark) 12.dp else 4.dp,
+                elevation = if (c.isDark) 14.dp else 6.dp,
                 shape = railShape,
-                spotColor = Color.Black.copy(alpha = if (c.isDark) 0.55f else 0.08f)
+                spotColor = Color.Black.copy(alpha = if (c.isDark) 0.55f else 0.10f)
             )
-            .glass(railShape, opaque = reduceTransparency)
+            .glass(railShape, opaque = reduceTransparency, elevated = true)
             .padding(vertical = 14.dp, horizontal = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -182,12 +229,12 @@ fun StudioNavigationRail(
             }
             val itemBg by animateColorAsState(
                 targetValue = if (active) c.accentSoft else Color.Transparent,
-                animationSpec = tween(180),
+                animationSpec = tween(200),
                 label = "railBg"
             )
             val itemTint by animateColorAsState(
                 targetValue = if (active) c.accent else c.labelSecondary,
-                animationSpec = tween(180),
+                animationSpec = tween(200),
                 label = "railTint"
             )
 
@@ -198,31 +245,49 @@ fun StudioNavigationRail(
                     .clip(RoundedCornerShape(16.dp))
                     .background(itemBg)
                     .then(
-                        if (active) Modifier.border(0.75.dp, c.accent.copy(alpha = 0.3f), RoundedCornerShape(16.dp))
+                        if (active) Modifier.border(0.85.dp, c.accent.copy(alpha = 0.35f), RoundedCornerShape(16.dp))
                         else Modifier
                     )
                     .clickable(role = Role.Tab) { onSelect(tab) }
                     .semantics {
                         this.selected = active
-                        contentDescription = tab.label
+                        contentDescription = if (tab == Tab.CONVERT && queueBadgeCount > 0) {
+                            "${tab.label}, $queueBadgeCount queued"
+                        } else {
+                            tab.label
+                        }
                     }
                     .padding(vertical = 10.dp, horizontal = 4.dp)
                     .testTag("rail_tab_${tab.name.lowercase()}"),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = itemTint,
-                    modifier = Modifier.size(20.dp)
-                )
+                Box(contentAlignment = Alignment.TopEnd) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = itemTint,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    if (tab == Tab.CONVERT && queueBadgeCount > 0) {
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(c.accent)
+                                .padding(horizontal = 4.dp, vertical = 1.dp)
+                        ) {
+                            Text(
+                                text = queueBadgeCount.toString(),
+                                style = StudioType.mono,
+                                fontSize = 8.sp,
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
                 Text(
-                    text = if (tab == Tab.CONVERT && queueBadgeCount > 0) {
-                        "${tab.label} ($queueBadgeCount)"
-                    } else {
-                        tab.label
-                    },
+                    text = tab.label,
                     style = StudioType.caption,
                     fontSize = 11.sp,
                     fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,

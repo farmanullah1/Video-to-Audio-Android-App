@@ -138,8 +138,6 @@ object VoiceoverDuckingEngine {
         } finally {
             runCatching { workDir.deleteRecursively() }
         }
-    }.let { res ->
-        res
     }
 
     private suspend fun applySidechainMix(
@@ -254,7 +252,7 @@ object VoiceoverDuckingEngine {
         return total - (total % (TARGET_CHANNELS * 2))
     }
 
-    private fun decodeToStereo44kPcm(source: File, outPcm: File): Long {
+    private suspend fun decodeToStereo44kPcm(source: File, outPcm: File): Long {
         val extractor = MediaExtractor()
         var decoder: MediaCodec? = null
         var totalOutFrames = 0L
@@ -292,22 +290,30 @@ object VoiceoverDuckingEngine {
                 val info = MediaCodec.BufferInfo()
                 var inputDone = false
                 var outputDone = false
+                var postEosSpins = 0
                 var currentRate = srcRate
                 var currentCh = srcCh
                 var resampleCursor = 0.0
 
-                while (!outputDone) {
+                while (!outputDone && postEosSpins < 300) {
+                    coroutineContext.ensureActive()
                     if (!inputDone) {
                         val inIdx = decoder.dequeueInputBuffer(5000L)
                         if (inIdx >= 0) {
-                            val inBuf = decoder.getInputBuffer(inIdx)!!
-                            val sampleSize = extractor.readSampleData(inBuf, 0)
-                            if (sampleSize < 0) {
+                            val inBuf = decoder.getInputBuffer(inIdx)
+                            if (inBuf == null) {
                                 decoder.queueInputBuffer(inIdx, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
                                 inputDone = true
                             } else {
-                                decoder.queueInputBuffer(inIdx, 0, sampleSize, extractor.sampleTime, 0)
-                                extractor.advance()
+                                inBuf.clear()
+                                val sampleSize = extractor.readSampleData(inBuf, 0)
+                                if (sampleSize < 0) {
+                                    decoder.queueInputBuffer(inIdx, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                                    inputDone = true
+                                } else {
+                                    decoder.queueInputBuffer(inIdx, 0, sampleSize, extractor.sampleTime, 0)
+                                    extractor.advance()
+                                }
                             }
                         }
                     }
@@ -339,12 +345,15 @@ object VoiceoverDuckingEngine {
                             }
                         }
                         decoder.releaseOutputBuffer(outIdx, false)
+                    } else if (inputDone && outIdx == MediaCodec.INFO_TRY_AGAIN_LATER) {
+                        postEosSpins++
                     }
                 }
             }
             return totalOutFrames
         } finally {
-            runCatching { decoder?.stop(); decoder?.release() }
+            runCatching { decoder?.stop() }
+            runCatching { decoder?.release() }
             runCatching { extractor.release() }
         }
     }
@@ -361,32 +370,43 @@ object VoiceoverDuckingEngine {
         srcRate: Int,
         startCursor: Double
     ): ResampleResult {
-        val ch = srcCh.coerceAtLeast(1)
+        val ch = srcCh.coerceIn(1, 8)
         val totalSrcFrames = srcBytes.size / (ch * 2)
         if (totalSrcFrames <= 0) return ResampleResult(ByteArray(0), 0, 0.0)
 
-        val sb = ByteBuffer.wrap(srcBytes, 0, totalSrcFrames * ch * 2)
+        val alignedSrc = if (ch > 2) {
+            val stereoBytes = LoudnessNormalizer.mixChannels(srcBytes, ch, 2)
+            ResampleChannelData(stereoBytes, 2)
+        } else {
+            ResampleChannelData(srcBytes, ch)
+        }
+
+        val effCh = alignedSrc.channels
+        val effFrames = alignedSrc.bytes.size / (effCh * 2)
+        if (effFrames <= 0) return ResampleResult(ByteArray(0), 0, 0.0)
+
+        val sb = ByteBuffer.wrap(alignedSrc.bytes, 0, effFrames * effCh * 2)
             .order(ByteOrder.LITTLE_ENDIAN)
             .asShortBuffer()
-        val ratio = srcRate.toDouble() / TARGET_SAMPLE_RATE.toDouble()
-        val estOutFrames = (((totalSrcFrames - startCursor) / ratio).toInt() + 2).coerceAtLeast(1)
+        val ratio = srcRate.coerceAtLeast(1).toDouble() / TARGET_SAMPLE_RATE.toDouble()
+        val estOutFrames = (((effFrames - startCursor) / ratio).toInt() + 2).coerceAtLeast(1)
         val out = ByteArray(estOutFrames * TARGET_CHANNELS * 2)
         val outShorts = ByteBuffer.wrap(out).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
 
-        var pos = startCursor
+        var pos = startCursor.coerceAtLeast(0.0)
         var written = 0
-        while (pos < totalSrcFrames && written < estOutFrames) {
-            val idx0 = pos.toInt().coerceIn(0, totalSrcFrames - 1)
-            val idx1 = (idx0 + 1).coerceIn(0, totalSrcFrames - 1)
+        while (pos < effFrames && written < estOutFrames) {
+            val idx0 = pos.toInt().coerceIn(0, effFrames - 1)
+            val idx1 = (idx0 + 1).coerceIn(0, effFrames - 1)
             val frac = (pos - idx0).toFloat()
 
-            val l0 = sb.get(idx0 * ch).toFloat()
-            val l1 = sb.get(idx1 * ch).toFloat()
+            val l0 = sb.get(idx0 * effCh).toFloat()
+            val l1 = sb.get(idx1 * effCh).toFloat()
             val l = (l0 + (l1 - l0) * frac).toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
 
-            val r = if (ch >= 2) {
-                val r0 = sb.get(idx0 * ch + 1).toFloat()
-                val r1 = sb.get(idx1 * ch + 1).toFloat()
+            val r = if (effCh >= 2) {
+                val r0 = sb.get(idx0 * effCh + 1).toFloat()
+                val r1 = sb.get(idx1 * effCh + 1).toFloat()
                 (r0 + (r1 - r0) * frac).toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
             } else {
                 l
@@ -398,10 +418,15 @@ object VoiceoverDuckingEngine {
             pos += ratio
         }
         val actualBytes = out.copyOf(written * TARGET_CHANNELS * 2)
-        return ResampleResult(actualBytes, written, pos - totalSrcFrames)
+        return ResampleResult(actualBytes, written, (pos - effFrames).coerceAtLeast(0.0))
     }
 
-    private fun encodeStereoPcmToAacM4a(
+    private class ResampleChannelData(
+        val bytes: ByteArray,
+        val channels: Int
+    )
+
+    private suspend fun encodeStereoPcmToAacM4a(
         pcmFile: File,
         outFile: File,
         bitrateBps: Int,
@@ -413,12 +438,14 @@ object VoiceoverDuckingEngine {
             setInteger(MediaFormat.KEY_BIT_RATE, bitrateBps)
             setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 32 * 1024)
         }
-        val encoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
-        val muxer = MediaMuxer(outFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+        var encoder: MediaCodec? = null
+        var muxer: MediaMuxer? = null
         var muxerStarted = false
         var trackIndex = -1
 
         try {
+            encoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
+            muxer = MediaMuxer(outFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
             encoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
             encoder.start()
             val info = MediaCodec.BufferInfo()
@@ -427,32 +454,45 @@ object VoiceoverDuckingEngine {
             var framesEncoded = 0L
             var inputDone = false
             var outputDone = false
+            var postEosSpins = 0
 
             FileInputStream(pcmFile).use { fis ->
-                while (!outputDone) {
+                while (!outputDone && postEosSpins < 300) {
+                    coroutineContext.ensureActive()
                     if (!inputDone) {
                         val inIdx = encoder.dequeueInputBuffer(5000L)
                         if (inIdx >= 0) {
-                            val inBuf = encoder.getInputBuffer(inIdx)!!
-                            inBuf.clear()
-                            val toRead = minOf(chunk.size, inBuf.capacity())
-                            val read = fis.read(chunk, 0, toRead)
-                            if (read <= 0) {
+                            val inBuf = encoder.getInputBuffer(inIdx)
+                            if (inBuf == null) {
                                 val ptsUs = (framesEncoded * 1_000_000L) / TARGET_SAMPLE_RATE
                                 encoder.queueInputBuffer(inIdx, 0, 0, ptsUs, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
                                 inputDone = true
                             } else {
-                                inBuf.put(chunk, 0, read)
-                                val ptsUs = (framesEncoded * 1_000_000L) / TARGET_SAMPLE_RATE
-                                encoder.queueInputBuffer(inIdx, 0, read, ptsUs, 0)
-                                framesEncoded += (read / (TARGET_CHANNELS * 2))
-                                bytesReadTotal += read
-                                onProgress((bytesReadTotal.toFloat() / totalBytes).coerceIn(0f, 1f))
+                                inBuf.clear()
+                                val frameBytes = TARGET_CHANNELS * 2
+                                val rawMax = minOf(chunk.size, inBuf.capacity())
+                                val toRead = ((rawMax / frameBytes) * frameBytes).coerceAtLeast(frameBytes)
+                                val read = fis.read(chunk, 0, toRead)
+                                if (read <= 0) {
+                                    val ptsUs = (framesEncoded * 1_000_000L) / TARGET_SAMPLE_RATE
+                                    encoder.queueInputBuffer(inIdx, 0, 0, ptsUs, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                                    inputDone = true
+                                } else {
+                                    inBuf.put(chunk, 0, read)
+                                    val ptsUs = (framesEncoded * 1_000_000L) / TARGET_SAMPLE_RATE
+                                    encoder.queueInputBuffer(inIdx, 0, read, ptsUs, 0)
+                                    framesEncoded += (read / (TARGET_CHANNELS * 2))
+                                    bytesReadTotal += read
+                                    onProgress((bytesReadTotal.toFloat() / totalBytes).coerceIn(0f, 1f))
+                                }
                             }
                         }
                     }
 
                     var outIdx = encoder.dequeueOutputBuffer(info, 5000L)
+                    if (inputDone && outIdx == MediaCodec.INFO_TRY_AGAIN_LATER) {
+                        postEosSpins++
+                    }
                     while (outIdx >= 0 || outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                         if (outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                             if (!muxerStarted) {
@@ -478,10 +518,10 @@ object VoiceoverDuckingEngine {
                 }
             }
         } finally {
-            runCatching { encoder.stop() }
-            runCatching { encoder.release() }
-            runCatching { if (muxerStarted) muxer.stop() }
-            runCatching { muxer.release() }
+            runCatching { encoder?.stop() }
+            runCatching { encoder?.release() }
+            runCatching { if (muxerStarted) muxer?.stop() }
+            runCatching { muxer?.release() }
         }
     }
 

@@ -16,7 +16,9 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.AutoFixHigh
@@ -28,6 +30,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -40,6 +43,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.ai.AiTrackInsights
@@ -55,6 +59,7 @@ import com.example.ui.components.TextAction
 import com.example.ui.components.studioTextFieldColors
 import com.example.ui.theme.Studio
 import com.example.ui.theme.StudioType
+import com.example.ui.theme.glass
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -135,17 +140,20 @@ internal fun DetailTextAiSection(
                         color = c.accent
                     )
                     if (!aiStreamingTranscript.isNullOrBlank()) {
+                        val streamScroll = rememberScrollState()
+                        LaunchedEffect(aiStreamingTranscript) {
+                            streamScroll.animateScrollTo(streamScroll.maxValue)
+                        }
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .heightIn(min = 60.dp, max = 140.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(c.surfaceElevated)
-                                .border(0.75.dp, c.separator, RoundedCornerShape(12.dp))
+                                .glass(RoundedCornerShape(12.dp), elevated = true)
+                                .verticalScroll(streamScroll)
                                 .padding(10.dp)
                         ) {
                             Text(
-                                text = aiStreamingTranscript.takeLast(500),
+                                text = aiStreamingTranscript.takeLast(1200),
                                 style = StudioType.mono,
                                 color = c.label
                             )
@@ -390,7 +398,9 @@ internal fun DetailTextAiSection(
                         Text(
                             text = "Tap to Sync @ ${AudioRepository.formatDuration(currentPositionMs)}",
                             style = StudioType.headline,
-                            color = c.accent
+                            color = c.accent,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -422,9 +432,7 @@ internal fun DetailToolPillButton(
     Row(
         modifier = modifier
             .heightIn(min = 48.dp)
-            .clip(Studio.pill)
-            .background(c.surfaceElevated)
-            .border(0.75.dp, c.separator, Studio.pill)
+            .glass(Studio.pill)
             .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -442,8 +450,10 @@ internal fun DetailToolPillButton(
             style = StudioType.caption,
             fontWeight = FontWeight.SemiBold,
             color = if (enabled) c.label else c.labelTertiary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
+            maxLines = 2,
+            textAlign = TextAlign.Center,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false)
         )
     }
 }

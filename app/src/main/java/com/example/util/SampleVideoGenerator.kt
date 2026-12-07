@@ -28,18 +28,8 @@ object SampleVideoGenerator {
         val durationSeconds = 4
         val numSamples = sampleRate * durationSeconds
 
-        val muxer = MediaMuxer(sampleFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
-
-        // Setup AAC Audio Encoder
-        val audioFormat = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, sampleRate, channels).apply {
-            setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
-            setInteger(MediaFormat.KEY_BIT_RATE, 192000)
-            setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 16384)
-        }
-        val audioEncoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
-        audioEncoder.configure(audioFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-        audioEncoder.start()
-
+        var muxer: MediaMuxer? = null
+        var audioEncoder: MediaCodec? = null
         var audioTrackIndex = -1
         var muxerStarted = false
         val bufferInfo = MediaCodec.BufferInfo()
@@ -64,59 +54,85 @@ object SampleVideoGenerator {
         var pcmOffset = 0
         var isPcmDone = false
         var isEncoderDone = false
+        var spinCount = 0
 
         try {
-            while (!isEncoderDone) {
+            muxer = MediaMuxer(sampleFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+
+            // Setup AAC Audio Encoder
+            val audioFormat = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, sampleRate, channels).apply {
+                setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
+                setInteger(MediaFormat.KEY_BIT_RATE, 192000)
+                setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 16384)
+            }
+            audioEncoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
+            audioEncoder.configure(audioFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            audioEncoder.start()
+
+            while (!isEncoderDone && spinCount < 8000) {
+                spinCount++
                 if (!isPcmDone) {
                     val inIndex = audioEncoder.dequeueInputBuffer(5000L)
                     if (inIndex >= 0) {
-                        val inBuffer = audioEncoder.getInputBuffer(inIndex)!!
-                        inBuffer.clear()
-                        val bytesRemaining = pcmBytes.size - pcmOffset
-                        val bytesToPut = minOf(inBuffer.capacity(), bytesRemaining)
-
-                        if (bytesToPut > 0) {
-                            inBuffer.put(pcmBytes, pcmOffset, bytesToPut)
-                            val presentationTimeUs = (pcmOffset.toLong() * 1_000_000L) / (sampleRate * channels * 2)
-                            pcmOffset += bytesToPut
-                            val flags = if (pcmOffset >= pcmBytes.size) {
-                                isPcmDone = true
-                                MediaCodec.BUFFER_FLAG_END_OF_STREAM
-                            } else 0
-                            audioEncoder.queueInputBuffer(inIndex, 0, bytesToPut, presentationTimeUs, flags)
-                        } else {
-                            isPcmDone = true
+                        val inBuffer = audioEncoder.getInputBuffer(inIndex)
+                        if (inBuffer == null) {
                             audioEncoder.queueInputBuffer(inIndex, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                            isPcmDone = true
+                        } else {
+                            inBuffer.clear()
+                            val frameBytes = channels * 2
+                            val bytesRemaining = pcmBytes.size - pcmOffset
+                            val rawToPut = minOf(inBuffer.capacity(), bytesRemaining)
+                            val bytesToPut = if (rawToPut >= frameBytes) (rawToPut / frameBytes) * frameBytes else rawToPut
+
+                            if (bytesToPut > 0) {
+                                val presentationTimeUs = (pcmOffset.toLong() * 1_000_000L) / (sampleRate * channels * 2)
+                                inBuffer.put(pcmBytes, pcmOffset, bytesToPut)
+                                pcmOffset += bytesToPut
+                                audioEncoder.queueInputBuffer(inIndex, 0, bytesToPut, presentationTimeUs, 0)
+                            } else {
+                                val endPtsUs = (pcmOffset.toLong() * 1_000_000L) / (sampleRate * channels * 2)
+                                isPcmDone = true
+                                audioEncoder.queueInputBuffer(inIndex, 0, 0, endPtsUs, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                            }
                         }
                     }
                 }
 
                 var outIndex = audioEncoder.dequeueOutputBuffer(bufferInfo, 5000L)
-                while (outIndex >= 0) {
-                    if (bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) {
-                        isEncoderDone = true
+                while (outIndex >= 0 || outIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                    if (outIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                        if (!muxerStarted) {
+                            audioTrackIndex = muxer.addTrack(audioEncoder.outputFormat)
+                            muxer.start()
+                            muxerStarted = true
+                        }
+                    } else if (outIndex >= 0) {
+                        if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
+                            isEncoderDone = true
+                        }
+                        if (bufferInfo.size > 0 && muxerStarted && (bufferInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0) {
+                            val outBuffer = audioEncoder.getOutputBuffer(outIndex)
+                            if (outBuffer != null) {
+                                outBuffer.position(bufferInfo.offset)
+                                outBuffer.limit(bufferInfo.offset + bufferInfo.size)
+                                muxer.writeSampleData(audioTrackIndex, outBuffer, bufferInfo)
+                            }
+                        }
+                        audioEncoder.releaseOutputBuffer(outIndex, false)
                     }
-                    if (bufferInfo.size > 0 && muxerStarted) {
-                        val outBuffer = audioEncoder.getOutputBuffer(outIndex)!!
-                        outBuffer.position(bufferInfo.offset)
-                        outBuffer.limit(bufferInfo.offset + bufferInfo.size)
-                        muxer.writeSampleData(audioTrackIndex, outBuffer, bufferInfo)
-                    }
-                    audioEncoder.releaseOutputBuffer(outIndex, false)
+                    if (isEncoderDone) break
                     outIndex = audioEncoder.dequeueOutputBuffer(bufferInfo, 0L)
                 }
-
-                if (outIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED && !muxerStarted) {
-                    audioTrackIndex = muxer.addTrack(audioEncoder.outputFormat)
-                    muxer.start()
-                    muxerStarted = true
-                }
             }
+        } catch (t: Throwable) {
+            try { sampleFile.delete() } catch (_: Exception) {}
+            throw t
         } finally {
-            try { audioEncoder.stop() } catch (_: Exception) {}
-            try { audioEncoder.release() } catch (_: Exception) {}
-            try { if (muxerStarted) muxer.stop() } catch (_: Exception) {}
-            try { muxer.release() } catch (_: Exception) {}
+            try { audioEncoder?.stop() } catch (_: Exception) {}
+            try { audioEncoder?.release() } catch (_: Exception) {}
+            try { if (muxerStarted) muxer?.stop() } catch (_: Exception) {}
+            try { muxer?.release() } catch (_: Exception) {}
         }
 
         FileProvider.getUriForFile(context, "${context.packageName}.provider", sampleFile)

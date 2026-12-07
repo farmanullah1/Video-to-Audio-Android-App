@@ -42,9 +42,9 @@ object WavWriter {
         buffer.put("data".toByteArray(Charsets.US_ASCII))
         buffer.putInt(pcmDataLength.toInt())
 
-        val raf = RandomAccessFile(file, "rw")
-        raf.seek(0)
-        raf.write(header)
-        raf.close()
+        RandomAccessFile(file, "rw").use { raf ->
+            raf.seek(0)
+            raf.write(header)
+        }
     }
 }

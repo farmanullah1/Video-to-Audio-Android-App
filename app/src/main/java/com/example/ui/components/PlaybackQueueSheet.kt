@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -68,24 +69,16 @@ fun PlaybackQueueSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = c.surfaceElevated,
+        containerColor = if (com.example.ui.theme.LocalReduceTransparency.current) c.surfaceElevated else c.glassHighlight,
         shape = Studio.sheetShape,
-        dragHandle = {
-            Box(
-                modifier = Modifier
-                    .padding(vertical = 10.dp)
-                    .width(36.dp)
-                    .height(4.dp)
-                    .clip(CircleShape)
-                    .background(c.separator)
-            )
-        }
+        dragHandle = { SheetDragHandle() }
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .navigationBarsPadding()
                 .padding(horizontal = Studio.screenPadding)
-                .padding(bottom = 28.dp),
+                .padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(
@@ -136,7 +129,9 @@ fun PlaybackQueueSheet(
                         text = if (isShuffleEnabled) "  Shuffle On" else "  Shuffle Off",
                         style = StudioType.caption,
                         fontWeight = FontWeight.SemiBold,
-                        color = if (isShuffleEnabled) Color.White else c.label
+                        color = if (isShuffleEnabled) Color.White else c.label,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
 
@@ -169,7 +164,9 @@ fun PlaybackQueueSheet(
                         text = repeatLabel,
                         style = StudioType.caption,
                         fontWeight = FontWeight.SemiBold,
-                        color = if (repeatActive) Color.White else c.label
+                        color = if (repeatActive) Color.White else c.label,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -197,7 +194,7 @@ fun PlaybackQueueSheet(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     contentPadding = PaddingValues(vertical = 4.dp)
                 ) {
-                    itemsIndexed(queueRecords, key = { _, rec -> rec.id }) { index, record ->
+                    itemsIndexed(queueRecords, key = { index, rec -> "${index}_${rec.id}" }) { index, record ->
                         val isCurrent = record.id == currentlyPlayingId
                         Row(
                             modifier = Modifier
@@ -256,7 +253,8 @@ fun PlaybackQueueSheet(
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 IconButton(
                                     onClick = { onMoveItem(index, index - 1) },
-                                    enabled = index > 0
+                                    enabled = index > 0,
+                                    modifier = Modifier.size(48.dp)
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.ArrowUpward,
@@ -267,7 +265,8 @@ fun PlaybackQueueSheet(
                                 }
                                 IconButton(
                                     onClick = { onMoveItem(index, index + 1) },
-                                    enabled = index < queueRecords.lastIndex
+                                    enabled = index < queueRecords.lastIndex,
+                                    modifier = Modifier.size(48.dp)
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.ArrowDownward,
@@ -277,7 +276,10 @@ fun PlaybackQueueSheet(
                                     )
                                 }
                                 if (queueRecords.size > 1 && !isCurrent) {
-                                    IconButton(onClick = { onRemoveFromQueue(record.id) }) {
+                                    IconButton(
+                                        onClick = { onRemoveFromQueue(record.id) },
+                                        modifier = Modifier.size(48.dp)
+                                    ) {
                                         Icon(
                                             imageVector = Icons.Default.Close,
                                             contentDescription = "Remove from queue",

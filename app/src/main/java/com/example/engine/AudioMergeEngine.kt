@@ -223,12 +223,19 @@ object AudioMergeEngine {
             } else {
                 val activeEncoder = encoder ?: return
                 var offset = 0
+                var feedSpins = 0
                 while (offset < chunk.size) {
                     val encInIndex = activeEncoder.dequeueInputBuffer(5000L)
                     if (encInIndex >= 0) {
-                        val encInBuf = activeEncoder.getInputBuffer(encInIndex)!!
+                        feedSpins = 0
+                        val encInBuf = activeEncoder.getInputBuffer(encInIndex)
+                        if (encInBuf == null) {
+                            drainEncoder()
+                            break
+                        }
                         encInBuf.clear()
-                        val sliceLen = minOf(encInBuf.capacity(), chunk.size - offset)
+                        val rawSlice = minOf(encInBuf.capacity(), chunk.size - offset)
+                        val sliceLen = if (rawSlice >= bytesPerOutFrame) (rawSlice / bytesPerOutFrame) * bytesPerOutFrame else rawSlice
                         encInBuf.put(chunk, offset, sliceLen)
                         val ptsUs = (encodedFrames * 1_000_000L) / outSampleRate.coerceAtLeast(1)
                         activeEncoder.queueInputBuffer(encInIndex, 0, sliceLen, ptsUs, 0)
@@ -236,6 +243,7 @@ object AudioMergeEngine {
                         offset += sliceLen
                     } else {
                         drainEncoder()
+                        if (++feedSpins > 400) break
                     }
                 }
                 drainEncoder()
@@ -393,10 +401,11 @@ object AudioMergeEngine {
                         inFmt.getInteger(MediaFormat.KEY_SAMPLE_RATE).coerceIn(8000, 192000)
                     } else 44100
                     var srcChannels = if (inFmt.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
-                        inFmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceIn(1, 2)
+                        inFmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceIn(1, 8)
                     } else 2
 
-                    val mime = inFmt.getString(MediaFormat.KEY_MIME)!!
+                    val mime = inFmt.getString(MediaFormat.KEY_MIME)
+                        ?: throw IllegalStateException("Missing audio MIME in ${source.title}")
                     decoder = MediaCodec.createDecoderByType(mime).apply {
                         configure(inFmt, null, null, 0)
                         start()
@@ -405,36 +414,45 @@ object AudioMergeEngine {
                     val decInfo = MediaCodec.BufferInfo()
                     var decInputDone = false
                     var decOutputDone = false
+                    var decPostEosSpins = 0
 
-                    while (!decOutputDone) {
+                    while (!decOutputDone && decPostEosSpins < 300) {
                         currentCoroutineContext().ensureActive()
                         if (!decInputDone) {
                             val inIdx = decoder.dequeueInputBuffer(5000L)
                             if (inIdx >= 0) {
-                                val inBuf = decoder.getInputBuffer(inIdx)!!
-                                inBuf.clear()
-                                val sampleSize = extractor.readSampleData(inBuf, 0)
-                                val ptsUs = extractor.sampleTime
-                                if (sampleSize < 0 || (endUs > 0 && ptsUs > endUs)) {
+                                val inBuf = decoder.getInputBuffer(inIdx)
+                                if (inBuf == null) {
                                     decoder.queueInputBuffer(inIdx, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
                                     decInputDone = true
                                 } else {
-                                    decoder.queueInputBuffer(inIdx, 0, sampleSize, ptsUs, 0)
-                                    extractor.advance()
-                                    val itemFrac = ((ptsUs - startUs).toFloat() / rangeUs.toFloat()).coerceIn(0f, 1f)
-                                    emit(EngineEvent.Progress(((idx + itemFrac) / totalSources.toFloat()).coerceIn(0f, 0.94f)))
+                                    inBuf.clear()
+                                    val sampleSize = extractor.readSampleData(inBuf, 0)
+                                    val ptsUs = extractor.sampleTime
+                                    if (sampleSize < 0 || (endUs > 0 && ptsUs > endUs)) {
+                                        decoder.queueInputBuffer(inIdx, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                                        decInputDone = true
+                                    } else {
+                                        decoder.queueInputBuffer(inIdx, 0, sampleSize, ptsUs, 0)
+                                        extractor.advance()
+                                        val itemFrac = ((ptsUs - startUs).toFloat() / rangeUs.toFloat()).coerceIn(0f, 1f)
+                                        emit(EngineEvent.Progress(((idx + itemFrac) / totalSources.toFloat()).coerceIn(0f, 0.94f)))
+                                    }
                                 }
                             }
                         }
 
                         var decOutIdx = decoder.dequeueOutputBuffer(decInfo, 5000L)
+                        if (decInputDone && decOutIdx == MediaCodec.INFO_TRY_AGAIN_LATER) {
+                            decPostEosSpins++
+                        }
                         if (decOutIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                             val fmt = decoder.outputFormat
                             if (fmt.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
                                 srcRate = fmt.getInteger(MediaFormat.KEY_SAMPLE_RATE).coerceIn(8000, 192000)
                             }
                             if (fmt.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
-                                srcChannels = fmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceIn(1, 2)
+                                srcChannels = fmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceIn(1, 8)
                             }
                             decOutIdx = decoder.dequeueOutputBuffer(decInfo, 0L)
                         }
@@ -559,25 +577,27 @@ object AudioMergeEngine {
                     pcmDataLength = totalWavPcmBytes
                 )
             } else {
-                val activeEncoder = encoder!!
-                var eosQueued = false
-                var eosTries = 0
-                while (!eosQueued && eosTries < 50) {
-                    val inIdx = activeEncoder.dequeueInputBuffer(5000L)
-                    if (inIdx >= 0) {
-                        val ptsUs = (encodedFrames * 1_000_000L) / outSampleRate.coerceAtLeast(1)
-                        activeEncoder.queueInputBuffer(inIdx, 0, 0, ptsUs, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
-                        eosQueued = true
-                    } else {
-                        drainEncoder()
+                val activeEncoder = encoder
+                if (activeEncoder != null) {
+                    var eosQueued = false
+                    var eosTries = 0
+                    while (!eosQueued && eosTries < 50) {
+                        val inIdx = activeEncoder.dequeueInputBuffer(5000L)
+                        if (inIdx >= 0) {
+                            val ptsUs = (encodedFrames * 1_000_000L) / outSampleRate.coerceAtLeast(1)
+                            activeEncoder.queueInputBuffer(inIdx, 0, 0, ptsUs, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                            eosQueued = true
+                        } else {
+                            drainEncoder()
+                        }
+                        eosTries++
                     }
-                    eosTries++
-                }
-                var encDone = false
-                var drainSpins = 0
-                while (!encDone && drainSpins < 250) {
-                    encDone = drainEncoder(markEosFlag = true)
-                    drainSpins++
+                    var encDone = false
+                    var drainSpins = 0
+                    while (!encDone && drainSpins < 250) {
+                        encDone = drainEncoder(markEosFlag = true)
+                        drainSpins++
+                    }
                 }
                 rawOut?.flush()
             }

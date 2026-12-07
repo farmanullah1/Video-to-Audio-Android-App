@@ -39,11 +39,16 @@ class MainActivity : ComponentActivity() {
 
     private fun handleIncomingShareIntent(intent: Intent?) {
         if (intent == null) return
-        if (intent.getBooleanExtra(StudioWidgetProvider.EXTRA_OPEN_RECORDER, false)) {
+        val openRecorder = runCatching {
+            intent.getBooleanExtra(StudioWidgetProvider.EXTRA_OPEN_RECORDER, false)
+        }.getOrDefault(false)
+        if (openRecorder) {
             intent.removeExtra(StudioWidgetProvider.EXTRA_OPEN_RECORDER)
             viewModel.requestOpenRecorderFromShortcut()
         }
-        val widgetAction = intent.getStringExtra(StudioWidgetProvider.EXTRA_WIDGET_ACTION)
+        val widgetAction = runCatching {
+            intent.getStringExtra(StudioWidgetProvider.EXTRA_WIDGET_ACTION)
+        }.getOrNull()
         if (!widgetAction.isNullOrBlank()) {
             intent.removeExtra(StudioWidgetProvider.EXTRA_WIDGET_ACTION)
             when (widgetAction) {
@@ -57,9 +62,12 @@ class MainActivity : ComponentActivity() {
 
         val uris = extractStreamUris(intent, action)
         if (uris.isNotEmpty()) {
+            val firstResolvedMime = runCatching {
+                contentResolver.getType(uris.first())
+            }.getOrNull()
             val resolvedMime = ShareIntentHelper.resolveMimeType(
                 declaredType = declaredType,
-                firstResolvedMime = contentResolver.getType(uris.first())
+                firstResolvedMime = firstResolvedMime
             )
             if (resolvedMime.startsWith("video/") || resolvedMime.startsWith("audio/")) {
                 intent.action = null
@@ -69,33 +77,35 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun extractStreamUris(intent: Intent, action: String?): List<Uri> {
-        val fromExtra = when (action) {
-            Intent.ACTION_SEND -> {
-                val uri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
-                } else {
-                    @Suppress("DEPRECATION")
-                    intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
+        val fromExtra = runCatching {
+            when (action) {
+                Intent.ACTION_SEND -> {
+                    val uri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+                    } else {
+                        @Suppress("DEPRECATION")
+                        intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
+                    }
+                    listOfNotNull(uri)
                 }
-                listOfNotNull(uri)
-            }
-            Intent.ACTION_SEND_MULTIPLE -> {
-                val list = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)
-                } else {
-                    @Suppress("DEPRECATION")
-                    intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)
+                Intent.ACTION_SEND_MULTIPLE -> {
+                    val list = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)
+                    } else {
+                        @Suppress("DEPRECATION")
+                        intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)
+                    }
+                    list.orEmpty()
                 }
-                list.orEmpty()
+                else -> emptyList()
             }
-            else -> emptyList()
-        }
+        }.getOrDefault(emptyList())
         if (fromExtra.isNotEmpty()) return fromExtra.distinct()
 
-        val clipData = intent.clipData ?: return emptyList()
+        val clipData = runCatching { intent.clipData }.getOrNull() ?: return emptyList()
         val fromClip = ArrayList<Uri>(clipData.itemCount)
         for (i in 0 until clipData.itemCount) {
-            clipData.getItemAt(i)?.uri?.let { fromClip.add(it) }
+            runCatching { clipData.getItemAt(i)?.uri }.getOrNull()?.let { fromClip.add(it) }
         }
         return fromClip.distinct()
     }

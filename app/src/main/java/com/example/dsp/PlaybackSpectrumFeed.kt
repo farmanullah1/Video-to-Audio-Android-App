@@ -18,7 +18,10 @@ import kotlin.math.sin
  */
 class PlaybackSpectrumFeed {
 
+    private val lock = Any()
     private var visualizer: Visualizer? = null
+    @Volatile
+    private var isReleased: Boolean = false
     @Volatile
     var isLiveFftActive: Boolean = false
         private set
@@ -29,59 +32,73 @@ class PlaybackSpectrumFeed {
         bandCount: Int = DEFAULT_BAND_COUNT,
         onBands: (List<Float>) -> Unit
     ) {
-        release()
-        if (audioSessionId <= 0) return
-        val hasPermission = ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.RECORD_AUDIO
-        ) == PackageManager.PERMISSION_GRANTED
-        if (!hasPermission) return
+        synchronized(lock) {
+            releaseInternal()
+            if (audioSessionId <= 0) return
+            val hasPermission = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.RECORD_AUDIO
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!hasPermission) return
 
-        runCatching {
-            val range = Visualizer.getCaptureSizeRange()
-            val captureSize = if (range.size >= 2) {
-                minOf(512, range[1]).coerceAtLeast(range[0])
-            } else {
-                256
-            }
-            val viz = Visualizer(audioSessionId).apply {
-                this.captureSize = captureSize
-                setDataCaptureListener(
-                    object : Visualizer.OnDataCaptureListener {
-                        override fun onWaveFormDataCapture(
-                            visualizer: Visualizer?,
-                            waveform: ByteArray?,
-                            samplingRate: Int
-                        ) = Unit
+            isReleased = false
+            runCatching {
+                val range = Visualizer.getCaptureSizeRange()
+                val captureSize = if (range.size >= 2) {
+                    minOf(512, range[1]).coerceAtLeast(range[0])
+                } else {
+                    256
+                }
+                val viz = Visualizer(audioSessionId).apply {
+                    this.captureSize = captureSize
+                    setDataCaptureListener(
+                        object : Visualizer.OnDataCaptureListener {
+                            override fun onWaveFormDataCapture(
+                                visualizer: Visualizer?,
+                                waveform: ByteArray?,
+                                samplingRate: Int
+                            ) = Unit
 
-                        override fun onFftDataCapture(
-                            visualizer: Visualizer?,
-                            fft: ByteArray?,
-                            samplingRate: Int
-                        ) {
-                            if (fft == null || fft.size < 4) return
-                            isLiveFftActive = true
-                            onBands(fftBytesToBands(fft, bandCount))
-                        }
-                    },
-                    (Visualizer.getMaxCaptureRate() / 2).coerceAtLeast(8000),
-                    false,
-                    true
-                )
-                enabled = true
+                            override fun onFftDataCapture(
+                                visualizer: Visualizer?,
+                                fft: ByteArray?,
+                                samplingRate: Int
+                            ) {
+                                if (isReleased || fft == null || fft.size < 4) return
+                                isLiveFftActive = true
+                                onBands(fftBytesToBands(fft, bandCount))
+                            }
+                        },
+                        (Visualizer.getMaxCaptureRate() / 2).coerceIn(4000, 20000),
+                        false,
+                        true
+                    )
+                    enabled = true
+                }
+                visualizer = viz
+            }.onFailure {
+                isLiveFftActive = false
+                releaseInternal()
             }
-            visualizer = viz
-        }.onFailure {
-            isLiveFftActive = false
-            release()
         }
     }
 
     fun release() {
+        synchronized(lock) {
+            releaseInternal()
+        }
+    }
+
+    private fun releaseInternal() {
+        isReleased = true
         isLiveFftActive = false
-        runCatching { visualizer?.enabled = false }
-        runCatching { visualizer?.release() }
+        val viz = visualizer
         visualizer = null
+        if (viz != null) {
+            runCatching { viz.setDataCaptureListener(null, 0, false, false) }
+            runCatching { viz.enabled = false }
+            runCatching { viz.release() }
+        }
     }
 
     companion object {

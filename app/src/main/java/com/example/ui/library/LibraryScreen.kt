@@ -1,5 +1,6 @@
 package com.example.ui.library
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -7,6 +8,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -14,13 +17,16 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.CallMerge
 import androidx.compose.material.icons.automirrored.filled.DriveFileMove
@@ -80,6 +86,7 @@ import com.example.data.PlaylistEntity
 import com.example.data.PlaylistWithTracks
 import com.example.ui.components.AlbumCoverArt
 import com.example.ui.components.GroupedCard
+import com.example.ui.components.Hairline
 import com.example.ui.components.PrimaryButton
 import com.example.ui.components.SecondaryButton
 import com.example.ui.components.StudioFilterChip
@@ -109,6 +116,7 @@ enum class LibrarySortOrder(val label: String) {
     SIZE_DESC("Largest First")
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun LibraryScreen(
     records: List<AudioEntity>,
@@ -159,6 +167,11 @@ fun LibraryScreen(
     var showBatchPlaylistDialog by remember { mutableStateOf(false) }
     var showNewPlaylistDialog by remember { mutableStateOf(false) }
     var activePlaylistId by remember { mutableStateOf<Long?>(null) }
+
+    BackHandler(enabled = isSelectionMode) {
+        isSelectionMode = false
+        selectedIds = emptySet()
+    }
 
     val duplicateGroups = remember(records) {
         DuplicateDetector.findDuplicates(records)
@@ -338,7 +351,10 @@ fun LibraryScreen(
             },
             trailingIcon = {
                 if (searchQuery.isNotEmpty()) {
-                    IconButton(onClick = { searchQuery = "" }) {
+                    IconButton(
+                        onClick = { searchQuery = "" },
+                        modifier = Modifier.size(48.dp)
+                    ) {
                         Icon(
                             imageVector = Icons.Default.Clear,
                             contentDescription = "Clear search",
@@ -405,23 +421,25 @@ fun LibraryScreen(
             }
         }
 
-        // Batch Selection Toolbar
+        // Batch Selection Toolbar (two-row Liquid Glass dock so 7 actions never clip on phones)
         AnimatedVisibility(visible = isSelectionMode) {
             GroupedCard(
+                accentTint = c.accent,
+                elevated = true,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(top = 12.dp)
             ) {
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Row(
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
                             text = "${selectedIds.size} selected",
@@ -431,9 +449,9 @@ fun LibraryScreen(
                         )
                         TextAction(
                             text = if (selectedIds.size == filteredRecords.size && filteredRecords.isNotEmpty()) {
-                                "None"
+                                "Deselect All"
                             } else {
-                                "All"
+                                "Select All"
                             },
                             onClick = {
                                 selectedIds = if (selectedIds.size == filteredRecords.size) {
@@ -445,14 +463,21 @@ fun LibraryScreen(
                         )
                     }
 
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Hairline()
+
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
                         IconButton(
                             onClick = {
                                 onBatchFavorite(selectedIds, true)
                                 isSelectionMode = false
                                 selectedIds = emptySet()
                             },
-                            enabled = selectedIds.isNotEmpty()
+                            enabled = selectedIds.isNotEmpty(),
+                            modifier = Modifier.size(48.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Default.FavoriteBorder,
@@ -467,7 +492,9 @@ fun LibraryScreen(
                                 selectedIds = emptySet()
                             },
                             enabled = selectedIds.size >= 2,
-                            modifier = Modifier.testTag("batch_merge_button")
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("batch_merge_button")
                         ) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.CallMerge,
@@ -914,8 +941,8 @@ fun LibraryScreen(
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
+                                    FlowRow(
+                                        verticalArrangement = Arrangement.spacedBy(4.dp),
                                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
                                         Box(
@@ -970,8 +997,8 @@ fun LibraryScreen(
                                     val hasLrc = record.lyricsText.isNotBlank()
                                     val hasAiSummary = record.aiSummary.isNotBlank() || record.smartTagList.isNotEmpty()
                                     if (isAiBusy || isAiQueued || hasSrt || hasLrc || hasAiSummary) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
+                                        FlowRow(
+                                            verticalArrangement = Arrangement.spacedBy(4.dp),
                                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                                         ) {
                                             if (isAiBusy) {
@@ -1235,7 +1262,13 @@ private fun BatchCollectionTagDialog(
             )
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .imePadding(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 Text(
                     text = "Leave any field blank to keep existing values.",
                     style = StudioType.footnote,
@@ -1292,13 +1325,18 @@ private fun BatchCollectionTagDialog(
         confirmButton = {
             TextButton(
                 onClick = { onConfirm(collectionName, artist, album, genre) },
-                modifier = Modifier.testTag("batch_tag_apply_button")
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("batch_tag_apply_button")
             ) {
                 Text("Apply", style = StudioType.headline, color = c.accent)
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.heightIn(min = 48.dp)
+            ) {
                 Text("Cancel", style = StudioType.subhead, color = c.labelSecondary)
             }
         }

@@ -24,26 +24,37 @@ data class ProbedCapabilities(
 
 object CapabilityProber {
 
+    @Volatile
+    private var cachedCodecs: List<CodecInfo>? = null
+
+    @Volatile
+    private var cachedCapabilities: ProbedCapabilities? = null
+
     fun probeSystemCodecs(): List<CodecInfo> {
+        cachedCodecs?.let { return it }
         val list = mutableListOf<CodecInfo>()
-        val codecList = MediaCodecList(MediaCodecList.ALL_CODECS)
-        for (info in codecList.codecInfos) {
-            val isEncoder = info.isEncoder
-            for (type in info.supportedTypes) {
-                if (type.startsWith("audio/")) {
-                    val isHw = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
-                        info.isHardwareAccelerated
-                    } else {
-                        !info.name.startsWith("OMX.google.") && !info.name.startsWith("c2.android.")
+        runCatching {
+            val codecList = MediaCodecList(MediaCodecList.ALL_CODECS)
+            for (info in codecList.codecInfos) {
+                val isEncoder = info.isEncoder
+                for (type in info.supportedTypes) {
+                    if (type.startsWith("audio/")) {
+                        val isHw = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                            info.isHardwareAccelerated
+                        } else {
+                            !info.name.startsWith("OMX.google.") && !info.name.startsWith("c2.android.")
+                        }
+                        list.add(CodecInfo(name = info.name, mimeType = type, isEncoder = isEncoder, isHardwareAccelerated = isHw))
                     }
-                    list.add(CodecInfo(name = info.name, mimeType = type, isEncoder = isEncoder, isHardwareAccelerated = isHw))
                 }
             }
         }
+        cachedCodecs = list
         return list
     }
 
     fun probe(): ProbedCapabilities {
+        cachedCapabilities?.let { return it }
         val codecs = probeSystemCodecs()
         val encoderCodecs = codecs.filter { it.isEncoder }
         val decoderCodecs = codecs.filterNot { it.isEncoder }
@@ -54,7 +65,7 @@ object CapabilityProber {
             (encoders.contains(MediaFormat.MIMETYPE_AUDIO_OPUS.lowercase()) || encoders.contains("audio/opus"))
         val hasMp3 = encoders.contains(MediaFormat.MIMETYPE_AUDIO_MPEG.lowercase()) ||
             encoders.any { it.contains("mp3") }
-        return ProbedCapabilities(
+        val result = ProbedCapabilities(
             hasAac = hasAac,
             hasFlac = hasFlac,
             hasOpus = hasOpus,
@@ -64,6 +75,8 @@ object CapabilityProber {
             decoderCount = decoderCodecs.size,
             supportedFormats = buildSupportedFormats(hasMp3 = hasMp3, hasFlac = hasFlac, hasOpus = hasOpus)
         )
+        cachedCapabilities = result
+        return result
     }
 
     private fun buildSupportedFormats(

@@ -117,7 +117,7 @@ class MuxedAudioEngine : AudioEngine {
                 inputFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE).coerceIn(8000, 48000)
             } else 44100
             var channels = if (inputFormat.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
-                inputFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceIn(1, 2)
+                inputFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceIn(1, 8)
             } else 2
             var outChannels = (spec.channels ?: channels).coerceIn(1, 2)
             val requestedSampleRate = spec.sampleRateHz?.takeIf { it > 0 }?.coerceIn(8000, 48000)
@@ -286,7 +286,7 @@ class MuxedAudioEngine : AudioEngine {
                 }
             }
 
-            fun feedChunkToEncoder(chunkBytes: ByteArray, sendEosAfter: Boolean) {
+            suspend fun feedChunkToEncoder(chunkBytes: ByteArray, sendEosAfter: Boolean) {
                 val activeEncoder = encoder ?: return
                 eqChain?.processInPlace(chunkBytes, outChannels)
 
@@ -327,12 +327,21 @@ class MuxedAudioEngine : AudioEngine {
 
                 val bytesPerFrame = (outChannels * 2).coerceAtLeast(2)
                 var offset = 0
+                var feedSpins = 0
                 while (offset < chunkBytes.size) {
+                    currentCoroutineContext().ensureActive()
                     val encInIndex = activeEncoder.dequeueInputBuffer(5000L)
                     if (encInIndex >= 0) {
-                        val encInBuffer = activeEncoder.getInputBuffer(encInIndex)!!
+                        feedSpins = 0
+                        val encInBuffer = activeEncoder.getInputBuffer(encInIndex)
+                        if (encInBuffer == null) {
+                            activeEncoder.queueInputBuffer(encInIndex, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                            encInputEosSent = true
+                            break
+                        }
                         encInBuffer.clear()
-                        val sliceLen = minOf(encInBuffer.capacity(), chunkBytes.size - offset)
+                        val rawSlice = minOf(encInBuffer.capacity(), chunkBytes.size - offset)
+                        val sliceLen = if (rawSlice >= bytesPerFrame) (rawSlice / bytesPerFrame) * bytesPerFrame else rawSlice
                         encInBuffer.put(chunkBytes, offset, sliceLen)
                         val isLastSlice = (offset + sliceLen >= chunkBytes.size)
                         val flags = if (sendEosAfter && isLastSlice) {
@@ -345,31 +354,39 @@ class MuxedAudioEngine : AudioEngine {
                         offset += sliceLen
                     } else {
                         drainEncoder()
+                        if (++feedSpins > 400) break
                     }
                 }
             }
 
+            var decPostEosSpins = 0
+            var pendingEosSpins = 0
             var postEosDrainSpins = 0
             while (!encDone) {
                 currentCoroutineContext().ensureActive()
                 if (!decInputDone) {
                     val inIndex = decoder.dequeueInputBuffer(5000L)
                     if (inIndex >= 0) {
-                        val inBuffer = decoder.getInputBuffer(inIndex)!!
-                        inBuffer.clear()
-                        val sampleSize = extractor.readSampleData(inBuffer, 0)
-                        val timeUs = extractor.sampleTime
-
-                        if (sampleSize < 0 || (endUs > 0 && timeUs > endUs)) {
+                        val inBuffer = decoder.getInputBuffer(inIndex)
+                        if (inBuffer == null) {
                             decoder.queueInputBuffer(inIndex, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
                             decInputDone = true
                         } else {
-                            decoder.queueInputBuffer(inIndex, 0, sampleSize, timeUs, 0)
-                            extractor.advance()
+                            inBuffer.clear()
+                            val sampleSize = extractor.readSampleData(inBuffer, 0)
+                            val timeUs = extractor.sampleTime
 
-                            if (rangeUs > 0) {
-                                val progress = ((timeUs - startUs).toFloat() / rangeUs.toFloat()).coerceIn(0f, 0.90f)
-                                emit(EngineEvent.Progress(progress))
+                            if (sampleSize < 0 || (endUs > 0 && timeUs > endUs)) {
+                                decoder.queueInputBuffer(inIndex, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                                decInputDone = true
+                            } else {
+                                decoder.queueInputBuffer(inIndex, 0, sampleSize, timeUs, 0)
+                                extractor.advance()
+
+                                if (rangeUs > 0) {
+                                    val progress = ((timeUs - startUs).toFloat() / rangeUs.toFloat()).coerceIn(0f, 0.90f)
+                                    emit(EngineEvent.Progress(progress))
+                                }
                             }
                         }
                     }
@@ -377,13 +394,25 @@ class MuxedAudioEngine : AudioEngine {
 
                 if (!decOutputDone) {
                     var decOutIndex = decoder.dequeueOutputBuffer(decInfo, 5000L)
+                    if (decInputDone && decOutIndex == MediaCodec.INFO_TRY_AGAIN_LATER) {
+                        decPostEosSpins++
+                        if (decPostEosSpins > 300) {
+                            decOutputDone = true
+                            val tail = timeStretchState?.flush() ?: ByteArray(0)
+                            if (tail.isNotEmpty()) {
+                                feedChunkToEncoder(tail, sendEosAfter = true)
+                            } else if (!encInputEosSent) {
+                                pendingEncoderEos = true
+                            }
+                        }
+                    }
                     if (decOutIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                         val outFmt = decoder.outputFormat
                         if (outFmt.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
                             sampleRate = outFmt.getInteger(MediaFormat.KEY_SAMPLE_RATE).coerceIn(8000, 48000)
                         }
                         if (outFmt.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
-                            channels = outFmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceIn(1, 2)
+                            channels = outFmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceIn(1, 8)
                         }
                         outChannels = (spec.channels ?: channels).coerceIn(1, 2)
                         outSampleRate = resolveTargetRate(sampleRate)
@@ -483,13 +512,23 @@ class MuxedAudioEngine : AudioEngine {
 
                 if (pendingEncoderEos && !encInputEosSent) {
                     ensureEncoderReady(sampleRate, outChannels)
-                    val activeEncoder = encoder!!
-                    val encInIndex = activeEncoder.dequeueInputBuffer(5000L)
-                    if (encInIndex >= 0) {
-                        val eosTimeUs = (encodedFrames * 1_000_000L) / outSampleRate.coerceAtLeast(1)
-                        activeEncoder.queueInputBuffer(encInIndex, 0, 0, eosTimeUs, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                    val activeEncoder = encoder
+                    if (activeEncoder != null) {
+                        val encInIndex = activeEncoder.dequeueInputBuffer(5000L)
+                        if (encInIndex >= 0) {
+                            val eosTimeUs = (encodedFrames * 1_000_000L) / outSampleRate.coerceAtLeast(1)
+                            activeEncoder.queueInputBuffer(encInIndex, 0, 0, eosTimeUs, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                            encInputEosSent = true
+                            pendingEncoderEos = false
+                        } else if (++pendingEosSpins > 250) {
+                            encInputEosSent = true
+                            pendingEncoderEos = false
+                            encDone = true
+                        }
+                    } else {
                         encInputEosSent = true
                         pendingEncoderEos = false
+                        encDone = true
                     }
                 }
 

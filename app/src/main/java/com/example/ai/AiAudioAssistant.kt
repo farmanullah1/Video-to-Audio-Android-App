@@ -9,19 +9,45 @@ import com.example.dsp.ChapterMarker
 import com.example.text.LrcCodec
 import com.example.text.SrtCodec
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
+import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
+import com.google.firebase.ai.type.QuotaExceededException
+import com.google.firebase.ai.type.RequestTimeoutException
 import com.google.firebase.ai.type.Schema
+import com.google.firebase.ai.type.ServerException
+import com.google.firebase.ai.type.ThinkingLevel
 import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
+import com.google.firebase.ai.type.thinkingConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 
 private const val TAG = "AiAudioAssistant"
-private const val AI_MODEL_ID = "gemini-3.8-flash"
+private const val PRIMARY_MODEL_ID = "gemini-4-hydrogen"
+private const val FALLBACK_MODEL_ID = "gemini-3.5-flash-lite"
+private const val PRIMARY_TIMEOUT_MS = 25_000L
+private const val FALLBACK_TIMEOUT_MS = 35_000L
+
+private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
+private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
+private val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
+    "unavailable",
+    "overloaded",
+    "high demand",
+    "resource exhausted",
+    "resource_exhausted",
+    "quota",
+    "rate limit",
+    "too many requests",
+    "deadline exceeded"
+)
 
 data class AiTrackInsights(
     val summary: String,
@@ -40,10 +66,6 @@ sealed interface AiStreamEvent {
 }
 
 class AiAudioAssistant {
-
-    private val streamModel by lazy {
-        Firebase.ai.generativeModel(modelName = AI_MODEL_ID)
-    }
 
     private val insightsSchema by lazy {
         Schema.obj(
@@ -71,18 +93,94 @@ class AiAudioAssistant {
         )
     }
 
-    private val structuredInsightsModel by lazy {
+    private fun createTextModel(modelName: String, level: ThinkingLevel): GenerativeModel =
         Firebase.ai.generativeModel(
-            modelName = AI_MODEL_ID,
+            modelName = modelName,
+            generationConfig = generationConfig {
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = level
+                }
+            }
+        )
+
+    private fun createStructuredInsightsModel(modelName: String, level: ThinkingLevel): GenerativeModel =
+        Firebase.ai.generativeModel(
+            modelName = modelName,
             generationConfig = generationConfig {
                 responseMimeType = "application/json"
                 responseSchema = insightsSchema
+                maxOutputTokens = 8192
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = level
+                }
             }
         )
+
+    private val primaryTextModel by lazy {
+        createTextModel(PRIMARY_MODEL_ID, ThinkingLevel.LOW)
+    }
+
+    private val fallbackTextModel by lazy {
+        createTextModel(FALLBACK_MODEL_ID, ThinkingLevel.MINIMAL)
+    }
+
+    private val primaryInsightsModel by lazy {
+        createStructuredInsightsModel(PRIMARY_MODEL_ID, ThinkingLevel.LOW)
+    }
+
+    private val fallbackInsightsModel by lazy {
+        createStructuredInsightsModel(FALLBACK_MODEL_ID, ThinkingLevel.MINIMAL)
+    }
+
+    private fun isTransientAiFailure(e: Exception): Boolean {
+        if (e is RequestTimeoutException || e is QuotaExceededException) {
+            return true
+        }
+        if (e is ServerException) {
+            val message = e.message.orEmpty().lowercase()
+            if ("app check" in message || NON_TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message)) {
+                return false
+            }
+            return TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message) ||
+                TRANSIENT_SERVER_ERROR_PHRASES.any { phrase -> phrase in message }
+        }
+        return false
+    }
+
+    private suspend fun <T> runWithFallback(
+        primary: GenerativeModel,
+        fallback: GenerativeModel,
+        block: suspend (GenerativeModel) -> T
+    ): T {
+        try {
+            return withTimeout(PRIMARY_TIMEOUT_MS) { block(primary) }
+        } catch (e: TimeoutCancellationException) {
+            currentCoroutineContext().ensureActive()
+            Log.w(TAG, "Primary model ($PRIMARY_MODEL_ID) timed out after ${PRIMARY_TIMEOUT_MS}ms; falling back to $FALLBACK_MODEL_ID", e)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (!isTransientAiFailure(e)) {
+                throw e
+            }
+            currentCoroutineContext().ensureActive()
+            Log.w(TAG, "Primary model ($PRIMARY_MODEL_ID) hit transient error; falling back to $FALLBACK_MODEL_ID", e)
+        }
+        return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallback) }
+    }
+
+    private fun ensureFirebaseReady(context: Context): Boolean {
+        return runCatching {
+            FirebaseApp.getApps(context).isNotEmpty() || FirebaseApp.initializeApp(context) != null
+        }.getOrDefault(false)
     }
 
     fun transcribeSrtStream(context: Context, record: AudioEntity): Flow<AiStreamEvent> = flow {
         emit(AiStreamEvent.Preparing)
+        if (!ensureFirebaseReady(context)) {
+            emit(AiStreamEvent.Error("Firebase AI is not configured for this build."))
+            return@flow
+        }
         val chunks = AudioAiPreparer.prepareChunks(context, record).getOrElse { err ->
             ErrorLogManager.recordNonFatal(
                 tag = "ai_prepare",
@@ -101,22 +199,22 @@ class AiAudioAssistant {
             if (chunks.size == 1) {
                 val prep = chunks.first()
                 val prompt = buildSrtPrompt(record.title, prep)
-                val accumulated = StringBuilder()
-                withTimeout(60_000L) {
-                    streamModel.generateContentStream(
+                val finalSrt = runWithFallback(primaryTextModel, fallbackTextModel) { model ->
+                    val accumulated = StringBuilder()
+                    model.generateContentStream(
                         content {
                             inlineData(prep.bytes, prep.mimeType)
                             text(prompt)
                         }
                     ).collect { chunk ->
-                        val piece = chunk.text.orEmpty()
-                        if (piece.isNotEmpty()) {
+                        val piece = chunk.text
+                        if (!piece.isNullOrEmpty()) {
                             accumulated.append(piece)
                             emit(AiStreamEvent.Streaming(cleanCodeFences(accumulated.toString())))
                         }
                     }
+                    cleanCodeFences(accumulated.toString()).trim()
                 }
-                val finalSrt = cleanCodeFences(accumulated.toString()).trim()
                 if (finalSrt.isBlank()) {
                     emit(AiStreamEvent.Error("Gemini returned an empty transcript."))
                 } else {
@@ -126,15 +224,21 @@ class AiAudioAssistant {
                 val completedChunks = mutableListOf<Pair<Long, String>>()
                 for (prep in chunks) {
                     val prompt = buildSrtPrompt(record.title, prep)
-                    val response = withTimeout(60_000L) {
-                        streamModel.generateContent(
+                    val chunkSrt = runWithFallback(primaryTextModel, fallbackTextModel) { model ->
+                        val acc = StringBuilder()
+                        model.generateContentStream(
                             content {
                                 inlineData(prep.bytes, prep.mimeType)
                                 text(prompt)
                             }
-                        )
+                        ).collect { chunk ->
+                            val piece = chunk.text
+                            if (!piece.isNullOrEmpty()) {
+                                acc.append(piece)
+                            }
+                        }
+                        cleanCodeFences(acc.toString()).trim()
                     }
-                    val chunkSrt = cleanCodeFences(response.text.orEmpty()).trim()
                     if (chunkSrt.isNotEmpty()) {
                         completedChunks.add(prep.offsetMs to chunkSrt)
                         val partialMerged = SrtCodec.mergeChunkSrts(completedChunks)
@@ -154,11 +258,11 @@ class AiAudioAssistant {
                 tag = "ai_transcribe",
                 throwable = e,
                 title = "AI Transcription Timed Out",
-                message = "AI transcription timed out after 60 seconds.",
+                message = "AI transcription timed out. Please retry or try a shorter clip.",
                 severity = ErrorSeverity.WARNING,
-                contextMap = mapOf("model" to AI_MODEL_ID, "durationMs" to record.durationMs.toString())
+                contextMap = mapOf("model" to PRIMARY_MODEL_ID, "durationMs" to record.durationMs.toString())
             )
-            emit(AiStreamEvent.Error("AI transcription timed out after 60 seconds. Try a shorter clip or retry."))
+            emit(AiStreamEvent.Error("AI transcription timed out. Try a shorter clip or retry."))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -169,13 +273,16 @@ class AiAudioAssistant {
                 title = "AI Transcription Failed",
                 message = e.localizedMessage ?: "AI transcription failed.",
                 severity = ErrorSeverity.ERROR,
-                contextMap = mapOf("model" to AI_MODEL_ID, "format" to record.format)
+                contextMap = mapOf("model" to PRIMARY_MODEL_ID, "format" to record.format)
             )
             emit(AiStreamEvent.Error(e.localizedMessage ?: "AI transcription failed."))
         }
     }
 
     suspend fun generateSyncedLrc(context: Context, record: AudioEntity): Result<String> {
+        if (!ensureFirebaseReady(context)) {
+            return Result.failure(IllegalStateException("Firebase AI is not configured for this build."))
+        }
         val chunks = AudioAiPreparer.prepareChunks(context, record).getOrElse { err ->
             ErrorLogManager.recordNonFatal(
                 tag = "ai_prepare",
@@ -190,30 +297,38 @@ class AiAudioAssistant {
             if (chunks.size == 1) {
                 val prep = chunks.first()
                 val prompt = buildLrcPrompt(record.title, prep)
-                val response = withTimeout(60_000L) {
-                    streamModel.generateContent(
+                val text = runWithFallback(primaryTextModel, fallbackTextModel) { model ->
+                    val acc = StringBuilder()
+                    model.generateContentStream(
                         content {
                             inlineData(prep.bytes, prep.mimeType)
                             text(prompt)
                         }
-                    )
+                    ).collect { chunk ->
+                        val piece = chunk.text
+                        if (!piece.isNullOrEmpty()) acc.append(piece)
+                    }
+                    cleanCodeFences(acc.toString()).trim()
                 }
-                val text = cleanCodeFences(response.text.orEmpty()).trim()
                 if (text.isBlank()) Result.failure(IllegalStateException("Gemini returned empty LRC lyrics."))
                 else Result.success(text)
             } else {
                 val lrcChunks = mutableListOf<Pair<Long, String>>()
                 for (prep in chunks) {
                     val prompt = buildLrcPrompt(record.title, prep)
-                    val response = withTimeout(60_000L) {
-                        streamModel.generateContent(
+                    val piece = runWithFallback(primaryTextModel, fallbackTextModel) { model ->
+                        val acc = StringBuilder()
+                        model.generateContentStream(
                             content {
                                 inlineData(prep.bytes, prep.mimeType)
                                 text(prompt)
                             }
-                        )
+                        ).collect { chunk ->
+                            val delta = chunk.text
+                            if (!delta.isNullOrEmpty()) acc.append(delta)
+                        }
+                        cleanCodeFences(acc.toString()).trim()
                     }
-                    val piece = cleanCodeFences(response.text.orEmpty()).trim()
                     if (piece.isNotEmpty()) {
                         lrcChunks.add(prep.offsetMs to piece)
                     }
@@ -232,11 +347,11 @@ class AiAudioAssistant {
                 tag = "ai_lyrics",
                 throwable = e,
                 title = "AI LRC Sync Timed Out",
-                message = "AI lyric sync timed out after 60 seconds.",
+                message = "AI lyric sync timed out. Please retry.",
                 severity = ErrorSeverity.WARNING,
-                contextMap = mapOf("model" to AI_MODEL_ID)
+                contextMap = mapOf("model" to PRIMARY_MODEL_ID)
             )
-            Result.failure(IllegalStateException("AI lyric sync timed out after 60 seconds."))
+            Result.failure(IllegalStateException("AI lyric sync timed out. Please retry."))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -246,13 +361,16 @@ class AiAudioAssistant {
                 throwable = e,
                 title = "AI LRC Sync Failed",
                 severity = ErrorSeverity.ERROR,
-                contextMap = mapOf("model" to AI_MODEL_ID, "format" to record.format)
+                contextMap = mapOf("model" to PRIMARY_MODEL_ID, "format" to record.format)
             )
             Result.failure(e)
         }
     }
 
     suspend fun analyzeTrackInsights(context: Context, record: AudioEntity): Result<AiTrackInsights> {
+        if (!ensureFirebaseReady(context)) {
+            return Result.failure(IllegalStateException("Firebase AI is not configured for this build."))
+        }
         val chunks = AudioAiPreparer.prepareChunks(context, record).getOrElse { err ->
             ErrorLogManager.recordNonFatal(
                 tag = "ai_prepare",
@@ -276,16 +394,22 @@ class AiAudioAssistant {
                         appendLine("Reference transcript excerpt:\n${record.transcriptText.take(2500)}")
                     }
                 }
-                val response = withTimeout(60_000L) {
-                    structuredInsightsModel.generateContent(
+                val jsonRaw = runWithFallback(primaryInsightsModel, fallbackInsightsModel) { model ->
+                    val buf = StringBuilder()
+                    model.generateContentStream(
                         content {
                             inlineData(prep.bytes, prep.mimeType)
                             text(prompt)
                         }
-                    )
+                    ).collect { chunk ->
+                        val piece = chunk.text
+                        if (!piece.isNullOrEmpty()) buf.append(piece)
+                    }
+                    buf.toString().trim()
                 }
-                val jsonRaw = response.text?.trim()
-                    ?: return Result.failure(IllegalStateException("Gemini returned an empty JSON response."))
+                if (jsonRaw.isBlank()) {
+                    return Result.failure(IllegalStateException("Gemini returned an empty JSON response."))
+                }
                 val parsed = parseInsightsJson(
                     jsonRaw = jsonRaw,
                     fallbackRecord = record,
@@ -302,11 +426,11 @@ class AiAudioAssistant {
                 tag = "ai_insights",
                 throwable = e,
                 title = "AI Insights Timed Out",
-                message = "AI analysis timed out after 60 seconds.",
+                message = "AI analysis timed out. Please retry.",
                 severity = ErrorSeverity.WARNING,
-                contextMap = mapOf("model" to AI_MODEL_ID)
+                contextMap = mapOf("model" to PRIMARY_MODEL_ID)
             )
-            Result.failure(IllegalStateException("AI analysis timed out after 60 seconds. Please retry."))
+            Result.failure(IllegalStateException("AI analysis timed out. Please retry."))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -316,7 +440,7 @@ class AiAudioAssistant {
                 throwable = e,
                 title = "AI Track Analysis Failed",
                 severity = ErrorSeverity.ERROR,
-                contextMap = mapOf("model" to AI_MODEL_ID, "format" to record.format)
+                contextMap = mapOf("model" to PRIMARY_MODEL_ID, "format" to record.format)
             )
             Result.failure(e)
         }

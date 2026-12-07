@@ -104,7 +104,8 @@ class WavEngine : AudioEngine {
                 extractor.seekTo(startUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
             }
 
-            val mime = inputFormat.getString(MediaFormat.KEY_MIME)!!
+            val mime = inputFormat.getString(MediaFormat.KEY_MIME)
+                ?: throw IllegalStateException("Missing audio MIME type")
             decoder = MediaCodec.createDecoderByType(mime)
             decoder.configure(inputFormat, null, null, 0)
             decoder.start()
@@ -113,7 +114,7 @@ class WavEngine : AudioEngine {
                 inputFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE).coerceIn(8000, 192000)
             } else 44100
             var channels = if (inputFormat.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
-                inputFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceIn(1, 2)
+                inputFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceIn(1, 8)
             } else 2
             var outChannels = (spec.channels ?: channels).coerceIn(1, 2)
             var outSampleRate = (spec.sampleRateHz?.takeIf { it > 0 } ?: sampleRate).coerceIn(8000, 192000)
@@ -153,39 +154,48 @@ class WavEngine : AudioEngine {
             var sampleCountInBlock = 0
             var samplesPerBlock = max(1000, (outSampleRate * outChannels / 10))
 
-            while (!isEOS) {
+            var postEosDrainSpins = 0
+            while (!isEOS && postEosDrainSpins < 300) {
                 currentCoroutineContext().ensureActive()
                 if (!inputEOS) {
                     val inIndex = decoder.dequeueInputBuffer(10000L)
                     if (inIndex >= 0) {
-                        val inBuffer = decoder.getInputBuffer(inIndex)!!
-                        inBuffer.clear()
-                        val sampleSize = extractor.readSampleData(inBuffer, 0)
-                        val presentationTimeUs = extractor.sampleTime
-
-                        if (sampleSize < 0 || (endUs > 0 && presentationTimeUs > endUs)) {
+                        val inBuffer = decoder.getInputBuffer(inIndex)
+                        if (inBuffer == null) {
                             decoder.queueInputBuffer(inIndex, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
                             inputEOS = true
                         } else {
-                            decoder.queueInputBuffer(inIndex, 0, sampleSize, presentationTimeUs, 0)
-                            extractor.advance()
+                            inBuffer.clear()
+                            val sampleSize = extractor.readSampleData(inBuffer, 0)
+                            val presentationTimeUs = extractor.sampleTime
 
-                            if (rangeUs > 0) {
-                                val progress = ((presentationTimeUs - startUs).toFloat() / rangeUs.toFloat()).coerceIn(0f, 0.95f)
-                                emit(EngineEvent.Progress(progress))
+                            if (sampleSize < 0 || (endUs > 0 && presentationTimeUs > endUs)) {
+                                decoder.queueInputBuffer(inIndex, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                                inputEOS = true
+                            } else {
+                                decoder.queueInputBuffer(inIndex, 0, sampleSize, presentationTimeUs, 0)
+                                extractor.advance()
+
+                                if (rangeUs > 0) {
+                                    val progress = ((presentationTimeUs - startUs).toFloat() / rangeUs.toFloat()).coerceIn(0f, 0.95f)
+                                    emit(EngineEvent.Progress(progress))
+                                }
                             }
                         }
                     }
                 }
 
                 var outIndex = decoder.dequeueOutputBuffer(bufferInfo, 10000L)
+                if (inputEOS && outIndex == MediaCodec.INFO_TRY_AGAIN_LATER) {
+                    postEosDrainSpins++
+                }
                 if (outIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                     val outFmt = decoder.outputFormat
                     if (outFmt.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
                         sampleRate = outFmt.getInteger(MediaFormat.KEY_SAMPLE_RATE).coerceIn(8000, 192000)
                     }
                     if (outFmt.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
-                        channels = outFmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceIn(1, 2)
+                        channels = outFmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceIn(1, 8)
                     }
                     outChannels = (spec.channels ?: channels).coerceIn(1, 2)
                     outSampleRate = (spec.sampleRateHz?.takeIf { it > 0 } ?: sampleRate).coerceIn(8000, 192000)
@@ -313,8 +323,40 @@ class WavEngine : AudioEngine {
             val tailChunk = timeStretchState?.flush() ?: ByteArray(0)
             if (tailChunk.isNotEmpty()) {
                 eqChain?.processInPlace(tailChunk, outChannels)
+                val effectiveGain = if (spec.effects.normalizeLoudness) {
+                    val shortBuf = ByteBuffer.wrap(tailChunk).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+                    val samples = ShortArray(shortBuf.limit())
+                    shortBuf.get(samples)
+                    gainEnvelope.nextGain(samples) * spec.effects.gainMultiplier
+                } else {
+                    spec.effects.gainMultiplier
+                }
+                if (effectiveGain != 1.0f || spec.effects.fadeInMs > 0 || spec.effects.fadeOutMs > 0) {
+                    applyGainAndFade(
+                        chunk = tailChunk,
+                        startSample = processedSamples,
+                        totalSamples = totalExpectedSamples,
+                        sampleRate = outSampleRate,
+                        channels = outChannels,
+                        gain = effectiveGain,
+                        fadeInMs = spec.effects.fadeInMs,
+                        fadeOutMs = spec.effects.fadeOutMs
+                    )
+                }
                 fos.write(tailChunk)
                 totalPcmBytes += tailChunk.size
+                processedSamples += (tailChunk.size / 2)
+                val tailPeaks = ByteBuffer.wrap(tailChunk).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+                while (tailPeaks.hasRemaining()) {
+                    val s = abs(tailPeaks.get().toInt())
+                    if (s > currentBlockMax) currentBlockMax = s
+                    sampleCountInBlock++
+                    if (sampleCountInBlock >= samplesPerBlock) {
+                        peakSamples.add((currentBlockMax / 32768f).coerceIn(0.05f, 1.0f))
+                        currentBlockMax = 0
+                        sampleCountInBlock = 0
+                    }
+                }
             }
 
             fos.flush()
@@ -346,7 +388,8 @@ class WavEngine : AudioEngine {
                 waveformPoints = waveformString
             ))
         } finally {
-            try { decoder?.stop(); decoder?.release() } catch (_: Exception) {}
+            try { decoder?.stop() } catch (_: Exception) {}
+            try { decoder?.release() } catch (_: Exception) {}
             try { fos?.close() } catch (_: Exception) {}
             try { extractor.release() } catch (_: Exception) {}
             try { pfd.close() } catch (_: Exception) {}

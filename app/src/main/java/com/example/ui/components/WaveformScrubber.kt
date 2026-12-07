@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.dp
 import com.example.data.AudioRepository
 import com.example.ui.theme.Studio
 import com.example.ui.theme.StudioType
+import com.example.ui.theme.glass
 import kotlin.math.abs
 import kotlin.math.sin
 
@@ -52,7 +53,8 @@ fun WaveformScrubber(
     var isDragging by remember { mutableStateOf(false) }
     var dragFraction by remember { mutableFloatStateOf(progress) }
 
-    val activeProgress = if (isDragging) dragFraction else progress
+    val rawProgress = if (isDragging) dragFraction else progress
+    val activeProgress = if (rawProgress.isNaN()) 0f else rawProgress.coerceIn(0f, 1f)
 
     val points = remember(waveform) {
         if (waveform.isNotEmpty()) waveform else List(48) { i ->
@@ -70,9 +72,7 @@ fun WaveformScrubber(
             ) {
                 Box(
                     modifier = Modifier
-                        .clip(Studio.pill)
-                        .background(c.accentSoft)
-                        .border(0.75.dp, c.accent.copy(alpha = 0.35f), Studio.pill)
+                        .glass(Studio.pill, accentTint = c.accent, elevated = true)
                         .padding(horizontal = 10.dp, vertical = 3.dp)
                 ) {
                     Text(
@@ -96,6 +96,7 @@ fun WaveformScrubber(
                 }
                 .pointerInput(points, durationMs) {
                     detectTapGestures { offset ->
+                        if (size.width <= 0) return@detectTapGestures
                         val fraction = (offset.x / size.width).coerceIn(0f, 1f)
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         onSeek(fraction)
@@ -104,18 +105,23 @@ fun WaveformScrubber(
                 .pointerInput(points, durationMs) {
                     detectDragGestures(
                         onDragStart = { offset ->
-                            isDragging = true
-                            dragFraction = (offset.x / size.width).coerceIn(0f, 1f)
+                            if (size.width > 0) {
+                                isDragging = true
+                                dragFraction = (offset.x / size.width).coerceIn(0f, 1f)
+                            }
                         },
                         onDragEnd = {
-                            isDragging = false
-                            onSeek(dragFraction)
+                            if (isDragging) {
+                                isDragging = false
+                                onSeek(dragFraction)
+                            }
                         },
                         onDragCancel = {
                             isDragging = false
                         }
                     ) { change, _ ->
                         change.consume()
+                        if (size.width <= 0) return@detectDragGestures
                         val fraction = (change.position.x / size.width).coerceIn(0f, 1f)
                         dragFraction = fraction
                         if (abs(fraction - lastHapticDetent) > 0.05f) {
@@ -126,9 +132,10 @@ fun WaveformScrubber(
                     }
                 }
         ) {
-            val count = points.size
+            val count = points.size.coerceAtLeast(1)
             val totalWidth = size.width
             val canvasHeight = size.height
+            if (totalWidth <= 0f || canvasHeight <= 0f) return@Canvas
             val barWidth = (totalWidth / count) * 0.62f
             val gap = (totalWidth - (count * barWidth)) / (count - 1).coerceAtLeast(1)
 
@@ -172,7 +179,8 @@ fun WaveformScrubber(
                 )
             }
 
-            val cursorX = (totalWidth * activeProgress).coerceIn(4f, totalWidth - 4f)
+            val safeMaxX = maxOf(4f, totalWidth - 4f)
+            val cursorX = (totalWidth * activeProgress).coerceIn(4f, safeMaxX)
             drawLine(
                 color = c.accent,
                 start = Offset(cursorX, 4f),

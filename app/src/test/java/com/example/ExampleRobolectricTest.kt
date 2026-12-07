@@ -2,12 +2,21 @@ package com.example
 
 import android.content.Context
 import android.net.Uri
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
@@ -15,19 +24,32 @@ import com.example.data.AppDatabase
 import com.example.data.AudioEntity
 import com.example.data.AudioRepository
 import com.example.data.CaptureWorkflowMode
+import com.example.data.ErrorLogEntity
+import com.example.data.PlaylistEntity
+import com.example.data.PlaylistWithTracks
 import com.example.data.SettingsRepository
 import com.example.data.ShareWorkflowMode
 import com.example.domain.AudioTrack
 import com.example.domain.Effects
 import com.example.domain.MediaProbe
 import com.example.domain.OutputFormat
+import com.example.domain.Preset
+import com.example.domain.StorageStats
 import com.example.dsp.EqualizerState
+import com.example.dsp.LoudnessNormalizer
 import com.example.dsp.PlaybackSpectrumFeed
 import com.example.dsp.RecorderState
+import com.example.engine.CapabilityProber
 import com.example.export.StudioBackupManager
 import com.example.ui.RepeatMode
+import com.example.ui.components.PlaybackQueueSheet
 import com.example.ui.convert.ConvertScreen
 import com.example.ui.convert.GlobalConversionOptions
+import com.example.ui.library.DetailPlayerSection
+import com.example.ui.library.LibraryScreen
+import com.example.ui.library.PlaylistDetailSheet
+import com.example.ui.settings.ErrorLogSheet
+import com.example.ui.settings.SettingsScreen
 import com.example.ui.theme.AppearanceMode
 import com.example.ui.theme.StudioAccentPalette
 import com.example.ui.theme.StudioTheme
@@ -36,6 +58,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -43,6 +66,8 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
@@ -282,5 +307,286 @@ class ExampleRobolectricTest {
         composeTestRule.onNodeWithTag("start_convert_button").performScrollTo().assertIsDisplayed().performClick()
         composeTestRule.waitForIdle()
         assertTrue(convertClicked)
+    }
+
+    @Test
+    fun loudnessNormalizer_mixChannels_downmixes6chAnd8chSurroundSafely() {
+        fun makeSurroundPcm(channels: Int, frames: Int): ByteArray {
+            val out = ByteArray(frames * channels * 2)
+            val buf = ByteBuffer.wrap(out).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+            for (f in 0 until frames) {
+                for (c in 0 until channels) {
+                    val sample = (((f + 1) * (c + 1) * 900) % 16000).toShort()
+                    buf.put(sample)
+                }
+            }
+            return out
+        }
+
+        val pcm6 = makeSurroundPcm(channels = 6, frames = 8)
+        val stereo6 = LoudnessNormalizer.mixChannels(pcm6, inputChannels = 6, targetChannels = 2)
+        assertEquals(8 * 2 * 2, stereo6.size)
+        val mono6 = LoudnessNormalizer.mixChannels(pcm6, inputChannels = 6, targetChannels = 1)
+        assertEquals(8 * 2, mono6.size)
+
+        val pcm8 = makeSurroundPcm(channels = 8, frames = 10)
+        val stereo8 = LoudnessNormalizer.mixChannels(pcm8, inputChannels = 8, targetChannels = 2)
+        assertEquals(10 * 2 * 2, stereo8.size)
+        val mono8 = LoudnessNormalizer.mixChannels(pcm8, inputChannels = 8, targetChannels = 1)
+        assertEquals(10 * 2, mono8.size)
+
+        // Short chunk under 1 frame should safely return without throwing
+        val tiny = byteArrayOf(1, 2, 3)
+        assertEquals(3, LoudnessNormalizer.mixChannels(tiny, inputChannels = 6, targetChannels = 2).size)
+    }
+
+    @Test
+    fun capabilityProber_probeCachesAndAlwaysIncludesBaselineFormats() {
+        val first = CapabilityProber.probe()
+        val second = CapabilityProber.probe()
+        assertSame(first, second)
+        assertTrue(first.supportedFormats.contains(OutputFormat.ORIGINAL))
+        assertTrue(first.supportedFormats.contains(OutputFormat.WAV))
+        assertTrue(first.supportedFormats.contains(OutputFormat.M4A))
+    }
+
+    @Test
+    fun playbackQueueAndPlaylistSheets_renderSafelyWithDuplicateRecordIds() {
+        val duplicateTrack = AudioEntity(
+            id = 42L,
+            title = "Repeated Intro Stinger",
+            artist = "Studio Host",
+            originalFileName = "intro.mp4",
+            outputFileName = "intro.m4a",
+            filePath = "/tmp/intro.m4a",
+            uriString = "file:///tmp/intro.m4a",
+            format = "m4a",
+            bitrateKbps = 192,
+            sampleRateHz = 44100,
+            channels = 2,
+            durationMs = 18_000L,
+            fileSizeBytes = 256_000L
+        )
+        val duplicatedList = listOf(duplicateTrack, duplicateTrack)
+        val playlistWithDuplicates = PlaylistWithTracks(
+            playlist = PlaylistEntity(id = 7L, name = "Loop Mix", description = "Duplicate test"),
+            tracks = duplicatedList
+        )
+
+        composeTestRule.setContent {
+            StudioTheme(mode = AppearanceMode.DARK, reduceMotion = true) {
+                PlaybackQueueSheet(
+                    queueRecords = duplicatedList,
+                    currentlyPlayingId = 42L,
+                    isPlaying = true,
+                    isShuffleEnabled = false,
+                    repeatMode = RepeatMode.ALL,
+                    onToggleShuffle = {},
+                    onCycleRepeat = {},
+                    onPlayRecord = {},
+                    onMoveItem = { _, _ -> },
+                    onRemoveFromQueue = {},
+                    onDismiss = {}
+                )
+                PlaylistDetailSheet(
+                    playlistWithTracks = playlistWithDuplicates,
+                    allLibraryRecords = duplicatedList,
+                    onPlayAll = {},
+                    onPlayTrack = {},
+                    onMoveTrack = { _, _ -> },
+                    onRemoveTrack = {},
+                    onAddTracks = {},
+                    onRenamePlaylist = { _, _, _ -> },
+                    onDeletePlaylist = {},
+                    onDismiss = {}
+                )
+            }
+        }
+
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("Up Next Queue").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Loop Mix").assertIsDisplayed()
+    }
+
+    private fun buildSampleTrack() = AudioEntity(
+        id = 101L,
+        title = "Very Long Acoustic Guitar Field Recording Session Take Four",
+        artist = "Ambient Ensemble",
+        album = "Studio Sessions",
+        genre = "Acoustic",
+        originalFileName = "session_4.mp4",
+        outputFileName = "session_4.m4a",
+        filePath = "/tmp/session_4.m4a",
+        uriString = "file:///tmp/session_4.m4a",
+        format = "m4a",
+        bitrateKbps = 256,
+        sampleRateHz = 48000,
+        channels = 2,
+        durationMs = 185_000L,
+        fileSizeBytes = 4_200_000L,
+        waveformPoints = "0.2,0.5,0.8,0.4,0.9,0.3,0.6"
+    )
+
+    @Test
+    fun narrow320dpAndLargeFontScale_libraryScreenRendersCleanly() {
+        val sampleTrack = buildSampleTrack()
+        composeTestRule.setContent {
+            val baseDensity = LocalDensity.current
+            CompositionLocalProvider(
+                LocalDensity provides Density(density = baseDensity.density, fontScale = 1.5f)
+            ) {
+                StudioTheme(mode = AppearanceMode.LIGHT, reduceMotion = true) {
+                    Box(modifier = Modifier.width(320.dp).height(640.dp)) {
+                        LibraryScreen(
+                            records = listOf(sampleTrack),
+                            currentlyPlayingId = sampleTrack.id,
+                            isPlaying = true,
+                            playbackProgress = 0.35f,
+                            bottomClearance = 80.dp,
+                            onSelectRecord = {},
+                            onTogglePlay = {},
+                            onToggleFavorite = { _, _ -> },
+                            onShare = {},
+                            onExportToMusic = {},
+                            onDelete = {},
+                            onBatchFavorite = { _, _ -> },
+                            onBatchExportToMusic = {},
+                            onBatchDelete = {},
+                            onNavigateToConvert = {}
+                        )
+                    }
+                }
+            }
+        }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("audio_card_101").assertIsDisplayed()
+    }
+
+    @Test
+    fun narrow320dpAndLargeFontScale_detailPlayerRendersCleanly() {
+        val sampleTrack = buildSampleTrack()
+        composeTestRule.setContent {
+            val baseDensity = LocalDensity.current
+            CompositionLocalProvider(
+                LocalDensity provides Density(density = baseDensity.density, fontScale = 1.5f)
+            ) {
+                StudioTheme(mode = AppearanceMode.DARK, reduceMotion = true) {
+                    Box(
+                        modifier = Modifier
+                            .width(320.dp)
+                            .height(640.dp)
+                            .verticalScroll(rememberScrollState())
+                    ) {
+                        DetailPlayerSection(
+                            record = sampleTrack,
+                            isPlaying = false,
+                            playbackProgress = 0.4f,
+                            currentPositionMs = 74_000L,
+                            playbackSpeed = 1.0f,
+                            playbackPitch = 1.0f,
+                            canSkipPrevious = true,
+                            canSkipNext = true,
+                            autoPlayNext = true,
+                            isShuffleEnabled = true,
+                            repeatMode = RepeatMode.ALL,
+                            abLoopStartMs = 10_000L,
+                            abLoopEndMs = 45_000L,
+                            isAbLoopEnabled = true,
+                            onTogglePlay = {},
+                            onSeek = {},
+                            onSkip = {},
+                            onSkipPrevious = {},
+                            onSkipNext = {},
+                            onToggleAutoPlayNext = {},
+                            onToggleShuffle = {},
+                            onCycleRepeat = {},
+                            onOpenQueue = {},
+                            onSpeedChange = {},
+                            onPitchChange = {},
+                            onOpenEqualizer = {},
+                            onSetAbLoopStart = {},
+                            onSetAbLoopEnd = {},
+                            onToggleAbLoop = {},
+                            onClearAbLoop = {},
+                            spectrumBands = List(24) { 0.4f },
+                            bookmarks = emptyList(),
+                            onAddBookmark = {},
+                            onDeleteBookmark = {}
+                        )
+                    }
+                }
+            }
+        }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("player_play_pause").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun narrow320dpAndLargeFontScale_settingsAndErrorLogRenderCleanly() {
+        val sampleError = ErrorLogEntity(
+            id = 5L,
+            appVersion = "1.0",
+            deviceModel = "Pixel",
+            osVersion = "Android 15",
+            severity = "ERROR",
+            likelyCause = "APP",
+            causeReason = "Codec timeout",
+            status = "OPEN",
+            operationTag = "CONVERT_M4A",
+            errorTitle = "Hardware Encoder Timeout",
+            errorMessage = "AudioTrack encoder timed out while flushing final buffer.",
+            stackTrace = "at com.example.engine.MuxedAudioEngine.extract(MuxedAudioEngine.kt:120)",
+            contextSummary = "format=m4a;bitrate=192",
+            stepsToReproduce = "Opened Convert -> Start Conversion"
+        )
+
+        composeTestRule.setContent {
+            val baseDensity = LocalDensity.current
+            CompositionLocalProvider(
+                LocalDensity provides Density(density = baseDensity.density, fontScale = 1.5f)
+            ) {
+                StudioTheme(mode = AppearanceMode.LIGHT, reduceMotion = true) {
+                    Box(modifier = Modifier.width(320.dp).height(640.dp)) {
+                        SettingsScreen(
+                            appearanceMode = AppearanceMode.SYSTEM,
+                            reduceTransparency = false,
+                            defaultPreset = Preset.MUSIC,
+                            defaultFormat = OutputFormat.M4A,
+                            namingTemplate = "{source_name_clean}_{format}",
+                            storageStats = StorageStats(
+                                libraryBytes = 42_000_000L,
+                                cacheBytes = 5_000_000L,
+                                availableBytes = 12_000_000_000L,
+                                trackCount = 12
+                            ),
+                            openErrorCount = 1,
+                            totalErrorCount = 1,
+                            bottomClearance = 80.dp,
+                            onAppearanceChange = {},
+                            onReduceTransparencyChange = {},
+                            onDefaultPresetChange = {},
+                            onDefaultFormatChange = {},
+                            onNamingTemplateChange = {},
+                            onClearTempCache = {}
+                        )
+                    }
+                    ErrorLogSheet(
+                        logs = listOf(sampleError),
+                        onUpdateStatus = { _, _ -> },
+                        onMarkAllOpenAcknowledged = {},
+                        onSaveUserNote = { _, _ -> },
+                        onDeleteEntry = {},
+                        onClearResolved = {},
+                        onClearAll = {},
+                        onShareLogs = { _, _ -> },
+                        onSaveLogsToFile = { _, _ -> },
+                        onCopiedTrace = {},
+                        onDismiss = {}
+                    )
+                }
+            }
+        }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("error_log_item_5").assertIsDisplayed()
     }
 }

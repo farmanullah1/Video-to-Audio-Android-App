@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -53,12 +54,15 @@ import com.example.data.AudioRepository
 import com.example.domain.OutputFormat
 import com.example.ui.components.GroupedCard
 import com.example.ui.components.PrimaryButton
+import com.example.ui.components.SheetDragHandle
 import com.example.ui.components.StudioFilterChip
 import com.example.ui.components.StudioProgress
 import com.example.ui.components.StudioSwitch
 import com.example.ui.components.studioTextFieldColors
+import com.example.ui.theme.LocalReduceTransparency
 import com.example.ui.theme.Studio
 import com.example.ui.theme.StudioType
+import java.util.Locale
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -111,13 +115,15 @@ fun VoiceoverDuckSheet(
     ModalBottomSheet(
         onDismissRequest = { if (!isMixing) onDismiss() },
         sheetState = sheetState,
-        containerColor = c.background,
-        shape = Studio.sheetShape
+        containerColor = if (LocalReduceTransparency.current) c.surfaceElevated else c.glassHighlight,
+        shape = Studio.sheetShape,
+        dragHandle = { SheetDragHandle() }
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
+                .imePadding()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = Studio.screenPadding)
                 .padding(bottom = 24.dp),
@@ -241,7 +247,7 @@ fun VoiceoverDuckSheet(
 
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             Text("Speech Trigger Sensitivity", style = StudioType.subhead, color = c.label)
-                            Text(String.format("%.2f", threshold), style = StudioType.mono, color = c.accent)
+                            Text(String.format(Locale.US, "%.2f", threshold), style = StudioType.mono, color = c.accent)
                         }
                         Slider(
                             value = threshold,

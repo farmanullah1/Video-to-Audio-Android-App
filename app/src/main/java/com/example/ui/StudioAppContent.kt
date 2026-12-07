@@ -1,0 +1,497 @@
+package com.example.ui
+
+import android.content.Intent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.QueueMusic
+import androidx.compose.material.icons.filled.Audiotrack
+import androidx.compose.material.icons.filled.Bedtime
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import com.example.data.AudioEntity
+import com.example.data.AudioRepository
+import com.example.data.PlaylistWithTracks
+import com.example.dsp.ChapterMarker
+import com.example.ui.components.AlbumCoverArt
+import com.example.ui.components.GroupedCard
+import com.example.ui.components.SleepTimerChip
+import com.example.ui.components.SpectrumVisualizer
+import com.example.ui.components.StudioProgress
+import com.example.ui.components.Tab
+import com.example.ui.library.AudioDetailScreen
+import com.example.ui.library.LibraryScreen
+import com.example.ui.theme.Studio
+import com.example.ui.theme.StudioType
+import com.example.ui.theme.glass
+
+internal data class DetailActions(
+    val onImportText: (TextImportTarget) -> Unit,
+    val onExportLyrics: (String) -> Unit,
+    val onExportTranscript: (String) -> Unit,
+    val onExportChaptersCue: (List<ChapterMarker>) -> Unit,
+    val onExportChaptersSrt: (List<ChapterMarker>) -> Unit
+)
+
+@Composable
+internal fun StudioAudioDetailPane(
+    record: AudioEntity,
+    uiState: StudioUiState,
+    libraryRecords: List<AudioEntity>,
+    showBackButton: Boolean,
+    bottomClearance: Dp,
+    textActions: DetailActions,
+    viewModel: ExtractionViewModel,
+    onSafeStartChooser: (Intent, String) -> Unit
+) {
+    val queueIds = if (uiState.playbackQueueIds.isNotEmpty()) {
+        uiState.playbackQueueIds
+    } else {
+        libraryRecords.map { it.id }
+    }
+    val queueIdx = queueIds.indexOf(record.id)
+    val isCurrentPlaying = uiState.currentlyPlayingRecord?.id == record.id
+    val canPrev = queueIdx > 0 ||
+        (uiState.repeatMode == RepeatMode.ALL && queueIds.size > 1) ||
+        (isCurrentPlaying && uiState.currentPositionMs > 3000L)
+    val canNext = (queueIdx in 0 until queueIds.lastIndex) ||
+        (uiState.repeatMode == RepeatMode.ALL && queueIds.size > 1)
+    val hasActiveFx = kotlin.math.abs(uiState.playbackSpeed - 1.0f) > 0.01f ||
+        kotlin.math.abs(uiState.playbackPitch - 1.0f) > 0.01f ||
+        uiState.masteringCompress ||
+        (uiState.masteringVocalRemover && record.channels >= 2) ||
+        (uiState.equalizerState.isEnabled && (
+            uiState.equalizerState.bandLevels.any { it != 0 } ||
+                uiState.equalizerState.bassBoostStrength > 0 ||
+                uiState.equalizerState.vocalEnhancer
+            ))
+
+    AudioDetailScreen(
+        record = record,
+        isPlaying = isCurrentPlaying && uiState.isPlaying,
+        isBusy = uiState.isDetailBusy,
+        playbackProgress = if (isCurrentPlaying) uiState.playbackProgress else 0f,
+        currentPositionMs = if (isCurrentPlaying) uiState.currentPositionMs else 0L,
+        playbackSpeed = uiState.playbackSpeed,
+        playbackPitch = uiState.playbackPitch,
+        bottomClearance = bottomClearance,
+        sleepTimerRemainingSeconds = uiState.sleepTimerRemainingSeconds,
+        showBackButton = showBackButton,
+        canSkipPrevious = canPrev,
+        canSkipNext = canNext,
+        autoPlayNext = uiState.autoPlayNext,
+        isShuffleEnabled = uiState.isShuffleEnabled,
+        repeatMode = uiState.repeatMode,
+        isTrimPreviewPlaying = isCurrentPlaying && uiState.trimPreviewActive && uiState.isPlaying,
+        abLoopStartMs = if (isCurrentPlaying) uiState.abLoopStartMs else null,
+        abLoopEndMs = if (isCurrentPlaying) uiState.abLoopEndMs else null,
+        isAbLoopEnabled = isCurrentPlaying && uiState.isAbLoopEnabled,
+        manualSplitMarkersMs = uiState.manualSplitMarkersMs[record.id].orEmpty(),
+        hasActiveFx = hasActiveFx,
+        spectrumBands = if (isCurrentPlaying) uiState.spectrumBands else emptyList(),
+        bookmarks = uiState.activeRecordBookmarks,
+        masteringCompress = uiState.masteringCompress,
+        masteringVocalRemover = uiState.masteringVocalRemover,
+        onAddBookmark = { note -> viewModel.addBookmarkAtCurrentPosition(record, note) },
+        onDeleteBookmark = { viewModel.deleteBookmark(it) },
+        onMasteringCompressChange = { viewModel.setMasteringCompress(it) },
+        onMasteringVocalRemoverChange = { viewModel.setMasteringVocalRemover(it) },
+        onTogglePlay = { viewModel.togglePlayRecord(record) },
+        onSeek = { viewModel.seekPlayback(it) },
+        onSkip = { viewModel.skipPlayback(it) },
+        onSkipPrevious = { viewModel.skipToPrevious() },
+        onSkipNext = { viewModel.skipToNext() },
+        onToggleAutoPlayNext = { viewModel.toggleAutoPlayNext() },
+        onToggleShuffle = { viewModel.toggleShuffle() },
+        onCycleRepeat = { viewModel.cycleRepeatMode() },
+        onOpenQueue = { viewModel.setQueueSheetVisible(true) },
+        onSetAbLoopStart = { viewModel.setAbLoopStart() },
+        onSetAbLoopEnd = { viewModel.setAbLoopEnd() },
+        onToggleAbLoop = { viewModel.toggleAbLoop() },
+        onClearAbLoop = { viewModel.clearAbLoop() },
+        onAddSplitMarker = { pos -> viewModel.addSplitMarker(record.id, pos, record.durationMs) },
+        onRemoveSplitMarker = { pos -> viewModel.removeSplitMarker(record.id, pos) },
+        onClearSplitMarkers = { viewModel.clearSplitMarkers(record.id) },
+        onSplitChapters = { chapters -> viewModel.splitTrackIntoChapters(record, chapters) },
+        onExportChaptersCue = textActions.onExportChaptersCue,
+        onExportChaptersSrt = textActions.onExportChaptersSrt,
+        onGenerateSpeechCues = { viewModel.generateSpeechCues(record) },
+        onBakePlaybackEffects = { viewModel.bakePlaybackEffects(record) },
+        onToggleTrimPreview = { start, end -> viewModel.toggleTrimPreview(record, start, end) },
+        onUpdateCoverArt = { uri -> viewModel.updateCoverArt(record.id, uri) },
+        onSpeedChange = { viewModel.setPlaybackSpeed(it) },
+        onPitchChange = { viewModel.setPlaybackPitch(it) },
+        onToggleFavorite = { viewModel.toggleFavorite(record, it) },
+        onTrimAndSave = { start, end -> viewModel.trimAndSaveRecord(record, start, end) },
+        onUpdateTranscript = { viewModel.updateTranscript(record.id, it) },
+        onUpdateLyrics = { viewModel.updateLyrics(record.id, it) },
+        onUpdateMetadata = { title, artist, album, genre, collectionName ->
+            viewModel.updateMetadata(record.id, title, artist, album, genre, collectionName)
+        },
+        onOpenEqualizer = { viewModel.setEqualizerSheetVisible(true) },
+        onOpenSleepTimer = { viewModel.setSleepTimerDialogVisible(true) },
+        onSetRingtone = { viewModel.setRingtone(record) },
+        onTranscodeFormat = { fmt -> viewModel.transcodeRecord(record, fmt) },
+        onShareZipBundle = {
+            viewModel.getZipBundleIntent(record) { shareIntent ->
+                onSafeStartChooser(shareIntent, "Share Audio Bundle")
+            }
+        },
+        onStartWifiShare = { viewModel.startWifiShare(record) },
+        onExportToMusic = { viewModel.exportToMusic(record) },
+        onShare = {
+            viewModel.createShareIntentSafe(record).onSuccess { intent ->
+                onSafeStartChooser(intent, "Share Audio")
+            }
+        },
+        onBack = { viewModel.openDetailRecord(null) },
+        onImportText = textActions.onImportText,
+        onExportLyrics = textActions.onExportLyrics,
+        onExportTranscript = textActions.onExportTranscript,
+        aiBusyTrackId = uiState.aiBusyTrackId,
+        aiStreamingTranscript = uiState.aiStreamingTranscript,
+        aiStatusMessage = uiState.aiStatusMessage,
+        aiErrorMessage = uiState.aiErrorMessage,
+        aiInsights = uiState.aiInsightsByTrack[record.id],
+        onStartAiTranscription = { viewModel.startAiTranscription(record) },
+        onGenerateAiSyncedLrc = { viewModel.generateAiSyncedLrc(record) },
+        onAnalyzeAiInsights = { viewModel.analyzeAiInsights(record) },
+        onApplyAiInsights = { insights -> viewModel.applyAiMetadataAndChapters(record, insights) },
+        onCancelAiJob = { viewModel.cancelAiJob() },
+        onExportAudiogram = { viewModel.openAudiogramSheet(record) },
+        onShowMessage = { viewModel.showToast(it) }
+    )
+}
+
+@Composable
+internal fun StudioLibraryPane(
+    records: List<AudioEntity>,
+    playlists: List<PlaylistWithTracks>,
+    uiState: StudioUiState,
+    bottomClearance: Dp,
+    selectedRecordId: Long? = null,
+    viewModel: ExtractionViewModel,
+    onSafeStartChooser: (Intent, String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    LibraryScreen(
+        records = records,
+        currentlyPlayingId = uiState.currentlyPlayingRecord?.id,
+        isPlaying = uiState.isPlaying,
+        playbackProgress = uiState.playbackProgress,
+        bottomClearance = bottomClearance,
+        selectedRecordId = selectedRecordId,
+        onSelectRecord = { viewModel.openDetailRecord(it) },
+        onTogglePlay = { viewModel.togglePlayRecord(it) },
+        onToggleFavorite = { record, fav -> viewModel.toggleFavorite(record, fav) },
+        onShare = { record ->
+            viewModel.createShareIntentSafe(record).onSuccess { intent ->
+                onSafeStartChooser(intent, "Share Audio")
+            }
+        },
+        onExportToMusic = { viewModel.exportToMusic(it) },
+        onDelete = { viewModel.deleteRecordWithUndo(it) },
+        onBatchFavorite = { ids, fav -> viewModel.batchSetFavorite(ids, fav) },
+        onBatchExportToMusic = { ids -> viewModel.batchExportToMusic(ids) },
+        onBatchDelete = { ids -> viewModel.requestConfirmation(ConfirmationAction.BatchDelete(ids)) },
+        onNavigateToConvert = { viewModel.setActiveTab(Tab.CONVERT) },
+        onCleanDuplicates = { viewModel.requestCleanDuplicates() },
+        onBatchShareZip = { ids ->
+            viewModel.getBatchZipBundleIntent(ids) { shareIntent ->
+                onSafeStartChooser(shareIntent, "Share Audio Archive")
+            }
+        },
+        onBatchMerge = { ids -> viewModel.openMergeSheetForLibrary(ids) },
+        onBatchTagAndCollection = { ids, col, artist, album, genre ->
+            viewModel.batchUpdateCollectionAndTags(ids, col, artist, album, genre)
+        },
+        playlists = playlists,
+        onCreatePlaylist = { name, desc, ids -> viewModel.createPlaylist(name, desc, ids) },
+        onRenamePlaylist = { pl, name, desc -> viewModel.renamePlaylist(pl, name, desc) },
+        onDeletePlaylist = { id -> viewModel.deletePlaylist(id) },
+        onAddTracksToPlaylist = { plId, ids -> viewModel.addTracksToPlaylist(plId, ids) },
+        onRemoveTrackFromPlaylist = { plId, trackId -> viewModel.removeTrackFromPlaylist(plId, trackId) },
+        onMoveTrackInPlaylist = { plId, fromIdx, toIdx -> viewModel.moveTrackInPlaylist(plId, fromIdx, toIdx) },
+        onPlayPlaylist = { pl -> viewModel.playPlaylist(pl) },
+        aiBusyTrackId = uiState.aiBusyTrackId,
+        aiQueuedTrackIds = uiState.aiQueuedTrackIds,
+        aiStatusMessage = uiState.aiStatusMessage,
+        onCancelAi = { viewModel.cancelAiJob() },
+        modifier = modifier
+    )
+}
+
+@Composable
+internal fun EmptyDetailPanePlaceholder(
+    modifier: Modifier = Modifier
+) {
+    val c = Studio.colors
+    Box(
+        modifier = modifier,
+        contentAlignment = Alignment.Center
+    ) {
+        GroupedCard(
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 420.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(28.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(64.dp)
+                        .clip(CircleShape)
+                        .background(c.accentSoft),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Audiotrack,
+                        contentDescription = null,
+                        tint = c.accent,
+                        modifier = Modifier.size(30.dp)
+                    )
+                }
+                Text(
+                    text = "Select an Audio Track",
+                    style = StudioType.title,
+                    color = c.label,
+                    textAlign = TextAlign.Center
+                )
+                Text(
+                    text = "Choose any track from your library to play, trim audio, sync lyrics, or export bundles.",
+                    style = StudioType.subhead,
+                    color = c.labelSecondary,
+                    textAlign = TextAlign.Center
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun FloatingMiniPlayerPill(
+    record: AudioEntity,
+    isPlaying: Boolean,
+    progress: Float,
+    spectrumBands: List<Float>,
+    sleepTimerRemainingSeconds: Long?,
+    reduceTransparency: Boolean,
+    canSkipNext: Boolean = false,
+    onTogglePlay: () -> Unit,
+    onSkipNext: () -> Unit = {},
+    onOpenQueue: () -> Unit = {},
+    onOpenDetail: () -> Unit,
+    onOpenSleepTimer: () -> Unit,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val c = Studio.colors
+    val pillShape = Studio.pill
+
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = Studio.screenPadding, vertical = 4.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        val compactPill = maxWidth < 380.dp
+        val hasSleepTimer = sleepTimerRemainingSeconds != null && sleepTimerRemainingSeconds > 0L
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .shadow(
+                    elevation = if (c.isDark) 12.dp else 8.dp,
+                    shape = pillShape,
+                    spotColor = c.accent.copy(alpha = if (c.isDark) 0.25f else 0.14f)
+                )
+                .glass(
+                    shape = pillShape,
+                    opaque = reduceTransparency,
+                    accentTint = if (isPlaying) c.accent else null,
+                    elevated = true
+                )
+                .clickable { onOpenDetail() }
+                .padding(horizontal = 14.dp, vertical = 8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    AlbumCoverArt(
+                        albumArtUri = record.albumArtUri,
+                        title = record.title,
+                        size = 40.dp,
+                        cornerRadius = 11.dp
+                    )
+
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 6.dp)
+                    ) {
+                        Text(
+                            text = record.title,
+                            style = StudioType.subhead,
+                            color = c.label,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = "${record.format.uppercase()} • ${record.artist}",
+                                style = StudioType.caption,
+                                color = c.labelSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            if (compactPill && hasSleepTimer && sleepTimerRemainingSeconds != null) {
+                                Row(
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .clip(CircleShape)
+                                        .background(c.accentSoft)
+                                        .border(0.75.dp, c.accent.copy(alpha = 0.35f), CircleShape)
+                                        .clickable(onClick = onOpenSleepTimer)
+                                        .padding(horizontal = 8.dp, vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Bedtime,
+                                        contentDescription = "Active sleep timer",
+                                        tint = c.accent,
+                                        modifier = Modifier.size(10.dp)
+                                    )
+                                    Text(
+                                        text = AudioRepository.formatDuration(sleepTimerRemainingSeconds * 1000L),
+                                        style = StudioType.mono,
+                                        color = c.accent
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(0.dp)
+                ) {
+                    if (!compactPill && hasSleepTimer && sleepTimerRemainingSeconds != null) {
+                        SleepTimerChip(
+                            remainingSeconds = sleepTimerRemainingSeconds,
+                            onClick = onOpenSleepTimer
+                        )
+                    }
+                    if (!compactPill) {
+                        IconButton(
+                            onClick = onOpenQueue,
+                            modifier = Modifier.size(48.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.QueueMusic,
+                                contentDescription = "Open Playback Queue",
+                                tint = c.labelSecondary,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+                    }
+                    IconButton(
+                        onClick = onTogglePlay,
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                            contentDescription = if (isPlaying) "Pause" else "Play",
+                            tint = c.accent,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                    if (!compactPill && canSkipNext) {
+                        IconButton(
+                            onClick = onSkipNext,
+                            modifier = Modifier.size(48.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.SkipNext,
+                                contentDescription = "Next Track",
+                                tint = c.label,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                    IconButton(
+                        onClick = onClose,
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "Dismiss player",
+                            tint = c.labelTertiary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+
+            if (isPlaying) {
+                SpectrumVisualizer(
+                    isPlaying = true,
+                    bands = spectrumBands,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(16.dp)
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                )
+            } else {
+                StudioProgress(
+                    fraction = progress,
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                )
+            }
+        }
+    }
+}

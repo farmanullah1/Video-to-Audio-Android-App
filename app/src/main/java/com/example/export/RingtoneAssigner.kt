@@ -37,6 +37,7 @@ object RingtoneAssigner {
                 put(MediaStore.Audio.Media.IS_ALARM, 1)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     put(MediaStore.Audio.Media.RELATIVE_PATH, Environment.DIRECTORY_RINGTONES)
+                    put(MediaStore.Audio.Media.IS_PENDING, 1)
                 }
             }
 
@@ -46,10 +47,22 @@ object RingtoneAssigner {
                 MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
             }
 
-            val uri = context.contentResolver.insert(collection, values) ?: error("Could not insert ringtone")
-            context.contentResolver.openOutputStream(uri)?.use { os ->
-                FileInputStream(file).use { it.copyTo(os) }
-            } ?: error("Could not write ringtone file")
+            val resolver = context.contentResolver
+            val uri = resolver.insert(collection, values) ?: error("Could not insert ringtone")
+            try {
+                resolver.openOutputStream(uri)?.use { os ->
+                    FileInputStream(file).use { it.copyTo(os) }
+                } ?: error("Could not write ringtone file")
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    val publishValues = ContentValues().apply {
+                        put(MediaStore.Audio.Media.IS_PENDING, 0)
+                    }
+                    resolver.update(uri, publishValues, null, null)
+                }
+            } catch (t: Throwable) {
+                runCatching { resolver.delete(uri, null, null) }
+                throw t
+            }
 
             "Added to phone Ringtones & Notifications"
         }

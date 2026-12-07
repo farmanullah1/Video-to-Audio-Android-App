@@ -2,14 +2,19 @@ package com.example.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -27,8 +32,10 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.ExpandLess
@@ -52,26 +59,30 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.filled.Bedtime
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.unit.Dp
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.AudioRepository
+import com.example.ui.theme.LocalReduceMotion
 import com.example.ui.theme.Studio
 import com.example.ui.theme.StudioType
+import com.example.ui.theme.glass
 
 @Composable
 fun studioTextFieldColors(): TextFieldColors {
@@ -134,7 +145,7 @@ fun StudioScreenHeader(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Column(modifier = Modifier.weight(1f)) {
+        Column(modifier = Modifier.weight(1f).padding(end = 6.dp)) {
             Text(
                 text = title,
                 style = StudioType.largeTitle,
@@ -171,17 +182,61 @@ fun PrimaryButton(
 ) {
     val c = Studio.colors
     val haptic = LocalHapticFeedback.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed && enabled) 0.975f else 1f,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "primary_btn_scale"
+    )
+    val fillBrush = remember(c.accent, c.surfaceHighlight, enabled) {
+        if (enabled) {
+            Brush.verticalGradient(
+                colors = listOf(
+                    lerp(c.accent, Color.White, 0.14f),
+                    c.accent
+                )
+            )
+        } else {
+            Brush.verticalGradient(listOf(c.surfaceHighlight, c.surfaceHighlight))
+        }
+    }
     Box(
         modifier = modifier
             .fillMaxWidth()
             .heightIn(min = 52.dp)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .then(
+                if (enabled) {
+                    Modifier.shadow(
+                        elevation = if (c.isDark) 8.dp else 4.dp,
+                        shape = Studio.pill,
+                        spotColor = c.accent.copy(alpha = 0.35f)
+                    )
+                } else {
+                    Modifier
+                }
+            )
             .clip(Studio.pill)
-            .background(if (enabled) c.accent else c.surfaceHighlight)
-            .clickable(enabled = enabled, role = Role.Button) {
+            .background(brush = fillBrush)
+            .border(
+                width = 0.75.dp,
+                color = if (enabled) Color.White.copy(alpha = 0.25f) else c.separator,
+                shape = Studio.pill
+            )
+            .clickable(
+                enabled = enabled,
+                interactionSource = interactionSource,
+                indication = androidx.compose.material3.ripple(),
+                role = Role.Button
+            ) {
                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                 onClick()
             }
-            .padding(horizontal = 24.dp, vertical = 14.dp),
+            .padding(horizontal = 18.dp, vertical = 12.dp),
         contentAlignment = Alignment.Center
     ) {
         Row(
@@ -200,7 +255,8 @@ fun PrimaryButton(
                 text = text,
                 style = StudioType.headline,
                 color = if (enabled) Color.White else c.labelTertiary,
-                maxLines = 1,
+                maxLines = 2,
+                textAlign = TextAlign.Center,
                 overflow = TextOverflow.Ellipsis
             )
         }
@@ -217,6 +273,13 @@ fun SecondaryButton(
     onClick: () -> Unit
 ) {
     val c = Studio.colors
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed && enabled) 0.98f else 1f,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "secondary_btn_scale"
+    )
     val contentColor = when {
         !enabled -> c.labelTertiary
         danger -> c.danger
@@ -226,16 +289,27 @@ fun SecondaryButton(
         modifier = modifier
             .fillMaxWidth()
             .heightIn(min = 48.dp)
-            .clip(Studio.pill)
-            .background(c.surface)
-            .border(0.75.dp, c.separator, Studio.pill)
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-            .padding(horizontal = 20.dp, vertical = 12.dp),
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .glass(
+                shape = Studio.pill,
+                accentTint = if (danger && enabled) c.danger else null
+            )
+            .clickable(
+                enabled = enabled,
+                interactionSource = interactionSource,
+                indication = androidx.compose.material3.ripple(),
+                role = Role.Button,
+                onClick = onClick
+            )
+            .padding(horizontal = 14.dp, vertical = 11.dp),
         contentAlignment = Alignment.Center
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(7.dp)
         ) {
             if (icon != null) {
                 Icon(
@@ -250,7 +324,8 @@ fun SecondaryButton(
                 style = StudioType.subhead,
                 fontWeight = FontWeight.SemiBold,
                 color = contentColor,
-                maxLines = 1,
+                maxLines = 2,
+                textAlign = TextAlign.Center,
                 overflow = TextOverflow.Ellipsis
             )
         }
@@ -266,13 +341,36 @@ fun StudioFilterChip(
     onClick: () -> Unit
 ) {
     val c = Studio.colors
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.96f else 1f,
+        animationSpec = spring(stiffness = Spring.StiffnessMedium),
+        label = "chip_scale"
+    )
     Box(
         modifier = modifier
             .heightIn(min = 48.dp)
-            .clip(Studio.pill)
-            .background(if (selected) c.accent else c.surface)
-            .border(0.75.dp, if (selected) c.accent else c.separator, Studio.pill)
-            .clickable(role = Role.Tab, onClick = onClick)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .then(
+                if (selected) {
+                    Modifier
+                        .clip(Studio.pill)
+                        .background(c.accent)
+                        .border(0.75.dp, Color.White.copy(alpha = 0.25f), Studio.pill)
+                } else {
+                    Modifier.glass(Studio.pill)
+                }
+            )
+            .clickable(
+                interactionSource = interactionSource,
+                indication = androidx.compose.material3.ripple(),
+                role = Role.Tab,
+                onClick = onClick
+            )
             .padding(horizontal = 16.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center
     ) {
@@ -323,9 +421,7 @@ fun StudioErrorBanner(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .clip(Studio.cardShape)
-            .background(c.danger.copy(alpha = if (c.isDark) 0.18f else 0.08f))
-            .border(0.75.dp, c.danger.copy(alpha = 0.45f), Studio.cardShape)
+            .glass(Studio.cardShape, accentTint = c.danger)
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
@@ -465,7 +561,7 @@ fun StudioConfirmDialog(
         containerColor = c.surfaceElevated,
         titleContentColor = c.label,
         textContentColor = c.labelSecondary,
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(26.dp),
         title = {
             Text(text = title, style = StudioType.title, color = c.label)
         },
@@ -478,6 +574,7 @@ fun StudioConfirmDialog(
                     onConfirm()
                     onDismiss()
                 },
+                modifier = Modifier.heightIn(min = 48.dp),
                 colors = ButtonDefaults.textButtonColors(
                     contentColor = if (isDestructive) c.danger else c.accent
                 )
@@ -492,6 +589,7 @@ fun StudioConfirmDialog(
         dismissButton = {
             TextButton(
                 onClick = onDismiss,
+                modifier = Modifier.heightIn(min = 48.dp),
                 colors = ButtonDefaults.textButtonColors(contentColor = c.labelSecondary)
             ) {
                 Text(text = "Cancel", style = StudioType.subhead)
@@ -545,15 +643,18 @@ fun SettingsRow(
             text = title,
             style = StudioType.body,
             color = c.label,
-            modifier = Modifier.weight(1f),
-            maxLines = 1,
+            modifier = Modifier.weight(1f).padding(end = 12.dp),
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis
         )
         if (value != null) {
             Text(
                 text = value,
                 style = StudioType.subhead,
-                color = c.labelSecondary
+                color = c.labelSecondary,
+                maxLines = 2,
+                textAlign = TextAlign.End,
+                overflow = TextOverflow.Ellipsis
             )
         }
         if (onClick != null) {
@@ -569,15 +670,20 @@ fun SettingsRow(
 @Composable
 fun GroupedCard(
     modifier: Modifier = Modifier,
+    accentTint: Color? = null,
+    elevated: Boolean = false,
     content: @Composable ColumnScope.() -> Unit
 ) {
     val c = Studio.colors
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .clip(Studio.cardShape)
-            .background(c.surface)
-            .border(0.75.dp, c.separator, Studio.cardShape),
+            .shadow(
+                elevation = if (c.isDark) 6.dp else 2.dp,
+                shape = Studio.cardShape,
+                spotColor = Color.Black.copy(alpha = if (c.isDark) 0.45f else 0.06f)
+            )
+            .glass(shape = Studio.cardShape, accentTint = accentTint, elevated = elevated),
         content = content
     )
 }
@@ -592,6 +698,19 @@ fun Hairline(modifier: Modifier = Modifier) {
     )
 }
 
+@Composable
+fun SheetDragHandle(modifier: Modifier = Modifier) {
+    val c = Studio.colors
+    Box(
+        modifier = modifier
+            .padding(vertical = 10.dp)
+            .width(40.dp)
+            .height(4.dp)
+            .clip(CircleShape)
+            .background(c.labelTertiary.copy(alpha = 0.45f))
+    )
+}
+
 /**
  * Determinate when fraction != null, otherwise an honest indeterminate sweep.
  */
@@ -601,6 +720,12 @@ fun StudioProgress(
     modifier: Modifier = Modifier
 ) {
     val c = Studio.colors
+    val reduceMotion = LocalReduceMotion.current
+    val barBrush = remember(c.accent) {
+        Brush.horizontalGradient(
+            colors = listOf(c.accent, lerp(c.accent, Color.White, 0.25f))
+        )
+    }
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -611,14 +736,21 @@ fun StudioProgress(
         if (fraction != null) {
             val f by animateFloatAsState(
                 targetValue = fraction.coerceIn(0f, 1f),
-                animationSpec = tween(200),
+                animationSpec = tween(if (reduceMotion) 0 else 200),
                 label = "p"
             )
             Box(
                 Modifier
                     .fillMaxWidth(f)
                     .fillMaxHeight()
-                    .background(c.accent)
+                    .background(barBrush)
+            )
+        } else if (reduceMotion) {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .fillMaxHeight()
+                    .background(c.accent.copy(alpha = 0.55f))
             )
         } else {
             val t = rememberInfiniteTransition(label = "ind")
@@ -634,7 +766,7 @@ fun StudioProgress(
                         .offset(x = maxWidth * (x * 1.4f - 0.4f))
                         .width(maxWidth * 0.4f)
                         .fillMaxHeight()
-                        .background(c.accent)
+                        .background(barBrush)
                 )
             }
         }
@@ -651,12 +783,20 @@ fun AlbumCoverArt(
 ) {
     val c = Studio.colors
     val shape = RoundedCornerShape(cornerRadius)
+    val rimBrush = remember(c) {
+        Brush.verticalGradient(
+            colors = listOf(
+                Color.White.copy(alpha = if (c.isDark) 0.28f else 0.72f),
+                c.separator
+            )
+        )
+    }
     Box(
         modifier = modifier
             .size(size)
             .clip(shape)
             .background(c.surfaceElevated)
-            .border(0.75.dp, c.separator, shape),
+            .border(0.85.dp, rimBrush, shape),
         contentAlignment = Alignment.Center
     ) {
         if (!albumArtUri.isNullOrBlank()) {
@@ -689,9 +829,7 @@ fun SleepTimerChip(
     Row(
         modifier = modifier
             .heightIn(min = 48.dp)
-            .clip(CircleShape)
-            .background(c.accentSoft)
-            .border(0.75.dp, c.accent.copy(alpha = 0.4f), CircleShape)
+            .glass(CircleShape, accentTint = c.accent)
             .clickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,

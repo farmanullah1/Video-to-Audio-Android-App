@@ -2,13 +2,16 @@ package com.example.ui.settings
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Shield
@@ -18,8 +21,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.ui.components.GroupedCard
 import com.example.ui.components.Hairline
@@ -38,6 +44,7 @@ fun DiagnosticsCard(
     modifier: Modifier = Modifier
 ) {
     val c = Studio.colors
+    val haptic = LocalHapticFeedback.current
     val badgeColor = when {
         openErrorCount > 0 -> c.danger
         else -> c.success
@@ -59,6 +66,9 @@ fun DiagnosticsCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -71,7 +81,9 @@ fun DiagnosticsCard(
                     Text(
                         text = "DIAGNOSTICS & ERROR LOG",
                         style = StudioType.sectionLabel,
-                        color = c.labelSecondary
+                        color = c.labelSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
 
@@ -87,7 +99,8 @@ fun DiagnosticsCard(
                         text = badgeText,
                         style = StudioType.caption,
                         fontWeight = FontWeight.SemiBold,
-                        color = badgeColor
+                        color = badgeColor,
+                        maxLines = 1
                     )
                 }
             }
@@ -100,12 +113,16 @@ fun DiagnosticsCard(
                 Text(
                     text = "Local Rolling Log (200 max)",
                     style = StudioType.body,
-                    color = c.label
+                    color = c.label,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 12.dp)
                 )
                 Text(
                     text = "$totalErrorCount / 200",
                     style = StudioType.mono,
-                    color = c.labelSecondary
+                    color = c.labelSecondary,
+                    maxLines = 1
                 )
             }
 
@@ -129,7 +146,15 @@ fun DiagnosticsCard(
             Hairline()
 
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onNonFatalCaptureChange(!nonFatalCaptureEnabled)
+                    }
+                    .padding(vertical = 4.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {

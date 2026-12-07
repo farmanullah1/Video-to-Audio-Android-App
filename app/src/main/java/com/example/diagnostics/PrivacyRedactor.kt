@@ -54,10 +54,11 @@ object PrivacyRedactor {
         }
         cleaned = ipv4Regex.replace(cleaned, "[REDACTED_IP]")
 
-        return if (cleaned.length > maxLength) {
-            cleaned.take(maxLength - 18) + "... [truncated]"
-        } else {
-            cleaned
+        val safeMax = maxLength.coerceAtLeast(0)
+        return when {
+            cleaned.length <= safeMax -> cleaned
+            safeMax <= 18 -> cleaned.take(safeMax)
+            else -> cleaned.take(safeMax - 18) + "... [truncated]"
         }
     }
 
