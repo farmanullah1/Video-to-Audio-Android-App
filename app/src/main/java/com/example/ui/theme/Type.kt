@@ -8,6 +8,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import com.example.R
 
+val StudioDisplayFamily = FontFamily(
+    Font(R.font.space_grotesk, FontWeight.SemiBold),
+    Font(R.font.space_grotesk, FontWeight.Bold)
+)
+
 val StudioSansFamily = FontFamily(
     Font(R.font.plus_jakarta_sans, FontWeight.Normal),
     Font(R.font.plus_jakarta_sans, FontWeight.Medium),
@@ -22,18 +27,18 @@ val StudioMonoFamily = FontFamily(
 
 object StudioType {
     val largeTitle = TextStyle(
-        fontFamily = StudioSansFamily,
+        fontFamily = StudioDisplayFamily,
         fontWeight = FontWeight.Bold,
         fontSize = 31.sp,
         lineHeight = 36.sp,
-        letterSpacing = (-0.6).sp
+        letterSpacing = (-0.75).sp
     )
     val title = TextStyle(
-        fontFamily = StudioSansFamily,
+        fontFamily = StudioDisplayFamily,
         fontWeight = FontWeight.SemiBold,
         fontSize = 21.sp,
         lineHeight = 27.sp,
-        letterSpacing = (-0.35).sp
+        letterSpacing = (-0.4).sp
     )
     val headline = TextStyle(
         fontFamily = StudioSansFamily,

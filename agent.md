@@ -1,319 +1,251 @@
-# Video to Audio Tool (`agent.md`)
+# agent.md — Technical Codebase Guide
 
-Comprehensive technical reference for the **Video to Audio Tool** Android codebase (`com.aistudio.auraextract.kxvqr`), written for an AI agent or engineer onboarding with zero prior context.
+> **Document Purpose:** Complete, self-contained architectural and implementation reference for **Video to Audio Tool** (internal studio brand: **AuraExtract Studio**). Intended for an engineer or AI agent onboarding with zero prior repository context.
 
 ---
 
 ## 1. Project Overview
 
-### App Identity & Description
-- **App Name**: `Video to Audio Tool` (`app/src/main/res/values/strings.xml`, `settings.gradle.kts`, `metadata.json`). `SettingsScreen.kt` renders `BuildConfig.VERSION_NAME` dynamically (`app/build.gradle.kts` sets `versionCode = 1`, `versionName = "1.0"`).
-- **One-Line Description**: An Android Jetpack Compose studio for extracting, editing, enhancing, recording, organizing, and sharing audio from video and audio files, with optional Gemini AI analysis and Firebase cloud metadata sync.
-- **Long Description**: Users import local videos or audio tracks via Android's Photo Picker, document picker, system Share intents (`ACTION_SEND` / `ACTION_SEND_MULTIPLE`), or an in-app built-in sample generator (`SampleVideoGenerator`), or record directly with the microphone (`AudioRecorderController`). The app probes media tracks (`MediaProber`), estimates output sizes (`ConversionEstimator`), and runs hardware/software `MediaCodec`/`MediaExtractor`/`MediaMuxer` pipelines (`EngineRouter`) with a custom 16-bit PCM DSP chain (`PcmDspProcessor`, `LoudnessNormalizer`, `SilenceDetector`, `VoiceoverDuckingEngine`) to export `MP3`, `M4A`, `WAV`, `FLAC`, `OGG`, or lossless `ORIGINAL` stream-copied audio. Extracted tracks live in a local Room library (`audio_records`, `playlists`, `audio_bookmarks`) and Android `MediaStore`, complete with playback, EQ, A-B looping, bookmarking, chapter slicing, audiogram MP4 rendering, Wi-Fi HTTP/QR sharing, ZIP backup/restore, a home-screen widget, Firebase AI Logic (`gemini-3.8-flash`) transcription/lyrics/insights, and Google Sign-In + Firestore metadata sync.
-- **Problem Solved & Target Users**: Eliminates multi-app workflows for podcasters, voiceover creators, musicians, students, and everyday mobile users who need batch video-to-audio extraction, ringtone/clip trimming, voice memo capture + background-music ducking, timed transcripts/lyrics, and local + cloud organization on Android without desktop software.
-- **Current Stage**: **Feature-complete MVP / pre-release build** (`versionCode = 1`, `isMinifyEnabled = false`, signed with `debug.keystore` for debug; release signing relies on external `KEYSTORE_PATH` / `STORE_PASSWORD` / `KEY_PASSWORD` env vars; automated UI/instrumented coverage is minimal).
+- **App Name:** `Video to Audio Tool` (`app/src/main/res/values/strings.xml`, `settings.gradle.kts`, `metadata.json`); package `com.example`, Android `applicationId = "com.aistudio.auraextract.kxvqr"`.
+- **One-Line Description:** On-device Android video-to-audio extractor, DSP studio, waveform editor, recorder, and library manager with optional Gemini AI transcription/artwork and Firestore cloud sync.
+- **Long Description:** Video to Audio Tool is a Jetpack Compose Android application (`minSdk = 24`, `targetSdk = 36`) that extracts, converts, trims, normalizes, merges, and tags audio entirely on-device using Android's native `MediaExtractor`, `MediaCodec`, `MediaMuxer`, `AudioRecord`, and pure-Kotlin PCM/container engines. Beyond batch extraction (`Original` stream-copy, `M4A/AAC`, `WAV`, `MP3`, `FLAC`, `OGG/Opus`), it includes a full multi-tab track player and editor (5-band EQ + bass boost + realtime `DynamicsProcessing` + speed/pitch + A–B loop + silence chapter detection + karaoke LRC/SRT display + DSP baking), voice recording, voiceover auto-ducking, H.264 MP4 audiogram video export, Wi-Fi LAN HTTP transfer with QR code, full ZIP backup/restore, optional Google Sign-In + Cloud Firestore metadata sync, and optional Firebase AI Logic features (Gemini audio transcription, LRC lyric sync, structured JSON insights/chapters, and Nano Banana AI cover art generation/remixing).
+- **Problem It Solves / Target Users:** Eliminates server-upload privacy risks, watermarks, and network latency for creators, podcasters, musicians, students, and editors who need to extract audio from videos, clean or remix recordings, sync transcripts/lyrics, and export shareable bundles directly on their phone or tablet.
+- **Current Stage:** **MVP / Feature-Rich Prototype** — core extraction, library, DSP, export, diagnostics, and 75 JVM/Robolectric unit tests are implemented, while live hardware codec behavior, physical playback/recording, Firebase Blaze image generation quota, and end-to-end Google Sign-In require real Android device/emulator verification (`⚠️ UNCLEAR — verify` on hardware).
 
-### Repo Layout at a Glance
+### Repository Layout at a Glance
 
 ```text
 /
-├── app/
-│   ├── build.gradle.kts                  # App module Gradle config, dependencies, signing, Secrets plugin
-│   ├── google-services.json              # Firebase Android client configuration
-│   ├── proguard-rules.pro                # ProGuard/R8 rules (mostly template defaults)
-│   └── src/
-│       ├── main/
-│       │   ├── AndroidManifest.xml       # Permissions, Activities, Services, FileProvider, AppWidget
-│       │   ├── java/com/example/
-│       │   │   ├── ai/                   # Gemini AI assistant & audio pre-transcoding/chunking
-│       │   │   ├── cloud/                # Firebase Auth (Credential Manager), Firestore sync, error mapping
-│       │   │   ├── data/                 # Room DB/DAO/entities, DataStore settings, MediaProber, repositories
-│       │   │   ├── diagnostics/          # Offline crash/error capture, PII redactor, cause classifier, ZIP/JSON/TXT exporter
-│       │   │   ├── domain/               # Output formats, presets, JobSpec, MediaProbe, Effects, AppError
-│       │   │   ├── dsp/                  # PCM DSP FX, EQ, loudness, silence detection, recorder, spectrum, ducking
-│       │   │   ├── engine/               # EngineRouter, CapabilityProber, StreamCopy, Wav, Muxed, AudioMerge
-│       │   │   ├── export/               # Audiogram MP4 exporter, ID3/MP4/FLAC/OGG tagger, Wi-Fi server, backup, ZIP, ringtone
-│       │   │   ├── extractor/            # Low-level RIFF WAV file writer
-│       │   │   ├── firebase/             # Firebase App Check initializer (Debug vs Play/reCAPTCHA)
-│       │   │   ├── naming/               # Output filename token engine and sanitizer
-│       │   │   ├── service/              # Foreground services for extraction and media playback + bridge
-│       │   │   ├── text/                 # SRT/LRC subtitle codecs and embedded video subtitle track extractor
-│       │   │   ├── ui/                   # Single-Activity Compose shell, ViewModel, screens, sheets, theme, widgets
-│       │   │   ├── util/                 # QR bitmap encoder and synthetic sample MP4 video generator
-│       │   │   ├── widget/               # Home screen AppWidgetProvider for playback & quick record
-│       │   │   ├── MainActivity.kt       # Edge-to-edge Activity host handling intents and App Check init
-│       │   │   └── StudioApplication.kt  # Application entry initializing ErrorLogManager on startup
-│       │   └── res/                      # Drawables, bundled TTF fonts, widget XML, backup rules, strings, themes
-│       ├── test/java/com/example/        # Local JVM & Robolectric unit tests (JUnit 4 + Kotlin Coroutines Test)
-│       └── androidTest/java/com/example/ # Default Android instrumented test stub
-├── gradle/
-│   └── libs.versions.toml                # Centralized Gradle Version Catalog
-├── build.gradle.kts                      # Root Gradle plugin declarations
-├── settings.gradle.kts                   # Project name ("Video to Audio Tool") and Maven repos
-├── gradle.properties                     # 4 GB JVM heap, parallel/config-cache, AndroidX flags
-├── firebase.json                         # Firestore named DB config and local emulator port (8085)
-├── firebase-blueprint.json               # Declarative Firestore schema/security blueprint
-├── firestore.rules                       # Owner-scoped Firestore validation and access rules
-├── firestore.test.js                     # Node.js Firestore rules unit tests against emulator
-├── metadata.json                         # AI Studio platform identity and server capability metadata
-├── .env.example                          # Template for optional Secrets Gradle Plugin properties
-├── debug.keystore / .base64              # Debug signing keystore (must not be modified)
-└── Secure_Video_to_Audio_Studio_v2_Blueprint.md  # Earlier v2 architecture blueprint (predates Cloud Sync & AI)
+├── agent.md                                      # This technical onboarding document
+├── build.gradle.kts                              # Root Gradle plugin declarations (AGP, Compose, KSP, Secrets, Google Services)
+├── settings.gradle.kts                           # Project name ("Video to Audio Tool"), repositories, includes :app
+├── gradle.properties                             # JVM args (-Xmx4g), configuration cache, in-process Kotlin compiler
+├── gradle/libs.versions.toml                     # Centralized version catalog (AGP 9.1.1, Kotlin 2.2.10, Compose BOM 2024.09.00, etc.)
+├── gradlew                                       # Gradle wrapper script
+├── metadata.json                                 # AI Studio platform identity & server-side capability flags
+├── .env.example                                  # Secrets Gradle Plugin template (no hardcoded API keys required)
+├── .gitignore                                    # Standard Android/Gradle ignores
+├── debug.keystore / debug.keystore.base64        # Debug signing keystore (do not modify)
+├── firebase.json                                 # Firestore database ID mapping & local emulator host/port (127.0.0.1:8085)
+├── firebase-blueprint.json                       # Canonical Firestore schema blueprint (4 entity schemas)
+├── firestore.rules                               # Zero-trust Firestore security rules scoped to request.auth.uid
+├── firestore.test.js                             # Node.js (@firebase/rules-unit-testing) security rules test suite
+└── app/
+    ├── build.gradle.kts                          # App module config, dependencies, signing, KSP Room schema args
+    ├── google-services.json                      # Firebase project configuration (project_id: gen-lang-client-0706414853)
+    ├── proguard-rules.pro                        # R8/ProGuard rules (minification currently disabled)
+    ├── schemas/com.example.data.AppDatabase/     # Exported Room schema snapshots (8.json)
+    └── src/
+        ├── main/
+        │   ├── AndroidManifest.xml               # Permissions, MainActivity (+ SEND/SEND_MULTIPLE), FGS, FileProvider, Widget
+        │   ├── java/com/example/
+        │   │   ├── StudioApplication.kt          # Application subclass initializing ErrorLogManager
+        │   │   ├── MainActivity.kt               # Single-activity edge-to-edge host + App Check + share/widget intents
+        │   │   ├── ai/                           # Firebase AI Logic Gemini audio analysis, chunking, Nano Banana cover studio
+        │   │   ├── cloud/                        # Credential Manager Google Sign-In & Cloud Firestore sync layer
+        │   │   ├── data/                         # Room DB (v8), DAOs, repositories, DataStore settings, MediaProber, CoverArtManager
+        │   │   ├── diagnostics/                  # Crash handler, non-fatal logger, privacy redactor, cause classifier, ZIP/JSON exporter
+        │   │   ├── domain/                       # Format/preset enums, MediaProbe, JobSpec, Effects, AppError, ConversionEstimator
+        │   │   ├── dsp/                          # PCM DSP effects, 5-band EQ + DynamicsProcessing, FFT Visualizer, recorder, silence detector, voiceover ducking
+        │   │   ├── engine/                       # CapabilityProber, EngineRouter, StreamCopyEngine, WavEngine, MuxedAudioEngine, AudioMergeEngine
+        │   │   ├── export/                       # Pure-Kotlin AudioTagger, AudiogramVideoExporter, LocalWifiServer, ZipPackager, StudioBackupManager, RingtoneAssigner
+        │   │   ├── extractor/                    # RIFF WAV header/PCM writer (WavWriter)
+        │   │   ├── firebase/                     # App Check initialization (Debug / reCAPTCHA Enterprise)
+        │   │   ├── naming/                       # Template naming engine & filename sanitizer
+        │   │   ├── service/                      # Foreground services (AudioExtractionService, AudioPlaybackService) + PlaybackBridge
+        │   │   ├── text/                         # LrcCodec, SrtCodec, SubtitleExtractor
+        │   │   ├── ui/                           # ExtractionViewModel, StudioApp shell, components/, convert/, library/, settings/, theme/
+        │   │   ├── util/                         # QrCodeEncoder, SampleVideoGenerator
+        │   │   └── widget/                       # Home-screen RemoteViews AppWidgetProvider (StudioWidgetProvider)
+        │   └── res/                              # Drawables (custom hero/empty artwork, adaptive icon), fonts (.ttf), widget XML, values/
+        ├── test/java/com/example/                # 10 unit & Robolectric test files (75 @Test methods)
+        └── androidTest/java/com/example/         # Template ExampleInstrumentedTest (unused; no emulator/ADB in build container)
 ```
 
 ---
 
 ## 2. Tech Stack
 
-| Category | Technology / Library | Version (from Manifests) | Notes |
-|---|---|---|---|
-| **Language** | Kotlin | `2.2.10` | Exclusive application language (`app/build.gradle.kts`, `gradle/libs.versions.toml`) |
-| **Build System** | Gradle Kotlin DSL / AGP | AGP `9.1.1` | `compileSdk = 36` (minorApiLevel `1`), `minSdk = 24`, `targetSdk = 36`, Java 11 |
-| **Compiler Processing** | KSP (`com.google.devtools.ksp`) | `2.3.5` | Used for Room (`androidx-room-compiler`); `moshi-kotlin-codegen` commented out |
-| **UI Framework** | Jetpack Compose + Material 3 | Compose BOM `2024.09.00` | Custom `StudioTheme` ("Liquid Glass") layered over M3 `ColorScheme`/`Typography` |
-| **Icons & Fonts** | Material Icons Core/Extended + Bundled TTFs | BOM `2024.09.00` | `res/font/plus_jakarta_sans.ttf`, `res/font/jetbrains_mono.ttf` |
-| **Image Loading** | Coil Compose (`io.coil-kt:coil-compose`) | `2.7.0` | Album/video thumbnail loading (`AlbumCoverArt`) |
-| **Concurrency** | Kotlin Coroutines (`core`, `android`) | `1.10.2` | Structured concurrency, `Flow`, `StateFlow`, `Semaphore(2)` batch execution |
-| **State & Lifecycle** | Lifecycle Runtime/ViewModel Compose | `2.8.7` | `AndroidViewModel`, `ViewModel`, `collectAsStateWithLifecycle()` |
-| **Navigation** | Custom `StudioUiState` state machine | N/A | `navigation-compose` (`2.8.9`) is commented out in `app/build.gradle.kts` |
-| **Local Database** | AndroidX Room (`room-runtime`, `room-ktx`) | `2.7.0` | SQLite DB `"video_to_audio_db"` at schema `version = 7`, `exportSchema = false` |
-| **Preferences** | Jetpack DataStore Preferences | `1.1.7` | Store name `"studio_settings"` (`SettingsRepository`) |
-| **Media & Audio APIs** | Android SDK Platform APIs | SDK 24–36 | `MediaExtractor`, `MediaCodec`, `MediaMuxer`, `MediaMetadataRetriever`, `MediaPlayer`, `PlaybackParams`, `AudioRecord`, `AudioEffect`/`Equalizer`/`BassBoost`, `MediaStore` |
-| **AI / LLM** | Firebase AI Logic (`firebase-ai`) | Firebase BOM `34.17.0` | Calls `Firebase.ai.generativeModel("gemini-3.8-flash")` (no manual API key required) |
-| **Cloud Backend & Auth** | Firebase Firestore + Auth + App Check | Firebase BOM `34.17.0` | Named Firestore DB `ai-studio-android-videotoa-bdae1988-924a-451a-83e8-36bee5d892c7`; Google Sign-In via `androidx.credentials` (`1.5.0`) + `googleid` (`1.1.1`) |
-| **Unused Deps (Commented)** | Retrofit / OkHttp / Moshi | Retrofit `2.12.0`, OkHttp `4.10.0`, Moshi `1.15.2` | Commented out in `app/build.gradle.kts` to shrink APK size and KSP overhead |
-| **Secrets Plugin** | Maps Secrets Gradle Plugin | `2.0.1` | Reads `.env` / `.env.example`; ignores `FIREBASE_APPCHECK_DEBUG_TOKEN` |
-| **Testing** | JUnit 4, Robolectric, Coroutines Test, Node Test | JUnit `4.13.2`, Robolectric `4.16.1`, Coroutines `1.10.2`, Espresso `3.7.0` | Node `@firebase/rules-unit-testing` in `firestore.test.js` (`⚠️ UNCLEAR — verify` package.json absent) |
-| **Linting / Formatting** | Android Lint (via Gradle/IDE) | AGP `9.1.1` | No custom `ktlint`, `detekt`, `.editorconfig`, or Spotless config detected (`⚠️ UNCLEAR — verify`) |
+| Category | Technology / Library | Version (from `gradle/libs.versions.toml` / manifests) | Purpose |
+| :--- | :--- | :--- | :--- |
+| **Language** | Kotlin | `2.2.10` | Application, engines, DSP, tests (`JavaVersion.VERSION_11` bytecode target) |
+| **Build System** | Android Gradle Plugin (`agp`) + Kotlin DSL | `9.1.1` | Android compilation (`compileSdk = 36` minor 1, `minSdk = 24`, `targetSdk = 36`) |
+| **UI Framework** | Jetpack Compose BOM (`androidx-compose-bom`) + Material 3 + Material Icons Extended | `2024.09.00` | Declarative UI, adaptive layouts, Canvas waveforms/visualizers |
+| **Activity / Lifecycle** | `activity-compose`, `lifecycle-runtime-ktx`, `lifecycle-runtime-compose`, `lifecycle-viewmodel-compose`, `core-ktx` | `1.10.1`, `2.8.7`, `2.8.7`, `2.8.7`, `1.18.0` | Edge-to-edge hosting, lifecycle-aware `StateFlow` collection |
+| **Image Loading** | Coil Compose (`coil-compose`) | `2.7.0` | Async cover-art loading in `StudioComponents.kt` (`AlbumCoverArt`) |
+| **Local Database** | Room (`room-runtime`, `room-ktx`, `room-compiler` via KSP `2.3.5`) | `2.7.0` | Persistent local library, bookmarks, playlists, diagnostics error logs |
+| **Preferences** | Jetpack DataStore (`datastore-preferences`) | `1.1.7` | User theme, EQ, playback, workflow, and default format preferences |
+| **Async / Concurrency** | `kotlinx-coroutines-core`, `kotlinx-coroutines-android` | `1.10.2` | Structured coroutines, `Flow`, `StateFlow`, `Semaphore`-bounded batch jobs |
+| **Cloud AI** | Firebase BOM (`firebase-bom`) → `firebase-ai`, `firebase-appcheck-recaptcha`, `firebase-appcheck-debug` | BOM `34.17.0` | Gemini audio transcription/LRC/insights & Nano Banana cover image generation |
+| **Cloud Auth & DB** | `firebase-auth`, `firebase-firestore`, `androidx.credentials`, `credentials-play-services-auth`, `googleid` | BOM `34.17.0`, Credentials `1.5.0`, GoogleID `1.1.1` | Optional Google Sign-In via Credential Manager & Firestore metadata sync |
+| **Build Plugins** | KSP (`2.3.5`), Secrets Gradle Plugin (`2.0.1`), Google Services (`4.5.0`) | See `gradle/libs.versions.toml` | Annotation processing, `.env` injection, `google-services.json` parsing |
+| **Media & Audio APIs** | Android SDK `MediaExtractor`, `MediaCodec`, `MediaMuxer`, `MediaMetadataRetriever`, `MediaPlayer`, `PlaybackParams`, `AudioRecord`, `AudioEffect`/`Equalizer`/`BassBoost`/`DynamicsProcessing`/`Visualizer` | Android SDK 24–36 | Hardware/SW extraction, transcoding, recording, EQ, live spectrum FFT, MP4 audiograms |
+| **Testing** | JUnit (`4.13.2`), Robolectric (`4.16.1`), `kotlinx-coroutines-test` (`1.10.2`), `androidx.compose.ui:ui-test-junit4`, `androidx.test:core` (`1.6.1`), `androidx.test.ext:junit` (`1.3.0`) | See `gradle/libs.versions.toml` | JVM unit tests, Room migration tests, Compose UI tests under Robolectric |
+| **Rules Testing** | Node.js `node:test` + `@firebase/rules-unit-testing` | See `firestore.test.js` (`package.json` absent — `⚠️ UNCLEAR — verify`) | Validates `firestore.rules` against local Firestore emulator (`127.0.0.1:8085`) |
+
+- **Styling Approach:** Custom **Liquid Glass** design system (`StudioTheme`, `Studio.colors`, `StudioType`, `Modifier.glass`, `StudioAmbientBackground`) layered onto Material 3 `ColorScheme`/`Typography`/`Shapes` in `app/src/main/java/com/example/ui/theme/`. Uses bundled `.ttf` fonts (`space_grotesk.ttf`, `plus_jakarta_sans.ttf`, `jetbrains_mono.ttf`).
+- **State Management & Routing:** Unidirectional `StateFlow<StudioUiState>` in `ExtractionViewModel` + reactive Room `Flow` streams; custom state-driven tab/detail navigation (`Tab` enum + `selectedDetailRecord` + `AnimatedContent` + `BackHandler`). `androidx.navigation.compose` is declared in `libs.versions.toml` but commented out in `app/build.gradle.kts`.
+- **Linting / Formatting:** `kotlin.code.style=official` in `gradle.properties`; Android Lint available via Gradle (`./gradlew lint`), though no standalone ktlint/detekt/spotless plugin is configured.
 
 ---
 
 ## 3. Architecture
 
-### Module & Data Flow Diagram
-
 ```text
 +-----------------------------------------------------------------------------------+
-|                                  UI Layer (Compose)                               |
-|  MainActivity -> StudioApp -> ConvertScreen | LibraryScreen | SettingsScreen      |
-|                           |-> AudioDetailScreen (or Split Pane >= 840dp)          |
-|                           |-> Sheets/Dialogs (Options, Item, Review, Merge, EQ,   |
-|                               Queue, Recorder, Ducking, Audiogram, Wi-Fi, Sleep)  |
+|                               Android System / OS                                 |
+|  MainActivity (Share Intents / Widget Actions) | StudioWidgetProvider | Services  |
 +-----------------------------------------+-----------------------------------------+
-                                          | StateFlow<StudioUiState> / Actions
+                                          |
                                           v
 +-----------------------------------------------------------------------------------+
-|                                 ViewModel Layer                                   |
-|  ExtractionViewModel (core state, playback, DSP, batch jobs, AI, export, backups) |
-|  CloudSyncViewModel  (Google Sign-In state, Firestore listeners, sync orchestration) |
-+---------+-----------------+------------------+--------------------+---------------+
-          |                 |                  |                    |
-          v                 v                  v                    v
-+----------------+ +-----------------+ +---------------+ +--------------------------+
-|  Data Layer    | |  Engine & DSP   | |  Export & AI  | |   Cloud & Services       |
-|                | |                 | |               | |                          |
-| AudioRepository| | EngineRouter    | | AudioTagger   | | CloudSyncRepository      |
-| OutputRepo     | |  - StreamCopy   | | ZipPackager   | | GoogleAuthHelper         |
-| SettingsRepo   | |  - WavEngine    | | StudioBackup  | | AiAudioAssistant         |
-| MediaProber    | |  - MuxedAudio   | | LocalWifiSrv  | | AudioAiPreparer          |
-| CoverArtMgr    | | AudioMergeEng   | | AudiogramExp  | | AudioExtractionService   |
-| DuplicateDet   | | PcmDspProcessor | | RingtoneAsgn  | | AudioPlaybackService     |
-| AppDatabase    | | VoiceoverDuck   | | Srt/LrcCodec  | | StudioWidgetProvider     |
-+----------------+ +-----------------+ +---------------+ +--------------------------+
-          |                 |                  |                    |
-          v                 v                  v                    v
-   Room + DataStore   MediaCodec / Muxer   Cache / MediaStore   Firebase (Auth/FS/AI)
+|                        UI Layer (Jetpack Compose + Material 3)                    |
+|  StudioApp -> StudioAppContent (ConvertScreen / LibraryScreen / AudioDetailScreen |
+|               / SettingsScreen) + StudioAppModals (Options/Item/Merge/Review/EQ/  |
+|               Recorder/Queue/VoiceoverDuck/Audiogram/WifiShare/ErrorLog sheets)   |
++-----------------------------------------+-----------------------------------------+
+                                          | StateFlow<StudioUiState> & callbacks
+                                          v
++-----------------------------------------------------------------------------------+
+|                     Orchestration & ViewModels (MVVM / Unidirectional)            |
+|  ExtractionViewModel (primary orchestrator)  |  CloudSyncViewModel (Firestore)    |
++----+--------------------+----------------------+--------------------+-------------+
+     |                    |                      |                    |
+     v                    v                      v                    v
++-----------+   +-------------------+   +------------------+   +--------------------+
+|  Engines  |   |   DSP & Services  |   |   AI & Cloud     |   | Data & Persistence |
+|Capability-|   |PcmDspProcessor    |   |AiAudioAssistant  |   |AudioRepository     |
+|Prober     |   |AudioEqualizerHelp.|   |AudioAiPreparer   |   |OutputRepository    |
+|EngineRtr  |   |PlaybackSpectrumFd.|   |AppCheckInit      |   |SettingsRepository  |
+|StreamCopy |   |AudioRecorderCtrl. |   |GoogleAuthHelper  |   |CoverArtManager     |
+|WavEngine  |   |SilenceDetector    |   |CloudSyncRepo     |   |AppDatabase (Room)  |
+|MuxedAudio |   |VoiceoverDucking   |   +------------------+   |ErrorLogManager/Repo|
+|AudioMerge |   |AudioPlaybackSvc   |                          +--------------------+
++-----+-----+   |AudioExtractionSvc |
+      |         +-------------------+
+      v
++-----------------------------------------------------------------------------------+
+|                           Export, Packaging & Utilities                           |
+| AudioTagger (ID3/MP4/FLAC/OGG/WAV) | AudiogramVideoExporter (H.264 MP4) | ZipPkgr |
+| LocalWifiServer (HTTP :8080-8090)  | StudioBackupManager | RingtoneAssigner | QR  |
++-----------------------------------------------------------------------------------+
 ```
 
-### Key Architectural Patterns
-- **Single-Activity MVVM with Unidirectional StateFlow**: `MainActivity` hosts `StudioApp(viewModel)` and forwards `Intent.ACTION_SEND` / `ACTION_SEND_MULTIPLE` and widget intents (`EXTRA_OPEN_RECORDER`). `ExtractionViewModel` exposes `uiState: StateFlow<StudioUiState>`, `libraryRecords: StateFlow<List<AudioEntity>>`, and `playlistsWithTracks: StateFlow<List<PlaylistWithTracks>>`.
-- **Manual Constructor / Singleton Dependency Wiring**: No Hilt/Dagger/Koin. `ExtractionViewModel` directly constructs `AppDatabase.getInstance(application)`, repositories, `EngineRouter`, `LocalWifiServer`, `AiAudioAssistant`, `AudioRecorderController`, and `PlaybackSpectrumFeed`. `CloudSyncCard` inside `SettingsScreen` instantiates `CloudSyncViewModel` via Compose `viewModel()`.
-- **Routing Strategy Without `navigation-compose`**: Top-level tabs (`Tab.CONVERT`, `Tab.LIBRARY`, `Tab.SETTINGS`), full-screen/split-pane detail view (`selectedDetailRecord: AudioEntity?`), and 12 modal sheets/dialogs are driven purely by boolean/nullable fields on `StudioUiState`. `AudioDetailScreen` intercepts system back via `BackHandler`.
-- **Pipeline Routing (`EngineRouter`)**: Automatically routes jobs by format and active FX:
-  1. `OutputFormat.ORIGINAL` + no FX + no trim + stream-copyable codec (`aac`, `opus`, `vorbis`, `mp3`, `flac`) $\rightarrow$ `StreamCopyEngine` (demux/remux packets without decoding).
-  2. `OutputFormat.WAV` $\rightarrow$ `WavEngine` (decode $\rightarrow$ resample/remix $\rightarrow$ `PcmDspProcessor` $\rightarrow$ `WavWriter`).
-  3. `MP3` / `M4A` / `FLAC` / `OGG` (or `ORIGINAL` with active FX/trim) $\rightarrow$ `MuxedAudioEngine` (checks `CapabilityProber`; gracefully falls back `OGG` Opus $\rightarrow$ `M4A` AAC if no device encoder exists; runs two-pass `LoudnessNormalizer` when enabled; writes via `MediaMuxer` or codec output streams).
-- **Service Bridge Pattern**: Background foreground services (`AudioExtractionService`, `AudioPlaybackService`) communicate with `ExtractionViewModel` through singleton callback holders (`ExtractionCancelBus`, `PlaybackBridge`) instead of bound AIDL/MediaSession binders.
-- **Zero-Trust Cloud Isolation**: Cloud metadata sync is strictly opt-in behind Google Sign-In (`CredentialManager` + `FirebaseAuth`). Firestore security rules enforce `request.auth.uid == userId` and strict field-by-field type/length/timestamp checks on every document.
+### Key Architectural Patterns & Boundaries
 
-### Business Logic vs. UI vs. Data Boundaries
-- **UI (`com.example.ui.*`)**: Pure Compose screens/sheets rendering `StudioUiState` and forwarding user callbacks. Contains minor UI-side filtering/sorting (e.g., `LibraryScreen`, `AudioDetailScreen`) and shares `CloudSyncCard` state via `CloudSyncViewModel`.
-- **Domain & Engines (`com.example.domain`, `engine`, `dsp`, `ai`, `export`, `text`, `naming`)**: Pure Kotlin / Android media logic isolated from Compose. `NamingEngine`, `Sanitizer`, `ConversionEstimator`, `SrtCodec`, `LrcCodec`, `DuplicateDetector`, and parts of `SilenceDetector` are unit-testable on the JVM.
-- **Data (`com.example.data`, `com.example.cloud`)**: `AudioRepository` (Room + local file cleanup), `OutputRepository` (staging in `cacheDir`, finalizing to `filesDir/audio` + `MediaStore.Audio.Media`), `SettingsRepository` (DataStore), `MediaProber` (extracts track info, thumbnails via `CoverArtManager`, and subtitle presence via `SubtitleExtractor`), and `CloudSyncRepository` (Firestore CRUD + bidirectional merge).
-
-### Entry Points
-- **Application Class**: `app/src/main/java/com/example/StudioApplication.kt` — invokes `ErrorLogManager.init(this)` on startup to register the `Thread.UncaughtExceptionHandler` and ingest any staged crash reports into Room.
-- **App Entry**: `app/src/main/java/com/example/MainActivity.kt` (registered as `MAIN`/`LAUNCHER` and `SEND`/`SEND_MULTIPLE` receiver for `video/*` and `audio/*`). Initializes Firebase App Check via `configureAppCheck(this, intent)` before `setContent { StudioApp(...) }`.
-- **Root Composable**: `StudioApp` in `app/src/main/java/com/example/ui/StudioApp.kt`.
-- **Background Extraction Service**: `app/src/main/java/com/example/service/AudioExtractionService.kt` (`foregroundServiceType="dataSync"`).
-- **Background Playback Service**: `app/src/main/java/com/example/service/AudioPlaybackService.kt` (`foregroundServiceType="mediaPlayback"`).
-- **Home Widget Receiver**: `app/src/main/java/com/example/widget/StudioWidgetProvider.kt` (`APPWIDGET_UPDATE`, play/pause, next, open recorder).
+- **Pattern:** Pragmatic MVVM + Repository + Strategy (`AudioEngine` interface selected by `EngineRouter`).
+- **UI Layer (`app/src/main/java/com/example/ui/`):** Stateless/semi-stateful composables receiving state and lambda callbacks from `ExtractionViewModel` (and `CloudSyncViewModel` inside `CloudSyncCard.kt`). Local ephemeral UI state (active detail sub-tab, filter chips, text draft fields, modal dropdowns) stays inside composables.
+- **ViewModel / Orchestration Layer (`ExtractionViewModel.kt`, `CloudSyncViewModel.kt`):** Owns `MediaPlayer` playback lifecycle, job cancellation/concurrency (`Semaphore`), undo snapshots, toast emission, confirmation dialogs, and coordination across repositories, services, DSP, and AI.
+- **Domain & Engine Layer (`domain/`, `engine/`, `dsp/`, `extractor/`, `naming/`, `text/`):** Pure-Kotlin models (`JobSpec`, `Effects`, `MediaProbe`, `OutputFormat`), hardware probing (`CapabilityProber`), audio demux/decode/encode pipelines, PCM DSP transformations, and `.srt`/`.lrc` codecs.
+- **Data & Diagnostics Layer (`data/`, `diagnostics/`, `cloud/`):** Room DB (`AppDatabase` v8), `SettingsRepository` (DataStore), `OutputRepository` (private `files/audio/` + `MediaStore` mirroring), `CoverArtManager` (`files/covers/` + 8 MiB `LruCache`), `CloudSyncRepository`, and `ErrorLogManager` (global `UncaughtExceptionHandler` + privacy-redacted crash ingestion).
+- **Entry Points:**
+  - `app/src/main/java/com/example/StudioApplication.kt` — `Application.onCreate()` calls `ErrorLogManager.init(this)` (note: `android:name=".StudioApplication"` in `AndroidManifest.xml`).
+  - `app/src/main/java/com/example/MainActivity.kt` — `ComponentActivity.onCreate()` calls `configureAppCheck(this, intent)`, `enableEdgeToEdge()`, handles incoming `ACTION_SEND`/`ACTION_SEND_MULTIPLE` share intents and `StudioWidgetProvider` action extras, and hosts `StudioApp(viewModel)`.
+  - `app/src/main/java/com/example/widget/StudioWidgetProvider.kt` — Home-screen `AppWidgetProvider` bridging play/pause/next/record taps.
 
 ---
 
 ## 4. Features (Current)
 
-| # | Feature | Status | Primary Files |
-|---|---|---|---|
-| 1 | Media Import & Queue Probing | ✅ Working | `StudioApp.kt`, `ConvertScreen.kt`, `MediaProber.kt`, `SampleVideoGenerator.kt` |
-| 2 | Multi-Format Batch Audio Extraction & Presets | ✅ Working | `ExtractionViewModel.kt`, `EngineRouter.kt`, `StreamCopyEngine.kt`, `WavEngine.kt`, `MuxedAudioEngine.kt`, `AudioExtractionService.kt` |
-| 3 | Trim, Fade, Noise Gate, EQ, Speed/Pitch & Mastering DSP | ⚠️ Partial | `PcmDspProcessor.kt`, `LoudnessNormalizer.kt`, `AudioEqualizer.kt`, `ItemSheet.kt`, `EqualizerSheet.kt` |
-| 4 | Silence Detection, Auto-Chapters & Split-to-Tracks | ✅ Working | `SilenceDetector.kt`, `AudioDetailScreen.kt`, `ExtractionViewModel.kt` |
-| 5 | Audio Merge / Concatenation & Voiceover Ducking | ✅ Working | `AudioMergeEngine.kt`, `VoiceoverDuckingEngine.kt`, `MergeSheet.kt`, `VoiceoverDuckSheet.kt` |
-| 6 | Live Microphone Voice Recorder & Workflow Prompts | ✅ Working | `AudioRecorderController.kt`, `AudioRecorderSheet.kt`, `StudioApp.kt` |
-| 7 | Library Playback, EQ, A-B Loop, Queue, Bookmarks & Sleep Timer | ⚠️ Partial | `AudioDetailScreen.kt`, `PlaybackQueueSheet.kt`, `SleepTimerDialog.kt`, `AudioPlaybackService.kt`, `PlaybackSpectrumFeed.kt` |
-| 8 | Playlists, Collections, Metadata Tagging & Cover Art | ✅ Working | `LibraryScreen.kt`, `PlaylistSheets.kt`, `AudioTagger.kt`, `CoverArtManager.kt` |
-| 9 | Gemini AI Transcription (SRT), Lyrics (LRC) & Track Insights | ✅ Working | `AiAudioAssistant.kt`, `AudioAiPreparer.kt`, `AudioDetailScreen.kt`, `KaraokeLyricsView.kt` |
-| 10 | Audiogram MP4 Video Export | ✅ Working | `AudiogramVideoExporter.kt`, `AudiogramExportSheet.kt` |
-| 11 | Wi-Fi Local HTTP & QR Share + Batch ZIP Export | ✅ Working | `LocalWifiServer.kt`, `WifiShareDialog.kt`, `QrCodeEncoder.kt`, `ZipPackager.kt` |
-| 12 | Full Backup & Restore (`.vta` ZIP) | ✅ Working | `StudioBackupManager.kt`, `SettingsScreen.kt` |
-| 13 | Google Sign-In & Firestore Cloud Sync | ✅ Working | `GoogleAuthHelper.kt`, `CloudSyncRepository.kt`, `CloudSyncViewModel.kt`, `CloudSyncCard.kt`, `firestore.rules` |
-| 14 | Ringtone / Alarm Assignment | ✅ Working | `RingtoneAssigner.kt`, `AudioDetailScreen.kt` |
-| 15 | Home Screen Player & Quick-Record Widget | ✅ Working | `StudioWidgetProvider.kt`, `MainActivity.kt`, `ExtractionViewModel.kt`, `res/layout/widget_studio_player.xml` |
-| 16 | Offline Error Log & Diagnostics | ✅ Working | `diagnostics/*`, `ErrorLogDao.kt`, `DiagnosticsCard.kt`, `ErrorLogSheet.kt`, `ErrorLogDetailSheet.kt` |
+### 4.1 Media Probing, Queueing & Sample Clip Generation
+- **Summary:** Validates user-selected videos/audio files (from Photo Picker, SAF Document Picker, or Android Share Sheet) and generates an offline synthetic test video clip for instant tryout.
+- **User-Facing Behavior:** Add multiple files via gallery picker (`PickMultipleVisualMedia`), document browser (`OpenMultipleDocuments` for `video/*` & `audio/*`), external share sheets (`SEND` / `SEND_MULTIPLE`), or 1-tap `Sample Clip`. Queue cards display extracted video frame art, duration, track count, codecs, estimated output size, and swipe-to-dismiss with Undo.
+- **Files Involved:** `ui/convert/ConvertScreen.kt`, `ui/convert/ItemSheet.kt`, `data/MediaProber.kt`, `util/SampleVideoGenerator.kt`, `domain/ConversionEstimator.kt`, `MainActivity.kt`, `ui/ExtractionViewModel.kt`.
+- **Data / APIs:** `MediaExtractor`, `MediaMetadataRetriever`, `ContentResolver`, `CoverArtManager.extractVideoThumbnail`.
+- **Edge Cases & Limitations:** Multi-track selection exposes audio track picking in `ItemSheet.kt`. Corrupt/no-audio files stay marked invalid (`probeError`) with a quick "Remove Invalid" button. `ShareWorkflowMode` defaults to `ASK_EACH_TIME` when shared audio arrives.
+- **Status:** ✅ Working (on-device probing/sample generation verified via unit/Robolectric tests; gallery/SAF pickers require runtime device/emulator verification).
 
----
+### 4.2 On-Device Audio Extraction, Batch Conversion & Merging
+- **Summary:** Extracts audio tracks using optimal engine routing (`StreamCopyEngine`, `WavEngine`, `MuxedAudioEngine`) and merges multiple sources with gap/crossfade controls.
+- **User-Facing Behavior:** Choose global presets (`MUSIC`, `VOICE`, `PODCAST`, `RINGTONE`, `ORIGINAL`, `LOSSLESS`), quick format chips (`MP3`, `M4A`, `WAV`, `FLAC`, `OGG`, `Original`), per-item trims/metadata/track overrides (`ItemSheet`), review estimates (`ReviewSheet`), and run foreground-service-backed parallel conversion (`AudioExtractionService`) with cancel/retry failed support. Multi-track merge (`MergeSheet`, `AudioMergeEngine`) concatenates queue or library items with configurable silence gaps, crossfades, dynamics compression, and vocal removal.
+- **Files Involved:** `engine/EngineRouter.kt`, `engine/CapabilityProber.kt`, `engine/StreamCopyEngine.kt`, `engine/WavEngine.kt`, `engine/MuxedAudioEngine.kt`, `engine/AudioMergeEngine.kt`, `service/AudioExtractionService.kt`, `dsp/PcmDspProcessor.kt`, `naming/NamingEngine.kt`, `data/OutputRepository.kt`, `ui/convert/OptionsSheet.kt`, `ui/convert/ReviewSheet.kt`, `ui/convert/MergeSheet.kt`.
+- **Data / APIs:** `MediaCodec`, `MediaExtractor`, `MediaMuxer`, `StatFs`, `MediaStore.Audio.Media`, `POST_NOTIFICATIONS` / `FOREGROUND_SERVICE_DATA_SYNC`.
+- **Edge Cases & Limitations:** `MP3`, `FLAC`, and `OGG/Opus` (API 29+) are gated by `CapabilityProber.probe()` and transparently fall back to `M4A/AAC` if the device lacks a native encoder (`EngineRouter.resolveExtension`). `StreamCopyEngine` is bypassed whenever trim, effects, or re-encoding are enabled. Embedded subtitles/timed text are probed via `SubtitleExtractor` when available.
+- **Status:** ✅ Working (conversion pipeline & fallbacks implemented; hardware codec behavior varies by OEM device — `⚠️ UNCLEAR — verify` on hardware).
 
-### Feature Details
+### 4.3 Live Voice Recorder & Auto-Ducking Voiceover Mixer
+- **Summary:** Records 44.1 kHz mono microphone voice memos with pause/resume/waveform and mixes voiceovers over background music beds with automatic envelope ducking.
+- **User-Facing Behavior:** Request `RECORD_AUDIO` runtime permission, view 32-bar live amplitude meter, pause/resume, name recording, save directly to M4A or WAV, and follow configured `CaptureWorkflowMode` (`SAVE_TO_LIBRARY`, `OPEN_EDITOR`, `ASK_EACH_TIME`). `VoiceoverDuckSheet` selects a voiceover track + music bed track from the library, configures duck depth (dB), bed base gain, threshold, and optional bed looping, and renders a ducked mix.
+- **Files Involved:** `dsp/AudioRecorderController.kt`, `ui/components/AudioRecorderSheet.kt`, `dsp/VoiceoverDuckingEngine.kt`, `ui/convert/VoiceoverDuckSheet.kt`, `ui/StudioAppModals.kt`.
+- **Data / APIs:** `AudioRecord` (`MediaRecorder.AudioSource.MIC`), `MediaCodec` AAC encoder, `WavWriter`.
+- **Edge Cases & Limitations:** Hardware microphone availability & runtime permission flow cannot be tested in headless JVM tests (`⚠️ UNCLEAR — verify` on device).
+- **Status:** ✅ Working.
 
-#### 4.1 Media Import & Queue Probing
-- **Summary**: Imports single or multiple video/audio files into the conversion queue with live codec, bitrate, duration, and thumbnail inspection.
-- **User-Facing Behavior**: Users can tap **Pick Videos** (Android Photo Picker `PickMultipleVisualMedia`), **Browse Files** (`OpenMultipleDocuments` accepting `video/*` and `audio/*`), **Load Sample Video** (generates a synthetic 4.2-second 3-tone MP4 via `SampleVideoGenerator`), or share files directly from external apps via Android Share sheet (`ACTION_SEND` / `ACTION_SEND_MULTIPLE`). If external files are shared, `ShareWorkflowMode` lets users choose or auto-route between queueing for conversion vs. importing audio directly to the library.
-- **Files / Components**: `MainActivity.kt`, `StudioApp.kt`, `ConvertScreen.kt`, `ExtractionViewModel.kt`, `MediaProber.kt`, `CoverArtManager.kt`, `SampleVideoGenerator.kt`, `SubtitleExtractor.kt`.
-- **Data / APIs**: `ActivityResultContracts.PickMultipleVisualMedia`, `OpenMultipleDocuments`, `MediaMetadataRetriever`, `MediaExtractor`, `ContentResolver`.
-- **Edge Cases & Limitations**: Re-adding the exact same `Uri` string is deduplicated silently. Photo Picker URIs lack persistent write permissions (`takePersistableUriPermission` is wrapped in `runCatching` and gracefully ignored if unsupported). Video files without audio streams mark `probeError = "This video has no audio track."` and cannot convert.
-- **Status**: ✅ Working
+### 4.4 Audio Library, Collections, Playlists & Duplicate Cleaner
+- **Summary:** Searchable, sortable, multi-select library with smart filters, playlists with track reordering, collections, and duplicate detection.
+- **User-Facing Behavior:** Filter by `All`, `Playlists`, `Voice Memos`, `Long 10m+`, `Recent 7d`, `Favorites`, `Lyrics & Text`, `Duplicates`, dynamic collections, or formats; sort by Newest, Oldest, Title A–Z, Longest, or Largest; tap overflow menu (`Play Next`, `Add to Queue`, `Share`, `Save to Music Folder`, `Delete` with Undo). Multi-select mode enables batch favorite, batch Music export, batch ZIP archive, batch merge, batch tag/collection edit, add-to-playlist, and batch delete.
+- **Files Involved:** `ui/library/LibraryScreen.kt`, `ui/library/PlaylistSheets.kt`, `data/AudioRepository.kt`, `data/DuplicateDetector.kt`, `data/Entities.kt`.
+- **Data / APIs:** Room (`audio_records`, `playlists`, `playlist_items`).
+- **Edge Cases & Limitations:** Playlists support create, rename, delete, add tracks, remove track, and track reordering. Swipe/search + filter chips include an inline `"Reset Filters"` / `"Reset All Filters"` recovery bar when a combination yields zero results.
+- **Status:** ✅ Working.
 
-#### 4.2 Multi-Format Batch Audio Extraction & Presets
-- **Summary**: Converts queued items concurrently in a foreground service to `MP3`, `M4A`, `WAV`, `FLAC`, `OGG`, or stream-copied `ORIGINAL`.
-- **User-Facing Behavior**: Users pick a global preset (`Music`, `Voice`, `Podcast`, `Ringtone`, `Original`, `Lossless`), global format/bitrate/sample rate/channels, naming template tokens (`{source_name_clean}`, `{date}`, `{preset}`, etc.), or customize individual queue items via `ItemSheet`. Conversion runs under `AudioExtractionService` with a system progress notification and supports per-item error isolation ("Retry Failed" via `ReviewSheet`).
-- **Files / Components**: `ExtractionViewModel.kt`, `OptionsSheet.kt`, `ItemSheet.kt`, `ReviewSheet.kt`, `EngineRouter.kt`, `CapabilityProber.kt`, `StreamCopyEngine.kt`, `WavEngine.kt`, `MuxedAudioEngine.kt`, `OutputRepository.kt`, `NamingEngine.kt`, `AudioExtractionService.kt`, `ConversionEstimator.kt`.
-- **Data / APIs**: `MediaCodec`, `MediaExtractor`, `MediaMuxer`, `MediaStore.Audio.Media`, `ForegroundService` (`dataSync`), `Semaphore(2)`.
-- **Edge Cases & Limitations**:
-  - `StreamCopyEngine` decodes sampled windows across the muxed file (`computeWaveformFromFile`) to extract genuine 64-bar amplitude waveforms, falling back to a flat baseline only if a codec fails to open.
-  - Device hardware/software codec availability varies: `MP3` or `FLAC` encoding depends on `MediaCodecList`; `OGG` falls back to `M4A` AAC if no `audio/opus` encoder exists (`MuxedAudioEngine.kt`).
-  - Batch toggles `transcribe` and `lyrics` in `OptionsSheet` / `ItemSheet` extract embedded video subtitles via `SubtitleExtractor` first and enqueue real Gemini AI enrichment (`enqueueBatchAiEnrichment`) when no embedded subtitle track is present.
-- **Status**: ✅ Working
+### 4.5 Audio Detail Player, Waveform Scrubber, DSP & Playback Queue
+- **Summary:** Full-featured playback workspace with interactive waveform, real-time EQ/compression/FFT spectrum, speed/pitch, A–B looping, sleep timer, lock-screen media controls, and home-screen widget.
+- **User-Facing Behavior:** Scrub waveforms with haptic detents and A–B loop/bookmark overlays (`WaveformScrubber`), view 28-band live spectrum (`SpectrumVisualizer` + `PlaybackSpectrumFeed`), control speed (`0.5x–2.0x`) & pitch, toggle 5-band EQ + Bass Boost + Vocal Enhancer (`EqualizerSheet`), enable real-time `DynamicsProcessing` soft-knee compression (API 28+), manage ordered/shuffled playback queue (`PlaybackQueueSheet`) with repeat (`OFF`/`ALL`/`ONE`) and auto-play next, set sleep timer (`SleepTimerDialog`), and control playback via `AudioPlaybackService` (`PlaybackActionReceiver`) notification controls or `StudioWidgetProvider`.
+- **Files Involved:** `ui/library/AudioDetailScreen.kt`, `ui/library/DetailPlayerSection.kt`, `ui/library/DetailBookmarksSection.kt`, `ui/components/WaveformScrubber.kt`, `ui/components/SpectrumVisualizer.kt`, `ui/components/EqualizerSheet.kt`, `ui/components/PlaybackQueueSheet.kt`, `ui/components/SleepTimerDialog.kt`, `dsp/AudioEqualizer.kt`, `dsp/PlaybackSpectrumFeed.kt`, `service/AudioPlaybackService.kt`, `widget/StudioWidgetProvider.kt`.
+- **Data / APIs:** `MediaPlayer`, `PlaybackParams`, `Equalizer`, `BassBoost`, `DynamicsProcessing` (API 28+), `Visualizer` (if `RECORD_AUDIO` granted; falls back cleanly to `sampleWaveformBands`), `MediaSession`, `AppWidgetManager`.
+- **Edge Cases & Limitations:** `Stereo Vocal Remover` cannot run live in `MediaPlayer`; it applies offline during `"Render with Mastering & FX"` (`DetailInfoExportSection.kt`) and is disabled for mono tracks. `Visualizer` live FFT requires `RECORD_AUDIO` already granted; otherwise playback derives smooth multi-band bars from the stored waveform envelope.
+- **Status:** ✅ Working (`PlaybackParams` / hardware audioFX exact behavior varies across devices — `⚠️ UNCLEAR — verify` on device).
 
-#### 4.3 Trim, Fade, Noise Gate, EQ, Speed/Pitch & Mastering DSP
-- **Summary**: Applies offline PCM effects during extraction or non-destructive "Bake FX" re-rendering, plus real-time playback EQ/BassBoost.
-- **User-Facing Behavior**: In `ItemSheet` (pre-conversion) and `AudioDetailScreen` / `EqualizerSheet` (post-conversion), users set trim handles (`startMs`/`endMs`), gain dB (`-12` to `+12` dB), fade-in/out durations, loudness normalization, noise gate/smoothing (`noiseReduction`), silence trimming (`trimSilence`), 5-band EQ + bass boost + vocal enhancer, playback speed (`0.5x–2.0x`) & pitch (`0.5x–2.0x`), dynamics compression, and vocal/center-channel attenuation (`vocalRemover`). On existing library tracks, tapping **Bake FX** renders a new edited file or overwrites via `ExtractionViewModel`.
-- **Files / Components**: `PcmDspProcessor.kt`, `LoudnessNormalizer.kt`, `AudioEqualizer.kt`, `EqualizerSheet.kt`, `ItemSheet.kt`, `AudioDetailScreen.kt`, `Models.kt` (`Effects`).
-- **Data / APIs**: 16-bit PCM DSP math (`PcmDspProcessor`), Android `android.media.audiofx.Equalizer` & `BassBoost`, `PlaybackParams`.
-- **Edge Cases & Limitations**:
-  - `AudioEqualizerHelper.attach()` only attaches `Equalizer` and `BassBoost` during live `MediaPlayer` playback; `vocalEnhancer`, `compressDynamics` (`masteringCompress`), and `vocalRemover` (`masteringVocalRemover`) are only processed offline during Bake/Convert/Merge in `PcmDspProcessor`, not heard in real-time preview.
-  - `AudioEqualizerHelper` uses Android's hardware audio session `Equalizer` (up to 5 bands, clamped to device `bandLevelRange`), which can silently no-op on emulators or devices lacking audio effect support (`try { ... } catch (_: Exception) {}`).
-- **Status**: ⚠️ Partial (live preview lacks vocal enhancer, compressor, and vocal remover)
+### 4.6 Trimming, Chapter Detection, Timestamp Bookmarks & FX Baking
+- **Summary:** Non-destructive trim preview/save, silence-based & manual chapter splitting, timestamped bookmarks, and offline DSP rendering.
+- **User-Facing Behavior:** Audition trim start/end loops (`toggleTrimPreview`), save trimmed copy, detect speech/silence pauses (`SilenceDetector`) or add manual split markers, split track into multiple chapter files, export chapters to `.cue` or `.srt`, add/jump/delete timestamped bookmarks (`DetailBookmarksSection`), or bake active speed/pitch/EQ/compressor/vocal-remover into a new library file (`bakePlaybackEffects`).
+- **Files Involved:** `ui/library/DetailTrimChaptersSection.kt`, `ui/library/DetailBookmarksSection.kt`, `dsp/SilenceDetector.kt`, `dsp/PcmDspProcessor.kt`, `data/AudioRecordDao.kt`, `ui/ExtractionViewModel.kt`.
+- **Data / APIs:** `PcmDspProcessor`, Room (`audio_bookmarks`).
+- **Edge Cases & Limitations:** Trim UI enforces valid ranges; silence thresholds are heuristic in `SilenceDetector`.
+- **Status:** ✅ Working.
 
-#### 4.4 Silence Detection, Auto-Chapters & Split-to-Tracks
-- **Summary**: Scans audio amplitude to detect silent gaps, proposes chapter markers, trims silence, or splits one track into multiple library files.
-- **User-Facing Behavior**: From `AudioDetailScreen`, users can run **Auto-Chapters** (detects silence regions $\ge$ configurable threshold/duration via `SilenceDetector`), manually add/remove split markers at the current playhead, preview chapters, or tap **Split into Tracks** to export each segment into the library.
-- **Files / Components**: `SilenceDetector.kt`, `AudioDetailScreen.kt`, `ExtractionViewModel.kt`, `MuxedAudioEngine.kt` / `WavEngine.kt`.
-- **Data / APIs**: `MediaExtractor` + `MediaCodec` PCM decode scanning RMS/dBFS envelopes.
-- **Edge Cases & Limitations**: Accuracy depends on choosing suitable dBFS silence threshold and minimum silence duration for noisy vs. studio recordings.
-- **Status**: ✅ Working
+### 4.7 Lyrics & Transcript Editor + Karaoke View + Subtitle Import/Export
+- **Summary:** Synchronized `.lrc` lyrics and `.srt` transcript editor with karaoke tap-to-sync, active-line highlighting, and file import/export.
+- **User-Facing Behavior:** Switch between `.srt` transcript and `.lrc` lyrics editors, tap-to-timestamp lines while playing (`KaraokeLyricsView`), tap speech cues, import `.srt`/`.lrc`/`.txt` via SAF, or export `.srt`/`.lrc` documents.
+- **Files Involved:** `ui/library/DetailTextAiSection.kt`, `ui/components/KaraokeLyricsView.kt`, `text/LrcCodec.kt`, `text/SrtCodec.kt`, `text/SubtitleExtractor.kt`.
+- **Data / APIs:** Storage Access Framework (`OpenDocument` / `CreateDocument`).
+- **Edge Cases & Limitations:** Malformed timestamps in imported files rely on best-effort regex parsing in `SrtCodec` / `LrcCodec`.
+- **Status:** ✅ Working.
 
-#### 4.5 Audio Merge / Concatenation & Voiceover Ducking
-- **Summary**: Joins multiple library tracks into one master file with crossfades, or mixes foreground voiceover over auto-ducked background music.
-- **User-Facing Behavior**: From `ConvertScreen` or `LibraryScreen` (multi-select), users open `MergeSheet` to reorder tracks, set crossfade (`0–3000 ms`), normalize loudness, bake EQ/FX, and render a merged track. Separately, `VoiceoverDuckSheet` mixes a selected foreground voice track and background music track with configurable ducking attenuation (dB), attack/release times, and sensitivity threshold.
-- **Files / Components**: `AudioMergeEngine.kt`, `VoiceoverDuckingEngine.kt`, `MergeSheet.kt`, `VoiceoverDuckSheet.kt`, `ExtractionViewModel.kt`.
-- **Data / APIs**: Multi-input `MediaExtractor`/`MediaCodec` decode $\rightarrow$ linear PCM resampling/mixing $\rightarrow$ `PcmDspProcessor` $\rightarrow$ encoder/muxer.
-- **Edge Cases & Limitations**: Long merges decode full PCM streams sequentially/interleaved, which can be CPU-intensive on lower-end devices.
-- **Status**: ✅ Working
+### 4.8 Gemini AI Audio Intelligence (Firebase AI Logic)
+- **Summary:** Generates streaming `.srt` transcripts, time-synced `.lrc` lyrics, and structured JSON track insights (summary, title/artist/genre suggestions, up to 8 smart tags, and chapter markers).
+- **User-Facing Behavior:** From `DetailTextAiSection` (or batch queued in library), trigger `"AI Transcribe (SRT)"`, `"AI Synced Lyrics (LRC)"`, or `"AI Smart Insights & Chapters"` with live streaming preview, job cancellation, and 1-tap `"Apply Insights"` to update track metadata and split markers.
+- **Files Involved:** `ai/AiAudioAssistant.kt`, `ai/AudioAiPreparer.kt`, `firebase/AppCheckInit.kt`, `ui/library/DetailTextAiSection.kt`, `ui/ExtractionViewModel.kt`.
+- **Data / APIs:** `com.google.firebase:firebase-ai` (`Firebase.ai.generativeModel`), primary model `gemini-4-hydrogen` (`ThinkingLevel.LOW`, 25s timeout) with failover on transient errors/timeouts to `gemini-3.5-flash-lite` (`ThinkingLevel.MINIMAL`, 35s timeout). Structured JSON schema enforced via `Schema.obj(...)` with `maxOutputTokens = 8192`.
+- **Edge Cases & Limitations:** Tracks `<= 12 min` and `<= 16 MB` in supported formats (`m4a`, `aac`, `mp3`, `wav`, `ogg`, `flac`) are sent inline; longer or oversized tracks are automatically transcoded into 10-minute 16 kHz mono 40 kbps AAC chunks (`MAX_CHUNKS = 18`, max 3 hours). Requires network, Firebase App Check configuration, and active Gemini backend quota (`⚠️ UNCLEAR — verify` live API responses on device).
+- **Status:** ✅ Working (requires live device + Firebase project quota to execute end-to-end).
 
-#### 4.6 Live Microphone Voice Recorder & Workflow Prompts
-- **Summary**: Records live microphone audio with real-time RMS metering directly into the library or conversion queue.
-- **User-Facing Behavior**: Accessible via the Studio record FAB/pill, widget quick-record shortcut, or `AudioRecorderSheet`. Requests `Manifest.permission.RECORD_AUDIO` at runtime, captures 44.1 kHz mono PCM via `AudioRecord`, encodes to `M4A` AAC (or `WAV` fallback), displays live timer and waveform meter, and applies `CaptureWorkflowMode` (`Save to Library`, `Open Editor`, or `Ask Each Time` prompt offering Save / Edit / Add to Queue).
-- **Files / Components**: `AudioRecorderController.kt`, `AudioRecorderSheet.kt`, `StudioApp.kt`, `ExtractionViewModel.kt`, `SettingsRepository.kt`.
-- **Data / APIs**: `android.media.AudioRecord`, `MediaCodec` AAC encoder, `MediaMuxer`, `MediaStore`.
-- **Edge Cases & Limitations**: Uses `MediaRecorder.AudioSource.VOICE_RECOGNITION` fallback/standard mic capture; requires `RECORD_AUDIO` permission grant.
-- **Status**: ✅ Working
+### 4.9 Nano Banana Cover Studio (AI Cover Art Generation & Remixing)
+- **Summary:** Generates or remixes 1:1 album cover art from track metadata, style presets, and custom prompts using Gemini/Nano Banana image models.
+- **User-Facing Behavior:** Inside `DetailInfoExportSection`, pick a style (`Studio Vinyl`, `Liquid Glass`, `Neon Synth`, `Minimalist`, `Atmospheric`), toggle `"Pro · Gemini 3"` vs `"Fast · 2.1"`, enter optional artwork direction, tap `"Generate Cover Art"` or `"Remix Current Cover with AI"` (uses existing cover bitmap as `ImagePart`), cancel mid-flight if needed, and automatically persist the resulting 768px JPEG and embed it into the audio file tags.
+- **Files Involved:** `ai/AiAudioAssistant.kt` (`generateAlbumCoverArt`, `CoverArtStyle`), `data/CoverArtManager.kt` (`persistGeneratedCover`), `export/AudioTagger.kt`, `ui/library/DetailInfoExportSection.kt`, `ui/ExtractionViewModel.kt`.
+- **Data / APIs:** `Firebase.ai` with `ResponseModality.IMAGE`, `IMAGE_PRO_MODEL_ID = "gemini-3-pro-image"` and fast/failover model `IMAGE_FAST_MODEL_ID = "gemini-nano-banana-2.1"`, `60_000L` ms timeout per attempt.
+- **Edge Cases & Limitations:** `QuotaExceededException` surfaces a message noting Firebase Blaze plan requirement. Requires network + App Check + Blaze/image model quota (`⚠️ UNCLEAR — verify` live image endpoint on device).
+- **Status:** ✅ Working (wired end-to-end in UI/ViewModel/Repository; live generation depends on remote Firebase AI Logic quota).
 
-#### 4.7 Library Playback, EQ, A-B Loop, Queue, Bookmarks & Sleep Timer
-- **Summary**: Full-featured local audio player with waveform scrubbing, spectrum visualizer, queue reordering, A-B loop, bookmarks, and sleep timer.
-- **User-Facing Behavior**: Tapping any track plays via `MediaPlayer` + `AudioPlaybackService` notification (`Play/Pause`, `Previous`, `Next`, `Stop`). Users can scrub `WaveformScrubber`, toggle shuffle (`isShuffleEnabled`), repeat (`OFF`/`ALL`/`ONE`), auto-play next, manage the queue (`PlaybackQueueSheet` with move up/down and jump), adjust speed/pitch (`0.5x–2.0x`), set A-B loop points, add timestamped bookmarks (`BookmarkEntity`), or start a countdown `SleepTimerDialog` (`5–90 min`).
-- **Files / Components**: `ExtractionViewModel.kt`, `AudioDetailScreen.kt`, `WaveformScrubber.kt`, `SpectrumVisualizer.kt`, `PlaybackSpectrumFeed.kt`, `PlaybackQueueSheet.kt`, `SleepTimerDialog.kt`, `AudioPlaybackService.kt`, `StudioApp.kt` (mini-player bar).
-- **Data / APIs**: `android.media.MediaPlayer`, `PlaybackParams`, `Equalizer`, `BassBoost`, `DynamicsProcessing` (API 28+), `PlaybackSpectrumFeed` (deterministic amplitude/phase envelope derived from `waveformList` + playback progress when playing), `ForegroundService` (`mediaPlayback`).
-- **Edge Cases & Limitations**:
-  - `PlaybackSpectrumFeed` synthesizes animated 18-band visuals from stored waveform peaks rather than Android `Visualizer` FFT capture (avoids extra `RECORD_AUDIO` dependency for playback visualization).
-  - `AudioEqualizerHelper` previews 5-band EQ, Bass Boost, `vocalEnhancer` (live speech presence EQ tilt), and `compressDynamics` (real-time `DynamicsProcessing` multiband compressor + limiter on Android 9+ / API 28+); `vocalRemover` and pre-API-28 compression apply offline when rendering (Convert, Merge, or Bake FX).
-- **Status**: ✅ Working
+### 4.10 Metadata Tagging, Audiogram Video Export, Sharing, Wi-Fi Transfer & Full ZIP Backup
+- **Summary:** Embeds native container tags/artwork and exports tracks as shareable files, MP4 audiograms, ringtones, ZIP bundles, LAN HTTP downloads, or full studio backups.
+- **User-Facing Behavior:**
+  - **Tag Editor:** Edits Title, Artist, Album, Genre, Collection, and Cover Photo (persisted + written directly into container via `AudioTagger`: RIFF `LIST INFO` for WAV, ID3v2.3 for MP3, iTunes `udta/meta/ilst` atoms for M4A/MP4/AAC, `VorbisComment + PICTURE` for FLAC, `OpusTags/VorbisComment` with Ogg CRC-32 for OGG/Opus).
+  - **Audiogram Export:** Hardware H.264 + AAC `.mp4` (`1:1`, `9:16`, `16:9`) up to 3 minutes with artwork, waveform bars, and optional SRT captions (`AudiogramExportSheet`, `AudiogramVideoExporter`).
+  - **Share & Transfer:** System share sheet, `.zip` track+lyrics+transcript bundle (`ZipPackager`), Music folder copy (`Music/VideoToAudio/...`), `RingtoneAssigner` (checks `Settings.System.canWrite`), and `LocalWifiServer` HTTP server (`:8080–8090` serving `/`, `/download`, `/bundle.zip` with scannable `QrCodeEncoder` bitmap in `WifiShareDialog`).
+  - **Full Backup/Restore:** `StudioBackupManager` exports/restores version-2 ZIP (`studio_manifest.json` + audio files + cover JPEGs + playlists + bookmarks + DataStore settings).
+- **Files Involved:** `export/AudioTagger.kt`, `export/AudiogramVideoExporter.kt`, `ui/library/AudiogramExportSheet.kt`, `export/LocalWifiServer.kt`, `ui/components/WifiShareDialog.kt`, `util/QrCodeEncoder.kt`, `export/ZipPackager.kt`, `export/StudioBackupManager.kt`, `export/RingtoneAssigner.kt`.
+- **Data / APIs:** `MediaCodec` + `MediaMuxer` + Surface Canvas rendering, `ServerSocket`, `ZipInputStream`/`ZipOutputStream`, `FileProvider`.
+- **Edge Cases & Limitations:** `AudiogramVideoExporter` caps length at `180_000L` ms (3 min). `LocalWifiServer` serves plain HTTP on local Wi-Fi without auth/TLS while dialog is open.
+- **Status:** ✅ Working.
 
-#### 4.8 Playlists, Collections, Metadata Tagging & Cover Art
-- **Summary**: Organizes tracks into custom playlists and collections, edits ID3/MP4 tags and cover artwork, and detects duplicate files.
-- **User-Facing Behavior**: `LibraryScreen` offers search (matches title, filename, artist, album, collection, or smart tags), filter chips (Favorites, Format, Smart Tags, Playlists), batch selection (batch delete, batch tag edit, batch collection assignment, batch merge, batch ZIP share), playlist creation/renaming/deleting/reordering (`PlaylistSheets.kt`), duplicate scanning (`DuplicateDetector` by filename/size/duration similarity), and single-track metadata + custom cover-art picking via `AudioDetailScreen`.
-- **Files / Components**: `LibraryScreen.kt`, `PlaylistSheets.kt`, `AudioDetailScreen.kt`, `AudioTagger.kt`, `CoverArtManager.kt`, `DuplicateDetector.kt`, `AudioRepository.kt`, `AudioRecordDao.kt`.
-- **Data / APIs**: Room (`playlists`, `playlist_items`, `audio_records`), Android Photo Picker for cover images, `AudioTagger`.
-- **Edge Cases & Limitations**:
-  - `AudioTagger.writeTags()` writes embedded file metadata across `wav` (RIFF `LIST/INFO`), `mp3` (ID3v2.3 `TIT2`/`TPE1`/`TALB`/`TCON`/`TYER`/`APIC`), `m4a`/`mp4`/`aac` (MP4 `moov/udta/meta/ilst` atoms with `stco`/`co64` offset shifting), `flac` (`VORBIS_COMMENT` block 4 + `METADATA_BLOCK_PICTURE` block 6), and `ogg`/`opus` (`OpusTags` / `\x03vorbis` VorbisComment + base64 `METADATA_BLOCK_PICTURE` with Ogg page resequencing and Ogg CRC-32 calculation).
-- **Status**: ✅ Working
+### 4.11 Cloud Sync & Google Sign-In (Firebase Auth + Firestore)
+- **Summary:** Optional per-user cloud sync for studio preferences, track metadata, transcripts/lyrics/AI summaries, playlists, and bookmarks.
+- **User-Facing Behavior:** In Settings → `CloudSyncCard`, tap `"Sign in with Google"` (uses Jetpack `CredentialManager` `GetSignInWithGoogleOption`), observe real-time Firestore collection counts, tap `"Sync Library Now"` (bi-directional timestamp-resolved metadata sync + bounded 8-item parallel batches), or `"Sign Out"` (`ClearCredentialStateRequest` + `Firebase.auth.signOut()`).
+- **Files Involved:** `ui/settings/CloudSyncCard.kt`, `cloud/GoogleAuthHelper.kt`, `cloud/CloudSyncViewModel.kt`, `cloud/CloudSyncRepository.kt`, `cloud/CloudModels.kt`, `cloud/FirestoreErrorHandler.kt`, `firestore.rules`, `firebase-blueprint.json`.
+- **Data / APIs:** Named Firestore database `ai-studio-android-videotoa-bdae1988-924a-451a-83e8-36bee5d892c7` (`firebase_applet_config.xml`), `Firebase.auth`, Credential Manager.
+- **Edge Cases & Limitations:** Audio binary files and cover images are intentionally NOT synced to Firebase Storage (metadata/text only). Local sign-in requires valid SHA fingerprint / `default_web_client_id` + Google account on device (`⚠️ UNCLEAR — verify` live OAuth flow on device).
+- **Status:** ✅ Working (rules & models verified; live Google Sign-In/Firestore round-trip depends on runtime Google Play Services & SHA config).
 
-#### 4.9 Gemini AI Transcription (SRT), Lyrics (LRC) & Track Insights
-- **Summary**: Uses Firebase AI Logic (`gemini-3.8-flash`) to generate streaming SRT transcripts, synced LRC lyrics, executive summaries, smart tags, and chapter markers.
-- **User-Facing Behavior**: Inside `AudioDetailScreen`, users can trigger **AI Transcribe (SRT)** (streams live tokens into `aiStreamingTranscript`, then parses via `SrtCodec`), **AI Synced Lyrics (LRC)** (`LrcCodec`, rendered in interactive tap-to-seek `KaraokeLyricsView`), or **AI Insights** (populates `aiSummary`, `smartTags`, and `ChapterMarker`s). After batch conversions with AI enabled, `LibraryScreen` displays a live Gemini AI progress banner (with Cancel) and per-track inline status chips (`Gemini AI...`, `AI Queued`, `SRT`, `LRC`, `AI`). Users can also import/export `.srt`/`.lrc`/`.txt` files manually or tap-to-sync lyrics timestamps.
-- **Files / Components**: `AiAudioAssistant.kt`, `AudioAiPreparer.kt`, `AudioDetailScreen.kt`, `LibraryScreen.kt`, `KaraokeLyricsView.kt`, `SrtCodec.kt`, `LrcCodec.kt`, `ExtractionViewModel.kt`, `AppCheckInit.kt`.
-- **Data / APIs**: `com.google.firebase.ai.Firebase.ai.generativeModel("gemini-3.8-flash")`, Firebase App Check (`DebugAppCheckProviderFactory` in debug builds; `RecaptchaAppCheckProviderFactory` using `R.string.recaptcha_site_key` in release builds via `AppCheckInit.kt`). Inline `audio/*` bytes uploaded after `AudioAiPreparer.prepareChunks`.
-- **Edge Cases & Limitations**:
-  - `AudioAiPreparer` enforces a hard **16 MB** inline payload cap (`MAX_INLINE_BYTES`) per segment. Tracks $\le 12$ minutes and $\le 16$ MB run in a single pass (`SINGLE_PASS_MAX_DURATION_MS`); tracks $> 12$ minutes (or oversized uncompressed WAV/FLAC) are sliced into sequential **10-minute** 16 kHz mono 40 kbps AAC segments (`CHUNK_DURATION_MS`, up to `MAX_CHUNKS = 18` / 3 hours), processed sequentially, and stitched with offset-adjusted timestamps via `SrtCodec.mergeChunkSrts`, `LrcCodec.mergeChunkLrcs`, and `AiAudioAssistant.mergeInsightsChunks`.
-  - `AiAudioAssistant` applies a `60_000L` ms timeout per segment request; requires network access and valid Firebase AI Logic + App Check provisioning.
-  - **Runtime Verification**: Live Gemini API execution has not been verified on a real device/emulator in this environment (`⚠️ UNCLEAR — verify`).
-- **Status**: ✅ Working
-
-#### 4.10 Audiogram MP4 Video Export
-- **Summary**: Renders shareable 1080p vertical (`9:16`), square (`1:1`), or landscape (`16:9`) MP4 videos with cover art, animated waveform bars, and timed caption/lyric overlays.
-- **User-Facing Behavior**: Opened from `AudioDetailScreen` (`AudiogramExportSheet`), users choose aspect ratio (`SQUARE_1_1`, `PORTRAIT_9_16`, `LANDSCAPE_16_9`), accent color, subtitle overlay toggle (`includeCaptions`), and export an `.mp4` saved to `cacheDir/audiograms/` with direct system share intent support.
-- **Files / Components**: `AudiogramVideoExporter.kt`, `AudiogramExportSheet.kt`, `ExtractionViewModel.kt`.
-- **Data / APIs**: `MediaCodec` (`video/avc` H.264 @ 30 fps via `Canvas` surface input) + `MediaMuxer` muxing original/transcoded audio track.
-- **Edge Cases & Limitations**: Hard-capped at **3 minutes** (`MAX_DURATION_MS = 180_000L`) to avoid excessive render times and memory pressure. Exports go to `cacheDir/audiograms/` rather than automatically publishing to `MediaStore.Video` unless shared/saved by the user.
-- **Status**: ✅ Working
-
-#### 4.11 Wi-Fi Local HTTP & QR Share + Batch ZIP Export
-- **Summary**: Serves a single track or full bundle ZIP directly over local Wi-Fi HTTP with a scannable QR code.
-- **User-Facing Behavior**: Tapping **Wi-Fi Share** on a track or library opens `WifiShareDialog` displaying the LAN URL (`http://<ip>:8080/...`) and a generated QR code (`QrCodeEncoder`). Opening the URL in any browser on the same network streams/downloads the track (`/` HTML landing page + `/download` audio file) or `/bundle.zip` (`ZipPackager.writeBundleToStream`).
-- **Files / Components**: `LocalWifiServer.kt`, `WifiShareDialog.kt`, `QrCodeEncoder.kt`, `ZipPackager.kt`, `ExtractionViewModel.kt`.
-- **Data / APIs**: `java.net.ServerSocket`, `WifiManager` / `NetworkInterface` IP resolution, `java.util.zip.ZipOutputStream`.
-- **Edge Cases & Limitations**: Tries ports `8080..8090` with ephemeral `0` fallback (`bindAvailableSocket`), serving unencrypted HTTP on the local LAN subnet via suspend coroutine client handlers. `/bundle.zip` streams directly onto the socket `OutputStream` without staging a temporary ZIP file on disk.
-- **Status**: ✅ Working
-
-#### 4.12 Full Backup & Restore (`.vta` ZIP)
-- **Summary**: Exports and restores local audio files, Room records, bookmarks, playlists, cover art (`file://` & `content://`), and all `SettingsRepository` preferences in a single `.vta` archive.
-- **User-Facing Behavior**: In `SettingsScreen`, users tap **Export Studio Backup** (writes `.vta` archive via `CreateDocument`) or **Restore Backup** (reads `.vta` archive via `OpenDocument`, deduplicating or restoring tracks, playlists, bookmarks, cover files, and DataStore settings).
-- **Files / Components**: `StudioBackupManager.kt`, `SettingsScreen.kt`, `ExtractionViewModel.kt`.
-- **Data / APIs**: `ZipOutputStream` / `ZipInputStream`, `org.json` / string serialization, `ContentResolver`, Room DAO, `SettingsRepository`.
-- **Edge Cases & Limitations**: Version 2 manifests include EQ, playback shuffle/repeat/auto-next, `reduceMotion`, and workflow modes while remaining backwards-compatible when restoring older v1 archives.
-- **Status**: ✅ Working
-
-#### 4.13 Google Sign-In & Firestore Cloud Sync
-- **Summary**: Authenticates users with Google (`CredentialManager`) and syncs user profile, track metadata, transcripts/insights, playlists, and bookmarks with Firestore.
-- **User-Facing Behavior**: In `SettingsScreen` (`CloudSyncCard`), users sign in with Google, view live sync status, trigger manual **Sync Now** (pushes all local records/playlists/bookmarks/profile and pulls remote changes), or sign out / switch accounts.
-- **Files / Components**: `CloudSyncCard.kt`, `CloudSyncViewModel.kt`, `CloudSyncRepository.kt`, `CloudModels.kt`, `GoogleAuthHelper.kt`, `FirestoreErrorHandler.kt`, `firestore.rules`, `firebase-blueprint.json`.
-- **Data / APIs**: Jetpack `CredentialManager` (`GetSignInWithGoogleOption` using `default_web_client_id`), `FirebaseAuth`, `FirebaseFirestore` (database `"ai-studio-android-videotoa-bdae1988-924a-451a-83e8-36bee5d892c7"`).
-- **Edge Cases & Limitations**: Syncs **metadata, AI text, playlists, and bookmarks only**—raw audio/cover binary files remain local (no Firebase Storage bucket). Uses last-write-wins timestamp comparison (`updatedAtMs`). Firestore rules enforce strict length limits (e.g., `transcriptText` & `lyricsText` $\le 30,000$ chars, `smartTags` $\le 12$ items, `trackSyncIds` $\le 200$ items). Live Google Sign-In/Firestore sync has not been tested on a physical emulator here (`⚠️ UNCLEAR — verify`).
-- **Status**: ✅ Working
-
-#### 4.14 Ringtone / Alarm Assignment
-- **Summary**: Exports a track to `MediaStore` ringtones/notifications/alarms and launches Android's `RingtoneManager` / system settings picker.
-- **User-Facing Behavior**: Inside `AudioDetailScreen`, users can tap **Set as Ringtone / Alarm / Notification** (`RingtoneAssigner`).
-- **Files / Components**: `RingtoneAssigner.kt`, `AudioDetailScreen.kt`, `ExtractionViewModel.kt`.
-- **Data / APIs**: `MediaStore.Audio.Media` (`IS_RINGTONE`, `IS_NOTIFICATION`, `IS_ALARM`), `RingtoneManager`, `Settings.System.canWrite` / `ACTION_MANAGE_WRITE_SETTINGS`.
-- **Edge Cases & Limitations**: Android 6+ requires `WRITE_SETTINGS` permission or user confirmation through Android's system ringtone/settings UI depending on OEM behavior.
-- **Status**: ✅ Working
-
-#### 4.15 Home Screen Player & Quick-Record Widget
-- **Summary**: Android `AppWidgetProvider` showing current or last-played track info with Play/Pause, Next, and Quick Record controls.
-- **User-Facing Behavior**: Placed on the Android home screen (`4x2` min size `250dp x 110dp`, resizable), displays the active or last-played track title/subtitle, play/pause toggle, skip next button, and a **Record** pill that opens the app into `AudioRecorderSheet`.
-- **Files / Components**: `StudioWidgetProvider.kt`, `MainActivity.kt`, `ExtractionViewModel.kt`, `SettingsRepository.kt`, `res/layout/widget_studio_player.xml`, `res/xml/studio_widget_info.xml`, `res/drawable/widget_*.xml`.
-- **Data / APIs**: `AppWidgetProvider`, `RemoteViews`, `PendingIntent`, `PlaybackBridge`, `SettingsRepository.lastPlayedTrackId`.
-- **Edge Cases & Limitations**: `ACTION_PLAY_PAUSE` and `ACTION_NEXT` invoke `PlaybackBridge.onPlayPause` / `onNext` when active (even if idle, resuming `last_played_track_id`). If the app process was killed, tapping Play/Next launches `MainActivity` with `EXTRA_WIDGET_ACTION` (`play_pause` / `next`), and `ExtractionViewModel.requestWidgetPlaybackAction()` waits for Room + `last_played_track_id` to load before resuming or advancing playback automatically.
-- **Status**: ✅ Working
-
-#### 4.16 Offline Error Log & Diagnostics
-- **Summary**: Automatically captures uncaught crashes and non-fatal operational errors locally with PII scrubbing, cause classification, reproduction breadcrumbs, triage statuses, and redacted exports.
-- **User-Facing Behavior**: Accessed under **Settings $\rightarrow$ Diagnostics (`DiagnosticsCard`)**, users toggle **Capture Non-Fatal Errors** (default `true`) or tap **Open Error Log** (`ErrorLogSheet`). Users can search, filter by status (`Open`, `Acknowledged`, `Resolved`), severity (`Fatal`, `Error`, `Warning`, `Info`), or likely cause (`App`, `Device`, `Network`, `Third-Party`, `Unknown`), inspect full metadata/cause rationale/breadcrumbs/stack trace (`ErrorLogDetailSheet`), attach reproduction notes, update statuses, clear resolved or all logs, and export or share via Android `FileProvider` or SAF (`CreateDocument`) in redacted `.json`, `.txt`, or `.zip` bundle formats (`ErrorLogExporter`).
-- **Files / Components**: `StudioApplication.kt`, `ErrorLogManager.kt`, `ErrorLogRepository.kt`, `PrivacyRedactor.kt`, `CauseClassifier.kt`, `BreadcrumbRecorder.kt`, `ErrorLogExporter.kt`, `ErrorLogDao.kt`, `DiagnosticsCard.kt`, `ErrorLogSheet.kt`, `ErrorLogDetailSheet.kt`, `ErrorLogBadges.kt`.
-- **Data / APIs**: `Thread.UncaughtExceptionHandler` staging synchronous JSON files in `filesDir/diagnostics/pending_crashes/`, Room `error_logs` table (rolling retention cap of 200 entries), `FileProvider`, `ActivityResultContracts.CreateDocument`, `Intent.ACTION_SEND`.
-- **Edge Cases & Limitations**: Strictly local and offline—never synced to Firestore, never uploaded to Gemini AI, and excluded from `.vta` studio backups.
-- **Status**: ✅ Working
+### 4.12 Local Crash & Error Diagnostics Suite
+- **Summary:** Captures uncaught crashes and non-fatal operational failures locally with privacy scrubbing, cause classification, status triage, and redacted exports.
+- **User-Facing Behavior:** Toggle `"Capture Non-Fatal Errors"`, inspect badge count (`DiagnosticsCard`), browse/filter/search captured errors (`ErrorLogSheet`), view redacted stack trace, environment snapshot, `BreadcrumbRecorder` steps, and add user notes (`ErrorLogDetailSheet`), mark Open/Acknowledged/Resolved, copy trace, or export/share redacted JSON, plain text, or diagnostic ZIP.
+- **Files Involved:** `diagnostics/ErrorLogManager.kt`, `diagnostics/ErrorLogRepository.kt`, `diagnostics/PrivacyRedactor.kt`, `diagnostics/CauseClassifier.kt`, `diagnostics/BreadcrumbRecorder.kt`, `diagnostics/ErrorLogExporter.kt`, `diagnostics/ErrorLogModels.kt`, `ui/settings/DiagnosticsCard.kt`, `ui/settings/ErrorLogSheet.kt`, `ui/settings/ErrorLogDetailSheet.kt`, `ui/settings/ErrorLogBadges.kt`.
+- **Data / APIs:** Room (`error_logs`, capped/pruned at 200 entries), `Thread.setDefaultUncaughtExceptionHandler` staging crash JSONs to `files/diagnostics/pending_crashes/` for ingestion on next launch.
+- **Edge Cases & Limitations:** Strictly local; never auto-uploads telemetry.
+- **Status:** ✅ Working.
 
 ---
 
@@ -321,274 +253,237 @@ Comprehensive technical reference for the **Video to Audio Tool** Android codeba
 
 ### Screen-by-Screen Inventory
 
-| Screen / Sheet / Dialog | File Path | Purpose & Key Elements |
-|---|---|---|
-| **Root Shell (`StudioApp`)** | `ui/StudioApp.kt` | Responsive `Scaffold`, background gradient, `FloatingTabBar` / `StudioNavigationRail`, sticky `MiniPlayerBar`, `SnackbarHost` (Undo), global workflow & confirmation dialogs |
-| **Convert Tab (`ConvertScreen`)** | `ui/convert/ConvertScreen.kt` | Onboarding hero banner (`img_studio_cover.jpg`), Pick Videos / Browse Files / Sample / Record triggers, queued media cards with format/FX/preset summary, batch conversion progress & cancel |
-| **Global Options Sheet (`OptionsSheet`)** | `ui/convert/OptionsSheet.kt` | Batch preset selector, output format, bitrate/sample rate/channels, naming template builder + live preview, fade/normalize/silence/noise/transcribe/lyrics toggles |
-| **Per-Item Sheet (`ItemSheet`)** | `ui/convert/ItemSheet.kt` | Single-item format/track/trim/fade/gain/EQ/speed/pitch/mastering overrides + size estimator |
-| **Conversion Review Sheet (`ReviewSheet`)** | `ui/convert/ReviewSheet.kt` | Post-batch summary of completed vs. failed items with per-error details and "Retry Failed" action |
-| **Merge Sheet (`MergeSheet`)** | `ui/convert/MergeSheet.kt` | Multi-track queue reordering, crossfade duration slider, normalize/bake FX switches, render merged file |
-| **Voiceover Ducking Sheet (`VoiceoverDuckSheet`)** | `ui/convert/VoiceoverDuckSheet.kt` | Pick foreground voice + background music tracks, duck level (dB), threshold, attack/release sliders |
-| **Library Tab (`LibraryScreen`)** | `ui/library/LibraryScreen.kt` | Search bar, smart-tag / format / favorites / playlists filters, batch multi-select toolbar, track cards, storage header, Wi-Fi & ZIP export actions |
-| **Playlist Sheets (`PlaylistSheets`)** | `ui/library/PlaylistSheets.kt` | Create/edit playlist dialog, playlist detail/reorder sheet, add-tracks-to-playlist picker |
-| **Track Detail & Player (`AudioDetailScreen`)** | `ui/library/AudioDetailScreen.kt`, `DetailPlayerSection.kt`, `DetailBookmarksSection.kt`, `DetailTrimChaptersSection.kt`, `DetailTextAiSection.kt`, `DetailInfoExportSection.kt` | Cover art (`AlbumCoverArt`), `WaveformScrubber`, `SpectrumVisualizer`, transport + speed/pitch + A-B loop, Bookmarks, Auto-Chapters/Split, Bake FX, `KaraokeLyricsView` + AI Transcribe/Lyrics/Insights, ID3/FLAC/OGG tag editor, Export/Ringtone/Share/Audiogram |
-| **Audiogram Export Sheet (`AudiogramExportSheet`)** | `ui/library/AudiogramExportSheet.kt` | Aspect ratio picker (`1:1`, `9:16`, `16:9`), caption toggle, accent swatch, live render progress, share button |
-| **Settings Tab (`SettingsScreen`)** | `ui/settings/SettingsScreen.kt` | Appearance mode (`System`/`Light`/`Dark`), `StudioAccentPalette` selector, Dynamic Artwork Tint toggle, Reduce Motion/Transparency toggle, default preset/format/naming, Capture & Share workflow modes, `CloudSyncCard`, `DiagnosticsCard`, Backup/Restore `.vta`, Cache cleaner, `StorageStats` |
-| **Diagnostics Card (`DiagnosticsCard`)** | `ui/settings/DiagnosticsCard.kt` | Open-issue badge (`All Clear` / `N Open`), rolling cap indicator (`N / 200`), non-fatal capture toggle, and **Open Error Log** trigger |
-| **Error Log Sheet (`ErrorLogSheet`)** | `ui/settings/ErrorLogSheet.kt`, `ErrorLogDetailSheet.kt`, `ErrorLogBadges.kt` | Search, status/severity/cause filter chips, log cards, Ack All, Clear Resolved/All, detail inspector with status switcher & breadcrumbs, and JSON/TXT/ZIP export/share dialog |
-| **Cloud Sync Card (`CloudSyncCard`)** | `ui/settings/CloudSyncCard.kt` | Google Sign-In button (`CredentialManager`), user email/UID status, Sync Now button, last sync timestamp, Sign Out |
-| **Equalizer Sheet (`EqualizerSheet`)** | `ui/components/EqualizerSheet.kt` | 5-band vertical EQ sliders (`-12..+12 dB`), EQ presets (`Flat`, `Bass Boost`, `Vocal`, `Acoustic`, `Club`, `Rock`), Bass Boost slider, Vocal Enhancer toggle |
-| **Playback Queue Sheet (`PlaybackQueueSheet`)** | `ui/components/PlaybackQueueSheet.kt` | Active queue list, reorder up/down buttons, remove/jump to track, shuffle/repeat status |
-| **Voice Recorder Sheet (`AudioRecorderSheet`)** | `ui/components/AudioRecorderSheet.kt` | Live recording timer, pulsing dB meter, Record / Stop / Cancel controls, `RECORD_AUDIO` permission handling |
-| **Wi-Fi Share Dialog (`WifiShareDialog`)** | `ui/components/WifiShareDialog.kt` | Local HTTP URL display, copy button, QR code graphic (`QrCodeEncoder`), server lifecycle indicator |
-| **Sleep Timer Dialog (`SleepTimerDialog`)** | `ui/components/SleepTimerDialog.kt` | Preset durations (`5`, `15`, `30`, `45`, `60`, `90` min) and cancel timer button |
+| Screen / Composable | Purpose | Entry Point / Container | Key File(s) |
+| :--- | :--- | :--- | :--- |
+| **Convert / Studio** | Empty quick-start hero + 3-step onboarding + pre-queue quick format, OR active queue list with swipe-to-dismiss, estimates, and action buttons | Bottom Tab / Nav Rail (`Tab.CONVERT`) | `ui/convert/ConvertScreen.kt` |
+| **Library** | Searchable, filterable, sortable library of converted/recorded audio tracks + Playlists view + multi-select batch toolbar | Bottom Tab / Nav Rail (`Tab.LIBRARY`) | `ui/library/LibraryScreen.kt`, `ui/library/PlaylistSheets.kt` |
+| **Audio Detail** | 4-tab track workspace: `Player`, `Trim & Chapters`, `Lyrics & Text` (AI/LRC/SRT), `Export & Tags` (Nano Banana Cover Studio, tags, DSP bake, exports) | Track tap (fullscreen on phone/medium; right 55% pane on >=840.dp expanded width) | `ui/library/AudioDetailScreen.kt`, `DetailPlayerSection.kt`, `DetailTrimChaptersSection.kt`, `DetailTextAiSection.kt`, `DetailInfoExportSection.kt`, `DetailBookmarksSection.kt` |
+| **Settings** | Appearance/palette + live preview, defaults, cursor-aware naming template + token chips, capture/share workflows, storage & backup, Cloud Sync, Diagnostics, HW codecs, Privacy | Bottom Tab / Nav Rail (`Tab.SETTINGS`) | `ui/settings/SettingsScreen.kt`, `CloudSyncCard.kt`, `DiagnosticsCard.kt` |
+| **Modal Bottom Sheets & Dialogs** | Item Editor, Global Options, Pre-Conversion Review, Merge, Audio Recorder, Equalizer, Playback Queue, Voiceover Duck, Audiogram Export, Error Log & Detail, Sleep Timer, Wi-Fi QR Share, Confirmations, Workflow Prompts | Hosted inside `StudioModalSheetsHost` & `StudioDialogsHost` | `ui/StudioAppModals.kt`, `ui/convert/*.kt`, `ui/components/*.kt`, `ui/library/AudiogramExportSheet.kt`, `ui/settings/ErrorLog*.kt` |
 
-### Design System, Tokens & Visual Style
-- **Overall Look & Feel**: Clean, minimalist, tactile audio-studio aesthetic ("Liquid Glass") with OLED true-black dark mode, generous spacing (`20.dp` screen margin, `16.dp` section/card padding), pill buttons, hairline `0.75.dp` borders (`Modifier.glass`), and subtle glowing accent tints (`StudioTheme`).
-- **Component Library (`StudioComponents.kt`, `Glass.kt`, `FloatingTabBar.kt`)**: Custom M3-backed primitives: `GroupedCard`, `StudioListRow`, `StudioButton`, `StudioTintedButton`, `StudioTextField`, `StudioPillChip`, `StudioSwitch`, `StudioSlider`, `StudioProgress`, `StudioConfirmDialog`, `AlbumCoverArt`, `FloatingTabBar`, `StudioNavigationRail`.
-- **Color Palette (`ui/theme/Color.kt`)**:
-  - **Light Mode**: Background `#FFFFFF`, Surface `#F5F5F7`, Elevated `#FFFFFF`, Highlight `#E6E6EC`, Glass `#EEFFFFFF`, Glass Stroke `#22000000`, Label `#0B0B0F`, Secondary `#52525B`, Tertiary `#767680`, Separator `#E2E2E8`, Success `#28CD41`, Warning `#D97706`, Danger `#FF3B30`.
-  - **Dark Mode**: Background `#000000`, Surface `#111114`, Elevated `#1A1A1F`, Highlight `#26262E`, Glass `#E8141418`, Glass Stroke `#33FFFFFF`, Label `#FFFFFF`, Secondary `#B8B8C2`, Tertiary `#8E8E98`, Separator `#2C2C35`, Success `#30D158`, Warning `#FF9F0A`, Danger `#FF453A`.
-  - **Accent Palettes (`StudioAccentPalette`)**:
-    - `AZURE` (`#007AFF` / `#0A84FF`)
-    - `CRIMSON` (`#E11D48` / `#FF375F`)
-    - `EMERALD` (`#059669` / `#30D158`)
-    - `AMBER` (`#D97706` / `#FF9F0A`)
-    - `VIOLET` (`#7C3AED` / `#BF5AF2`)
-    - Optional dynamic override extracted from current playing track's album art via `ArtworkPaletteExtractor` (animated over `420 ms`, or `0 ms` when `reduceTransparency` / reduce-motion is enabled).
-- **Typography (`ui/theme/Type.kt`)**:
-  - Sans (`plus_jakarta_sans.ttf`): `largeTitle` (`31sp` Bold), `title` (`21sp` SemiBold), `headline` (`16sp` SemiBold), `body` (`15sp` Normal), `subhead` (`14sp` Medium), `footnote` (`13sp` Normal), `caption` (`12sp` Medium), `sectionLabel` (`11sp` SemiBold, `+0.85sp` tracking).
-  - Monospace (`jetbrains_mono.ttf`): `mono` (`12sp`, `fontFeatureSettings = "tnum"` for tabular timestamps/bitrates).
-- **Shapes (`ui/theme/Theme.kt`)**: `cardShape = 20.dp`, `sheetShape = top 28.dp`, `chipShape`/`pill = 50%`.
+### Component Library & Design System
 
-### Layout, Responsiveness, Navigation & Accessibility
-- **Adaptive Breakpoints (`StudioApp.kt` via `BoxWithConstraints`)**:
-  - `< 600.dp` (Compact): Bottom `FloatingTabBar` + full-screen `AudioDetailScreen` overlay when a track is selected.
-  - `>= 600.dp` (Medium+): Left `StudioNavigationRail` replaces `FloatingTabBar`.
-  - `>= 840.dp` (Expanded on `LIBRARY` tab): Two-pane split layout — `45%` `LibraryScreen` list alongside `55%` `AudioDetailScreen` inspector.
-- **Navigation**: `StudioUiState.activeTab` (`CONVERT`, `LIBRARY`, `SETTINGS`), `selectedDetailRecord` (for detail view), and `ModalBottomSheet` / `AlertDialog` states. `AudioDetailScreen` registers `BackHandler` to close back to `LibraryScreen`.
-- **Accessibility**: Interactive elements expose `Modifier.testTag(...)` across screens (`convert_pick_videos_button`, `tab_convert`, `tab_library`, `tab_settings`, `library_search_field`, etc.) and `contentDescription` on icon controls. `reduceTransparency` setting disables glass alpha (switches `Modifier.glass(opaque = true)`) and zeroes accent animation durations.
-- **Animations**: `AnimatedVisibility` (fade + vertical slide for mini-player bar), `animateColorAsState` for dynamic accent shifts, live `SpectrumVisualizer` bars, and `KaraokeLyricsView` auto-scroll on active line changes.
+Defined in `ui/components/StudioComponents.kt`, `FloatingTabBar.kt`, `WaveformScrubber.kt`, `SpectrumVisualizer.kt`, `KaraokeLyricsView.kt`, and `ui/theme/Glass.kt`:
+- **Surfaces & Layout:** `GroupedCard` (glass or elevated solid `22.dp` card), `StudioAmbientBackground` (dual radial gradient glow behind transparent `Scaffold`, flattened when `reduceTransparency` is enabled), `Modifier.glass(shape, opaque, accentTint, elevated)` (vertical translucency gradient + directional specular rim stroke), `Hairline`, `StudioScreenHeader`.
+- **Interactive Controls:** `PrimaryButton` (gradient pill with press-scale spring + long-press haptic), `SecondaryButton`, `TextAction`, `StudioFilterChip` (with optional count pill), `StudioSwitch` (with haptic detent), `StudioProgress`, `AlbumCoverArt` (uses `R.drawable.img_studio_cover` fallback + Coil `AsyncImage`), `SleepTimerChip`, `StudioErrorBanner`, `StudioConfirmDialog`, `SheetDragHandle`, `studioTextFieldColors()`.
+- **Custom Artwork Drawables (`app/src/main/res/drawable/`):**
+  - `img_hero_studio_wave.jpg` — Hero banner in `ConvertScreen` empty state.
+  - `img_empty_library_vinyl.jpg` — Empty state artwork in `LibraryScreen`.
+  - `img_detail_placeholder_console.jpg` — Right-pane placeholder in `EmptyDetailPanePlaceholder` on tablets.
+  - `img_studio_cover.jpg` — Default track/widget cover art.
+  - `ic_launcher_foreground.xml`, `ic_launcher_background.xml`, `ic_launcher_monochrome.xml`, `ic_aura_logo_1793981655731.jpg` — Adaptive launcher icon assets.
+
+### Color Palette, Typography & Spacing (`Color.kt`, `Type.kt`, `Theme.kt`)
+
+- **Color Palettes (`StudioColors`):**
+  - **Light (`LightColors`):** `background = #F6F7FB`, `surface = #CCFFFFFF`, `surfaceElevated = #FFFFFFFF`, `surfaceHighlight = #E9ECF4`, `glass = #DDFDFEFF`, `glassHighlight = #F5FFFFFF`, `glassStroke = #1E0B1220`, `glassSpecularStroke = #E6FFFFFF`, `label = #0B0B0F`, `labelSecondary = #52525B`, `labelTertiary = #71717A`, `separator = #E0E2EC`, `accent = #007AFF` (default Azure), `success = #28CD41`, `warning = #D97706`, `danger = #FF3B30`, `thirdParty = #9333EA`.
+  - **Dark (`DarkColors`):** `background = #050508` (near-OLED black), `surface = #CC121218`, `surfaceElevated = #E81B1B24`, `surfaceHighlight = #252530`, `glass = #D814141D`, `glassHighlight = #EE22222E`, `glassStroke = #2BFFFFFF`, `glassSpecularStroke = #58FFFFFF`, `label = #FFFFFF`, `labelSecondary = #B8B8C4`, `labelTertiary = #8C8C9A`, `separator = #2A2A35`, `accent = #0A84FF` (default Azure), `success = #30D158`, `warning = #FF9F0A`, `danger = #FF453A`, `thirdParty = #BF5AF2`.
+  - **Selectable Accent Palettes (`StudioAccentPalette`):** `AZURE` (`#007AFF` / `#0A84FF`), `CRIMSON` (`#E11D48` / `#FF375F`), `EMERALD` (`#059669` / `#30D158`), `AMBER` (`#D97706` / `#FF9F0A`), `VIOLET` (`#7C3AED` / `#BF5AF2`), or overridden dynamically by `ArtworkPaletteExtractor` when `dynamicArtworkTint = true` (animated 420ms transition).
+- **Typography (`StudioType`, backed by `res/font/*.ttf`):**
+  - `StudioDisplayFamily` (`space_grotesk.ttf`): `largeTitle` (31sp Bold, -0.75sp tracking), `title` (21sp SemiBold, -0.4sp tracking).
+  - `StudioSansFamily` (`plus_jakarta_sans.ttf`): `headline` (16sp SemiBold), `body` (15sp Normal), `subhead` (14sp Medium), `footnote` (13sp Normal), `caption` (12sp Medium), `sectionLabel` (11sp SemiBold, +0.85sp tracking).
+  - `StudioMonoFamily` (`jetbrains_mono.ttf`, `fontFeatureSettings = "tnum"`): `mono` (12sp Normal tabular figures).
+- **Shapes & Spacing (`Studio` object):** `screenPadding = 20.dp`, `cardPadding = 16.dp`, `sectionSpacing = 16.dp`, `topHeaderSpacing = 12.dp`, `cardShape = 22.dp`, `sheetShape = 28.dp` top corners, `pill` / `chipShape = 50%`.
+
+### Layout Patterns, Breakpoints & Navigation Model
+
+- **Navigation Model:** 3 primary destinations (`Tab.CONVERT`, `Tab.LIBRARY`, `Tab.SETTINGS`) plus contextual `selectedDetailRecord` and stacked modal sheets/dialogs. Uses `BackHandler` on standalone detail screen and Library selection mode.
+- **Responsive Breakpoints (`BoxWithConstraints` in `StudioApp.kt`):**
+  - **Compact (`< 600.dp`):** Bottom `FloatingTabBar` + stacked `FloatingMiniPlayerPill` (queue/skip buttons compactly adapt under `< 380.dp`); full-screen detail view; single-column Convert/Library.
+  - **Medium (`600.dp <= maxWidth < 840.dp`):** Left glass `StudioNavigationRail` (`96.dp`) replaces bottom tab bar; content constrained to `720.dp`; bottom mini-player pill centered up to `760.dp`.
+  - **Expanded (`>= 840.dp`):** Left `StudioNavigationRail` + `contentMaxWidth = 1280.dp`; `ConvertScreen` switches to two-column layout (`1.15f` queue list / `0.85f` format, options, actions); `Library` switches to canonical **List-Detail** (`0.45f` `StudioLibraryPane` / `0.55f` `StudioAudioDetailPane` or `EmptyDetailPanePlaceholder`).
+- **Accessibility:** Minimum `48.dp` touch targets (`heightIn(min = 48.dp)`, `.size(48.dp)` on `IconButton`s, `minimumInteractiveComponentSize()`); semantic `Role.Tab` / `Role.Button`, `contentDescription`, `stateDescription` on `WaveformScrubber`; `"Reduce Transparency"` accessibility toggle that also disables motion (`LocalReduceMotion`).
+- **Animations & Haptics:** `AnimatedContent` tab/detail fade+vertical slide transitions, `AnimatedVisibility` mini-player slide/fade, `animateColorAsState` / `animateFloatAsState` spring press scales & accent morphing, and `LocalHapticFeedback` (`TextHandleMove` / `LongPress`) on switches, tabs, scrub detents, swipe dismissals, and primary buttons. Respects `LocalReduceMotion`.
+- **Overall Look & Feel:** High-craft **iOS-inspired Liquid Glass audio studio** — translucent frosted cards with specular top rim highlights over subtle radial ambient color washes in Pure White or deep OLED Black, paired with tabular monospace telemetry and clean visual hierarchy.
 
 ---
 
 ## 6. Data & State
 
-### Local Database (Room — `AppDatabase`, DB `"video_to_audio_db"`, Version 8)
+### Room Database (`AppDatabase` v8, `video_to_audio_db`, `exportSchema = true`)
 
-Migrations exist from `3 -> 4 -> 5 -> 6 -> 7 -> 8`; versions `1` and `2` fall back to destructive drop-and-recreate. `exportSchema = true` exports schema JSONs to `app/schemas/com.example.data.AppDatabase/`.
+1. **`audio_records` (`AudioEntity`):**
+   - `id: Long` (PK), `title: String`, `artist: String`, `album: String`, `genre: String`, `year: String`, `albumArtUri: String?`, `originalFileName: String`, `outputFileName: String`, `filePath: String`, `uriString: String`, `format: String`, `bitrateKbps: Int`, `sampleRateHz: Int`, `channels: Int`, `durationMs: Long`, `fileSizeBytes: Long`, `favorite: Boolean`, `timestamp: Long`, `waveformPoints: String` (comma-joined floats), `transcriptText: String`, `lyricsText: String`, `collectionName: String`, `smartTags: String`, `aiSummary: String`, `syncId: String`, `updatedAtMs: Long`.
+2. **`audio_bookmarks` (`BookmarkEntity`):**
+   - `id: Long` (PK), `recordId: Long` (FK `audio_records.id` `CASCADE`, indexed), `positionMs: Long`, `label: String`, `createdAt: Long`, `syncId: String`.
+3. **`playlists` (`PlaylistEntity`):**
+   - `id: Long` (PK), `name: String`, `description: String`, `accentHex: String`, `syncId: String`, `createdAtMs: Long`, `updatedAtMs: Long`.
+4. **`playlist_items` (`PlaylistTrackCrossRef`):**
+   - `id: Long` (PK), `playlistId: Long` (FK `CASCADE`, indexed), `recordId: Long` (FK `CASCADE`, indexed), `sortOrder: Int`; unique index on `(playlistId, recordId)`.
+5. **`error_logs` (`ErrorLogEntity`):**
+   - `id: Long` (PK), `timestampMs: Long` (idx), `appVersion: String`, `deviceModel: String`, `osVersion: String`, `severity: String` (idx), `likelyCause: String` (idx), `causeReason: String`, `status: String` (idx), `operationTag: String`, `errorTitle: String`, `errorMessage: String`, `stackTrace: String`, `contextSummary: String`, `stepsToReproduce: String`, `userNote: String`.
+- Migrations implemented: `3->4`, `4->5`, `5->6`, `6->7`, `7->8`; versions `1..2` fall back to destructive migration.
 
-| Table / Entity | Fields & Types | Purpose |
-|---|---|---|
-| **`audio_records`** (`AudioEntity`) | `id: Long` (PK), `title: String`, `artist: String`, `album: String`, `genre: String`, `year: String`, `albumArtUri: String?`, `originalFileName: String`, `outputFileName: String`, `filePath: String`, `uriString: String`, `format: String`, `bitrateKbps: Int`, `sampleRateHz: Int`, `channels: Int`, `durationMs: Long`, `fileSizeBytes: Long`, `favorite: Boolean`, `timestamp: Long`, `waveformPoints: String`, `transcriptText: String`, `lyricsText: String`, `collectionName: String`, `smartTags: String`, `aiSummary: String`, `syncId: String`, `updatedAtMs: Long` | Primary extracted/imported audio library catalog |
-| **`audio_bookmarks`** (`BookmarkEntity`) | `id: Long` (PK), `recordId: Long` (FK $\rightarrow$ `audio_records.id` CASCADE, indexed), `positionMs: Long`, `label: String`, `createdAt: Long`, `syncId: String` | Timestamped markers per track |
-| **`playlists`** (`PlaylistEntity`) | `id: Long` (PK), `name: String`, `description: String`, `accentHex: String`, `syncId: String`, `createdAtMs: Long`, `updatedAtMs: Long` | User playlists |
-| **`playlist_items`** (`PlaylistTrackCrossRef`) | `id: Long` (PK), `playlistId: Long` (FK $\rightarrow$ `playlists.id` CASCADE), `recordId: Long` (FK $\rightarrow$ `audio_records.id` CASCADE), `sortOrder: Int`; unique index `(playlistId, recordId)` | Ordered many-to-many playlist membership |
-| **`error_logs`** (`ErrorLogEntity`) | `id: Long` (PK), `timestampMs: Long` (indexed), `appVersion: String`, `deviceModel: String`, `osVersion: String`, `severity: String` (indexed), `likelyCause: String` (indexed), `causeReason: String`, `status: String` (indexed), `operationTag: String`, `errorTitle: String`, `errorMessage: String`, `stackTrace: String`, `contextSummary: String`, `stepsToReproduce: String`, `userNote: String` | Offline redacted crash & non-fatal diagnostic records (capped at 200) |
+### DataStore (`studio_settings` in `SettingsRepository.kt`)
 
-### Preferences Storage (DataStore — `"studio_settings"`, `SettingsRepository.kt`)
+Keys persisted: `appearance_mode` (`SYSTEM`/`LIGHT`/`DARK`), `reduce_motion` (Boolean — surfaced in UI as "Reduce Transparency"), `accent_palette` (`StudioAccentPalette`), `dynamic_artwork_tint` (Boolean), `onboarding_dismissed` (Boolean), `last_cloud_sync_ms` (Long), `naming_template` (String, default `{source_name_clean}`), `default_preset` (`MUSIC`), `default_format` (`M4A`), `eq_enabled`, `eq_preset`, `eq_bands` (`"0,0,0,0,0"`), `eq_bass_boost` (`0..1000`), `eq_vocal_enhancer`, `playback_shuffle`, `playback_repeat`, `playback_auto_next`, `capture_workflow_mode` (`CaptureWorkflowMode`), `share_workflow_mode` (`ShareWorkflowMode`), `diagnostics_non_fatal_enabled` (Boolean, default `true`), `last_played_track_id` (Long).
 
-| Preference Key | Type | Default | Used For |
-|---|---|---|---|
-| `appearance_mode` | `String` (`AppearanceMode`) | `"SYSTEM"` | Light / Dark / System theme |
-| `reduce_motion` | `Boolean` | `false` | Disables glass transparency & accent animations |
-| `accent_palette` | `String` (`StudioAccentPalette`) | `"AZURE"` | Base UI accent color |
-| `dynamic_artwork_tint` | `Boolean` | `true` | Override accent from active track cover art |
-| `onboarding_dismissed` | `Boolean` | `false` | Hides onboarding hero banner after dismissal |
-| `last_cloud_sync_ms` | `Long` | `0L` | Timestamp displayed in `CloudSyncCard` |
-| `naming_template` | `String` | `"{source_name_clean}"` | Default filename template |
-| `default_preset` | `String` | `"MUSIC"` | Default `Preset` on launch |
-| `default_format` | `String` | `"M4A"` | Default `OutputFormat` on launch |
-| `eq_enabled`, `eq_preset`, `eq_bands`, `eq_bass_boost`, `eq_vocal_enhancer` | `Boolean`/`String`/`Int` | `false`, `"Flat"`, `"0,0,0,0,0"`, `0`, `false` | Persisted 5-band EQ & DSP settings |
-| `playback_shuffle`, `playback_repeat`, `playback_auto_next` | `Boolean`/`String` | `false`, `"OFF"`, `true` | Playback queue behavior |
-| `capture_workflow_mode` | `String` (`CaptureWorkflowMode`) | `"ASK_EACH_TIME"` | Post-recording behavior |
-| `share_workflow_mode` | `String` (`ShareWorkflowMode`) | `"ASK_EACH_TIME"` | External `ACTION_SEND` media behavior |
-| `diagnostics_non_fatal_enabled` | `Boolean` | `true` | Automatic non-fatal diagnostic error capture toggle |
-| `last_played_track_id` | `Long` | `-1L` | Persisted last-played `AudioEntity.id` for widget idle display & resume |
+### File & Cache Storage (`OutputRepository.kt`, `CoverArtManager.kt`, `ErrorLogManager.kt`)
 
-### File Storage (`OutputRepository` & `CoverArtManager`)
-- **Temp Conversion Staging**: `context.cacheDir/extractions/` (`temp_*`), verified non-empty before publishing.
-- **Cover Art Cache**: `context.cacheDir/covers/` and app files (`CoverArtManager`).
-- **Audiogram Renders**: `context.cacheDir/audiograms/`.
-- **App Library Copy**: `context.filesDir/audio/` (durable internal app path referenced by `AudioEntity.filePath`).
-- **Public Device Audio**: Published via `MediaStore.Audio.Media` to `Music/VideoToAudioTool` (Android Q+ scoped storage `RELATIVE_PATH`).
+- `files/audio/` — Permanent extracted/recorded/merged/trimmed audio files (also mirrored to `MediaStore.Audio.Media` under `Music/VideoToAudio/<Artist>/<Album>/`).
+- `files/covers/` — Extracted video frame JPEGs (512px), picked cover JPEGs (512px), and Nano Banana AI covers (768px).
+- `files/diagnostics/pending_crashes/` — Crash JSON snapshots written synchronously on uncaught exceptions.
+- `cacheDir/{jobs,samples,bundles,ai_prep,audiograms,error_exports}/` — Temporary working files (cleared on demand via "Clear Temporary Cache" for `jobs`/`samples`/`bundles`).
+- `SharedPreferences`: `studio_widget_prefs` (widget state) and `com.google.firebase.appcheck.debug.store.<persistenceKey>` (App Check debug secret).
 
-### Cloud Schema (Firestore Named DB & Security Rules)
-Database ID: `ai-studio-android-videotoa-bdae1988-924a-451a-83e8-36bee5d892c7` (configured in `firebase.json`, `res/values/firebase_applet_config.xml`, and `CloudSyncRepository.kt`).
+### Cloud Firestore Schema (`firebase-blueprint.json`, `CloudModels.kt`, `firestore.rules`)
 
-| Firestore Path | Model (`CloudModels.kt`) | Key Fields & Constraints (`firestore.rules`) |
-|---|---|---|
-| `/users/{userId}` | `CloudUserProfile` | `userId`, `displayName` ($\le 100$), `accentTheme` ($\le 32$), `dynamicArtworkTint`, `defaultFormat`, `defaultPreset`, `createdAt`, `updatedAt` |
-| `/users/{userId}/tracks/{trackId}` | `CloudTrack` | `userId`, `title` ($\le 160$), `artist`, `album`, `genre`, `collectionName`, `format`, `bitrateKbps` (`0..10000`), `sampleRateHz` (`0..384000`), `channels` (`0..16`), `durationMs`, `fileSizeBytes`, `favorite`, `smartTags` (`list`, $\le 12$), `aiSummary` ($\le 4000$), `transcriptText` ($\le 30000$), `lyricsText` ($\le 30000$), `outputFileName`, `createdAt`, `updatedAt` |
-| `/users/{userId}/playlists/{playlistId}` | `CloudPlaylist` | `userId`, `name` ($\le 100$), `description` ($\le 400$), `accentHex`, `trackSyncIds` (`list`, $\le 200$), `createdAt`, `updatedAt` |
-| `/users/{userId}/bookmarks/{bookmarkId}` | `CloudBookmark` | `userId`, `trackSyncId`, `positionMs`, `label` ($\le 160$), `createdAt`, `updatedAt` |
+All paths under `/users/{userId}/...` on database `ai-studio-android-videotoa-bdae1988-924a-451a-83e8-36bee5d892c7`:
+- `/users/{userId}` (`CloudUserProfile`): `userId`, `displayName`, `accentTheme`, `dynamicArtworkTint`, `defaultFormat`, `defaultPreset`, `createdAt`, `updatedAt`.
+- `/users/{userId}/tracks/{trackId}` (`CloudTrack`): `userId`, `title`, `artist`, `album`, `genre`, `collectionName`, `format`, `bitrateKbps`, `sampleRateHz`, `channels`, `durationMs`, `fileSizeBytes`, `favorite`, `smartTags` (`<=12`), `aiSummary` (`<=4000`), `transcriptText` (`<=30000`), `lyricsText` (`<=30000`), `outputFileName`, `createdAt`, `updatedAt`.
+- `/users/{userId}/playlists/{playlistId}` (`CloudPlaylist`): `userId`, `name`, `description`, `accentHex`, `trackSyncIds` (`<=200`), `createdAt`, `updatedAt`.
+- `/users/{userId}/bookmarks/{bookmarkId}` (`CloudBookmark`): `userId`, `trackSyncId`, `positionMs`, `label`, `createdAt`, `updatedAt`.
 
-### Service & External API Calls
+### Service Calls & State Management
 
-| Service | File | Method / Call | Input $\rightarrow$ Output |
-|---|---|---|---|
-| **Gemini via Firebase AI Logic** | `AiAudioAssistant.kt` | `transcribeSrtStream(audioFile)` | `audio/*` inline bytes $\rightarrow$ `Flow<AiStreamEvent>` (`Chunk` / `Completed(srt)` / `Error`) |
-| **Gemini via Firebase AI Logic** | `AiAudioAssistant.kt` | `generateSyncedLrc(audioFile)` | `audio/*` inline bytes $\rightarrow$ `[mm:ss.xx]` LRC `String` |
-| **Gemini via Firebase AI Logic** | `AiAudioAssistant.kt` | `analyzeTrackInsights(audioFile, title)` | `audio/*` inline bytes $\rightarrow$ `AiTrackInsights(summary, smartTags, chapters)` parsed from JSON |
-| **Firestore Cloud Sync** | `CloudSyncRepository.kt` | `syncAll(...)`, `pushTrack(...)`, `deleteTrack(...)`, `observe*` | `users/{uid}/...` documents $\leftrightarrow$ Room `AudioEntity` / `PlaylistEntity` / `BookmarkEntity` |
-| **Local HTTP Server** | `LocalWifiServer.kt` | `GET /`, `GET /audio`, `GET /bundle.zip` | LAN HTTP response streaming single file or ZIP bundle over TCP `:8080` |
+- **Gemini AI (`AiAudioAssistant`):** `Firebase.ai.generativeModel(...)` for `generateContentStream` (SRT), `generateContent` (LRC & JSON insights), and `ResponseModality.IMAGE` (cover art / remix).
+- **Local HTTP (`LocalWifiServer`):** `GET /` (landing HTML), `GET /download` (raw audio file), `GET /bundle.zip` (ZIP stream) on port `8080..8090` (falls back to ephemeral `0`).
+- **State Holders:**
+  - `ExtractionViewModel` exposes `StateFlow<StudioUiState>`, `libraryRecords`, `playlistsWithTracks`, `errorLogs`, `openErrorCount`.
+  - `CloudSyncViewModel` exposes `syncStatus: StateFlow<CloudSyncStatus>` and `cloudSnapshot: StateFlow<CloudStreamState<CloudSyncSnapshot>>` (`Loading` / `Success` / `Error`).
 
-### State Management & Auth/Permissions
-- **State Holders**:
-  - `ExtractionViewModel.uiState: StateFlow<StudioUiState>` (~60+ fields covering tabs, queue probes, item overrides, conversion progress, playback transport, EQ/DSP, AI streaming, ducking, audiogram, Wi-Fi server, sleep timer, and undo toasts).
-  - `CloudSyncViewModel.uiState: StateFlow<CloudSyncUiState>` (auth user, `isBusy`, `statusMessage`, `errorMessage`, `cloudTrackCount`, `cloudPlaylistCount`, `cloudBookmarkCount`, `lastSyncedMs`, `syncingNow`).
-- **Auth Model**: Google Sign-In via `CredentialManager` (`GetSignInWithGoogleOption` using `R.string.default_web_client_id`) exchanged into `FirebaseAuth.signInWithCredential(...)`. Anonymous auth is not used; Firestore rules require `request.auth != null && request.auth.uid == userId` for all reads/writes.
-- **Permissions (`AndroidManifest.xml`)**:
+### Auth & Permissions (`AndroidManifest.xml`, `GoogleAuthHelper.kt`, `firestore.rules`)
+
+- **Authentication:** Optional Google Sign-In via Jetpack `CredentialManager` (`GetSignInWithGoogleOption` / `GetGoogleIdOption`). Anonymous sign-in is disabled; `firestore.rules` enforces `request.auth != null && request.auth.uid == userId`, immutable `userId`/`createdAt`, strict `hasOnly`/`hasAll` field whitelists, and server-time checks on every collection. Root `/users` listing is denied.
+- **Permissions:**
   - Install-time: `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_DATA_SYNC`, `FOREGROUND_SERVICE_MEDIA_PLAYBACK`, `WAKE_LOCK`, `INTERNET`, `ACCESS_NETWORK_STATE`, `ACCESS_WIFI_STATE`.
-  - Runtime-requested: `POST_NOTIFICATIONS` (Android 13+ before conversion service launch), `RECORD_AUDIO` (before opening mic capture in `AudioRecorderSheet`). Note: uses zero-permission `PickMultipleVisualMedia` / `OpenMultipleDocuments` instead of `READ_MEDIA_VIDEO` / `READ_EXTERNAL_STORAGE`.
+  - Runtime-requested: `RECORD_AUDIO` (voice recorder dialog), `POST_NOTIFICATIONS` (requested before starting extraction on Android 13+ API 33+, continues gracefully if denied). Zero storage permissions needed (`PickVisualMedia` / SAF / `MediaStore`).
 
 ---
 
 ## 7. How to Run / Build / Test / Deploy
 
 ### Prerequisites
-- **JDK 11+** (or JDK 17/21 compatible with AGP `9.1.1`)
-- **Android SDK** with `compileSdk = 36` (`minorApiLevel = 1`) and `ANDROID_SDK_ROOT` configured (do **not** create `local.properties` in this cloud environment)
-- **Gradle CLI** (`gradle` installed on PATH; `./gradlew` is not present/supported in this workspace)
-- **Firebase Config**: `app/google-services.json` and `app/src/main/res/values/firebase_applet_config.xml` (already present in repo)
-- **Optional for Firestore Rules Tests**: Node.js + Firebase CLI (`firebase-tools`) + `@firebase/rules-unit-testing`
+- JDK 11+ (Gradle configured with `-Xmx4g` and `org.gradle.toolchains.foojay-resolver-convention` `1.0.0`).
+- Android SDK Platform 36 (`compileSdk = 36` minor 1) with `ANDROID_SDK_ROOT` configured in environment (do **not** create `local.properties`).
+- For Google Sign-In / Cloud Sync / live Gemini AI on device: `app/google-services.json` (already present for `gen-lang-client-0706414853`), network access, Google Play Services on device/emulator, and Firebase App Check debug token (or release reCAPTCHA key in `res/values/firebase_applet_config.xml`).
+- For Firestore rules testing: Node.js + Firebase CLI / Firestore emulator (`⚠️ UNCLEAR — verify`: no `package.json` exists in repo root, so `@firebase/rules-unit-testing` must be available in environment or installed separately).
 
-### Install & Setup Steps
-1. Verify `.env` if custom secrets are needed (see `.env.example`; Secrets Gradle Plugin reads `.env` automatically and ignores `FIREBASE_APPCHECK_DEBUG_TOKEN`). Leave `debug.keystore` untouched.
-2. Ensure `ANDROID_SDK_ROOT` is exported; do **not** add `local.properties`.
-3. Resolve dependencies automatically on first Gradle build (`settings.gradle.kts` pulls from `google()` and `mavenCentral()`).
+### Setup & Configuration
+1. **Do NOT create `local.properties`** — rely on `ANDROID_SDK_ROOT`.
+2. **Do NOT modify `debug.keystore` or `debug.keystore.base64`** or `signingConfigs` in `app/build.gradle.kts`.
+3. Optional secrets file: copy `.env.example` to `.env` if setting `FIREBASE_APPCHECK_DEBUG_TOKEN` locally (note: `Secrets` plugin ignores `FIREBASE_APPCHECK_DEBUG_TOKEN` in `BuildConfig`; debug builds also accept it via launch `Intent` extra). No Gemini API key is needed in `.env` because Firebase AI Logic uses project auth + App Check.
 
-### Build & Run Commands
-- **Debug APK build**:
-  ```bash
-  gradle assembleDebug
-  ```
-- **Release APK / AAB build** (requires signing env vars `KEYSTORE_PATH`, `STORE_PASSWORD`, `KEY_PASSWORD` for `upload` alias):
-  ```bash
-  KEYSTORE_PATH=/path/to/my-upload-key.jks STORE_PASSWORD=... KEY_PASSWORD=... gradle assembleRelease
-  ```
-  *(Note: there is no web dev server; this is a native Android app launched on an Android device/emulator via Android Studio or APK install.)*
+### Commands
 
-### Test & Verification Commands
-- **Local JVM Unit Tests** (includes Robolectric-enabled test options in `app/build.gradle.kts`):
-  ```bash
-  gradle :app:testDebugUnitTest
-  ```
-- **Android Lint**:
-  ```bash
-  gradle :app:lintDebug
-  ```
-- **Firestore Security Rules Tests** (runs against local Firestore emulator on port `8085` defined in `firebase.json`):
-  ```bash
-  firebase emulators:exec --only firestore "node --test firestore.test.js"
-  ```
-- **Instrumented Android Tests** (requires connected device/emulator; unavailable in cloud container):
-  ```bash
-  gradle :app:connectedDebugAndroidTest
-  ```
+```bash
+# Dev server: N/A (Native Android app; launches in Android Studio or Streaming Emulator via MainActivity)
 
-### Deployment Target & Rules Deployment
-- **Target**: Android APK / Android App Bundle (`com.aistudio.auraextract.kxvqr`, `minSdk = 24`, `targetSdk = 36`). `dependenciesInfo.includeInApk = false`, `includeInBundle = true`.
-- **Firebase Rules Deployment**:
-  ```bash
-  firebase deploy --only firestore:rules
-  ```
-  (Deploys `firestore.rules` to the named database specified in `firebase.json`.)
+# Build debug APK (compiles Kotlin with zero warnings)
+./gradlew :app:assembleDebug
+
+# Run all JVM unit & Robolectric tests (75 tests across 10 test classes)
+./gradlew :app:testDebugUnitTest
+
+# Run Android Lint (static checks)
+./gradlew :app:lintDebug
+
+# Run Firestore Security Rules tests (requires Firestore emulator & @firebase/rules-unit-testing)
+firebase emulators:exec --only firestore "node --test firestore.test.js"
+```
+
+### Deployment Target & Process
+- **APK/AAB Build Output:** Debug APK signed with `debugConfig` (`debug.keystore`); release build (`./gradlew :app:bundleRelease` or `assembleRelease`) expects environment variables `KEYSTORE_PATH`, `STORE_PASSWORD`, and `KEY_PASSWORD` (`app/build.gradle.kts` lines 28–34). `isMinifyEnabled = false` and `isCrunchPngs = false` in release currently.
+- **Firebase Rules Deployment:** `firebase deploy --only firestore:rules` deploys `/firestore.rules` to database `ai-studio-android-videotoa-bdae1988-924a-451a-83e8-36bee5d892c7` configured in `firebase.json`.
 
 ---
 
 ## 8. Conventions & Code Style
 
-- **Package-by-Layer Organization**: Source files under `app/src/main/java/com/example/` are split by technical role:
-  - `ai/` (Gemini integration)
-  - `cloud/` (Auth, Firestore sync, cloud DTOs)
-  - `data/` (Room entities/DAO/DB, repositories, prober)
-  - `domain/` (Pure enums/models/errors/estimators)
-  - `dsp/` (Audio signal processing & recording)
-  - `engine/` (MediaCodec/Muxer conversion & merge engines)
-  - `export/` (Taggers, Wi-Fi server, audiogram, backup, ringtone, ZIP)
-  - `extractor/`, `firebase/`, `naming/`, `service/`, `text/`, `util/`, `widget/`
-  - `ui/` divided into `convert/`, `library/`, `settings/`, `components/`, `theme/`
-- **Naming Conventions**:
-  - Screens end in `*Screen.kt`; bottom sheets end in `*Sheet.kt`; dialogs end in `*Dialog.kt`.
-  - Compose test identifiers use `snake_case` via `Modifier.testTag("...")` (e.g., `library_search_field`, `tab_convert`).
-  - Room entities end in `*Entity` (or `*CrossRef`), tables use `snake_case`, and sync IDs use prefixes (`trk_...`, `pl_...`, `bm_...`).
-- **UI Styling Rules**: Screens read tokens from `Studio.colors` and `StudioType` rather than raw `MaterialTheme.colorScheme` or hardcoded hex values (with rare exceptions like playlist accent hex strings).
-- **Resource Rules**: Strings live in `res/values/strings.xml`, fonts in `res/font/`, custom adaptive icon in `res/mipmap-*` + `res/drawable/ic_launcher_*.xml`.
-- **Formatting / Import Ordering**: Standard Kotlin / Jetpack Compose style (4-space indentation in Kotlin sources; alphabetical/Android-standard imports). No enforced formatter config file is present (`⚠️ UNCLEAR — verify`).
-- **Commit / Branch Conventions**: `⚠️ UNCLEAR — verify` (no `.git` directory exists in the workspace).
+- **File & Package Naming:** Feature-grouped packages under `com.example.*` (`ai`, `cloud`, `data`, `diagnostics`, `domain`, `dsp`, `engine`, `export`, `extractor`, `firebase`, `naming`, `service`, `text`, `ui`, `util`, `widget`). PascalCase Kotlin files; large detail/app screens split into `*Section.kt`, `*Content.kt`, `*Modals.kt`.
+- **Variables, Enums & Composables:** `camelCase` properties/functions, `UPPER_SNAKE_CASE` constants/enum entries, `PascalCase` Composables and `data class`/`sealed interface` state models.
+- **Compose TestTags:** `snake_case` applied via `Modifier.testTag("...")` on primary buttons, inputs, tabs, chips, switches, and error banners (e.g., `choose_videos_button`, `tab_library`, `generate_ai_cover_button`).
+- **Resources (`res/`):** Descriptive `snake_case` IDs in `strings.xml`; `ic_*` for icons, `img_*` for static artwork drawables, `widget_*` for widget layouts/drawables.
+- **Accessibility & Touch Targets:** Minimum `48.dp` hit targets on interactive elements; non-null `contentDescription` on meaningful `Image`/`IconButton`.
+- **Theming Rule:** Read colors exclusively from `Studio.colors` (never hardcode UI hex colors directly inside screen composables).
+- **Secrets Rule:** Never hardcode API keys or secrets; route Firebase calls through `Firebase.ai` / `Firebase.firestore` / `Firebase.auth` + App Check.
+- **Git / Branch Conventions:** `⚠️ UNCLEAR — verify` (workspace contains no `.git` directory or `.github` workflows).
 
 ---
 
 ## 9. Known Issues, TODOs & Tech Debt
 
-### Explicit TODO / FIXME / HACK Comments Found
-- None found across `app/src` (`grep` for `TODO|FIXME|HACK|XXX` returned zero matches after cleaning `data_extraction_rules.xml`).
+### TODO / FIXME / HACK Scan
+- `grep -rnIE "TODO|FIXME|HACK|XXX"` across `app/`, `build.gradle.kts`, `settings.gradle.kts`, and `firestore.rules` returned **0 matches**.
 
 ### Known Bugs & Rough Edges
-1. **Real-Time Playback vs. Offline DSP Scope (`AudioEqualizer.kt` vs. `PcmDspProcessor.kt`)**: Live playback (`AudioEqualizerHelper`) applies 5-band EQ, Bass Boost, `vocalEnhancer` speech tilt, and real-time `DynamicsProcessing` soft compression on API 28+. Stereo `vocalRemover` (and `compressDynamics` on API 24–27) apply offline when rendering (Convert, Merge, or Bake FX)—subtitles in `EqualizerSheet.kt` and `AudioDetailScreen.kt` reflect this.
-2. **AI Continuous Duration Ceiling (`AudioAiPreparer.kt`)**: Multi-chunk AI preparation slices long recordings into 10-minute 16 kHz AAC segments capped at `MAX_CHUNKS = 18` (~3 hours continuous coverage per run).
-3. **Local HTTP LAN Transport (`LocalWifiServer.kt`)**: Uses port fallback (`8080..8090` then ephemeral), serving unencrypted HTTP on the local subnet (`LocalWifiServer`).
-4. **Widget Cold-Start Launches Foreground UI (`StudioWidgetProvider.kt`)**: While cold-start widget taps automatically resume or advance `last_played_track_id` via `EXTRA_WIDGET_ACTION`, starting playback when the process was killed launches `MainActivity` first rather than starting `AudioPlaybackService` completely headlessly without opening an Activity.
+1. **`reduceMotion` vs. `reduceTransparency` Conflation (`StudioApp.kt`):** Line 328 passes `reduceMotion = uiState.reduceTransparency` into `StudioTheme`. Even though `SettingsRepository` stores the key as `"reduce_motion"`, Settings only exposes a `"Reduce Transparency"` toggle, so users cannot enable reduced motion without disabling glass translucency (or vice versa).
+2. **`AudioRecord` & `Visualizer` Audio Session Limitations (`AudioEqualizer.kt`, `PlaybackSpectrumFeed.kt`):** Real-time `DynamicsProcessing` requires API 28+ (`Build.VERSION_CODES.P`), while `minSdk` is `24`; on API 24–27 devices, the compressor only applies offline during `"Render with Mastering & FX"`. Live FFT capture via `Visualizer` silently degrades to waveform-envelope simulation unless `RECORD_AUDIO` was already granted by opening the recorder.
+3. **Plaintext Local Wi-Fi Transfer (`LocalWifiServer.kt`):** Serves HTTP on port `8080–8090` over local Wi-Fi without TLS or PIN authentication while `WifiShareDialog` is open.
+4. **Release Minification Disabled (`app/build.gradle.kts`):** `release` buildType has `isMinifyEnabled = false`, inflating APK/AAB size.
+5. **Cloud Sync Scope:** Firestore syncs metadata, tags, transcripts, lyrics, playlists, and bookmarks only — extracted audio files and AI/picked cover images remain device-local and do not transfer across devices.
+6. **Runtime Hardware / Live Endpoint Behavior (`⚠️ UNCLEAR — verify`):** Actual MediaCodec encoder support across OEMs, Nano Banana image generation latency/Blaze quota behavior (`gemini-3-pro-image` / `gemini-nano-banana-2.1`), and Google Credential Manager account picker require execution on a physical Android device or Play-store-enabled emulator (no ADB/emulator access in build container).
+7. **Node.js Rules Test Packaging (`firestore.test.js`):** References `@firebase/rules-unit-testing`, but no root `package.json` is checked into the repository (`⚠️ UNCLEAR — verify` whether installed globally or absent).
 
-### Tech Debt & Maintenance Concerns
-- **Monolithic Files**: `ExtractionViewModel.kt` (~4,300 lines) concentrates batch queue management, MediaPlayer playback, DSP baking, recording, AI orchestration, Wi-Fi sharing, backup/restore, audiogram export, and playlist/bookmark CRUD in one class. `StudioApp.kt` (~1,470 lines), `ConvertScreen.kt` (~1,285 lines), and `LibraryScreen.kt` (~1,260 lines) remain oversized (`AudioDetailScreen.kt` was split into ~398 lines + 5 `Detail*Section.kt` composables).
-- **Destructive Legacy Migration (`AppDatabase.kt`)**: `fallbackToDestructiveMigrationFrom(dropAllTables = true, 1, 2)` wipes DB v1–v2 data (`3 -> 4 -> 5 -> 6 -> 7 -> 8` are verified via `RoomMigrationTest`).
-- **Engine & UI Test Gaps**: `AudioTaggerUnitTest.kt` (including MP4 `stco`/`co64`), `AudioTaggerAndWidgetTest.kt`, `AiChunkingAndStreamingZipTest.kt`, `RoomMigrationTest.kt`, `PhaseFiveDspAndLibraryAiTest.kt`, `AudioDetailAndDspEngineTest.kt`, `ErrorLogDiagnosticsTest.kt`, and `ExampleRobolectricTest.kt` cover binary tagging, multi-chunk AI merging, streaming ZIP output, Room migrations, EQ/AI library badges, `AudioDetailScreen` 4-tab UI + `PcmDspProcessor`, diagnostics, and UI/backup CUJs, while hardware `MediaCodec` conversion engines (`WavEngine`/`MuxedAudioEngine`/`AudioMergeEngine`) lack dedicated JVM/Robolectric tests (`ExampleInstrumentedTest.kt` remains a template stub).
-- **Stale Root Design Doc**: `Secure_Video_to_Audio_Studio_v2_Blueprint.md` describes an older 100%-offline architecture without Firebase Auth/Firestore/AI.
+### Performance & Code-Quality Tech Debt
+- **Oversized ViewModel & Screen Files:**
+  - `app/src/main/java/com/example/ui/ExtractionViewModel.kt` is **4,590 lines** (handles conversion orchestration, media playback, EQ, recording, AI jobs, Nano Banana cover art, Wi-Fi server, audiograms, backups, playlists, bookmarks, undo, and widget updates in one class).
+  - `app/src/main/java/com/example/ui/convert/ConvertScreen.kt` (**1,472 lines**), `app/src/main/java/com/example/ui/library/LibraryScreen.kt` (**1,443 lines**), and `app/src/main/java/com/example/ui/settings/SettingsScreen.kt` (**1,061 lines**) exceed the ~500-line modularity target.
+- **Audiogram Duration Cap & Single-Pass AI Limits:** `AudiogramVideoExporter` caps MP4 export at 3 minutes (`180_000L` ms); `AudioAiPreparer` caps chunked Gemini analysis at 18 × 10 min = 3 hours.
+- **Uncached Full-Resolution Bitmap Decode Risk in `ArtworkPaletteExtractor.kt`:** Uses `inSampleSize` downsampling (`<= 96px`), which is fast, though `ExtractionViewModel.refreshDynamicArtworkAccent` launches a coroutine on every track/theme change without debouncing rapid skips.
 
 ---
 
 ## 10. Open Areas for Improvement
 
 ### 🚀 New Feature Ideas
-1. **Encrypted / Binary Cloud Sync (Optional Firebase Storage or Delta Sync)**: Allow users who enable cloud sync to optionally back up `.vta` metadata + cover images or small voice recordings across devices, rather than metadata-only Firestore sync.
+1. **Batch AI Queueing & Background Progress Notification:** Queue multiple library tracks for overnight/sequential Gemini transcription & insights via `WorkManager` rather than `viewModelScope` in `ExtractionViewModel.kt`.
+2. **Cloud Media / Cover Backup Option:** Optionally sync generated Nano Banana covers or compressed audio previews via Cloud Storage (paired with updated `firestore.rules`) so synced tracks retain artwork across devices.
+3. **Interactive Parametric / 10-Band Visual EQ Curve:** Add a Canvas frequency-response curve editor inside `ui/components/EqualizerSheet.kt` alongside the 5 hardware bands and `DynamicsProcessing` threshold/ratio sliders.
+4. **Silence-Aware Auto-Podcast Mastering Preset:** Combine `SilenceDetector` + `VoiceoverDuckingEngine` + `LoudnessNormalizer` into a 1-tap "Clean Podcast" pipeline in `ConvertScreen.kt` / `LibraryScreen.kt`.
 
 ### ✨ Existing-Feature Enhancements
-2. **Real-Time AudioTrack Ring Buffer for Stereo Vocal Remover & Pre-API-28 Compressor**: Route live playback through an `AudioTrack` + `PcmDspProcessor` streaming ring buffer so mid-side `vocalRemover` and compressor preview identically across all API levels (24–36).
+5. **Independent `Reduce Transparency` and `Reduce Motion` Settings:** Split `Keys.REDUCE_MOTION` into distinct `reduce_motion` and `reduce_transparency` DataStore keys in `SettingsRepository.kt` and wire both cleanly in `StudioApp.kt` line 328.
+6. **PIN Protection & Auto-Expiry for `LocalWifiServer`:** Add an optional 4-digit session PIN query parameter and automatic idle timeout in `export/LocalWifiServer.kt` + `WifiShareDialog.kt`.
+7. **AI Cover Gallery History:** Store multiple generated Nano Banana cover variations in `files/covers/` per track so users can A/B compare or revert without re-spending image generation quota.
+8. **Configurable Audiogram Theme & Watermark/Caption Styling:** Let users choose gradient presets, bar density, and font size in `AudiogramExportSheet.kt` and `AudiogramVideoExporter.kt`.
 
 ### 🎨 UI Polish Opportunities
-3. **Modularize `ConvertScreen.kt`, `LibraryScreen.kt` & `StudioApp.kt`**: Split remaining >1,200-line screens into focused sub-composables (following the `Detail*Section.kt` pattern) to improve readability, previewability, and recomposition scope.
+9. **Modularize Oversized Screens & ViewModel:** Split `ExtractionViewModel.kt` (4,590 lines) into focused controllers/ViewModels (`ConversionController`, `PlaybackController`, `AiCoverAndTextController`, `BackupExportController`) and split `ConvertScreen.kt` / `LibraryScreen.kt` / `SettingsScreen.kt` into sub-composables under `ui/*/`.
+10. **Animated Playing Equalizer & Scroll-Aware Header Polish:** Add smooth collapsed mini-header shadow/blur separation in `LibraryScreen` and `AudioDetailScreen` `LazyColumn`s when scrolled.
 
 ### 🧭 UX Flow Improvements
-4. **Zero-UI Headless Widget Playback Service**: Extract `MediaPlayer` + `PlaybackBridge` ownership into `AudioPlaybackService` reading `SettingsRepository.lastPlayedTrackId` so home-widget Play/Next works headlessly without launching `MainActivity` when killed.
+11. **Persistent Bottom Playback Bar on Tablet Detail Views:** Surface quick queue/sleep-timer/EQ toggles cleanly in `StudioApp.kt` two-pane `LIBRARY_WIDE` mode without duplicating controls.
+12. **In-App Playback Speed & A–B Loop Presets Persistence:** Save per-track or global speed/pitch and A–B loop regions in Room (`AudioEntity` / `BookmarkEntity`) rather than losing them when switching tracks.
+
+### 🐛 Likely Bug Fixes
+13. **Debouncing Dynamic Artwork Palette Extraction:** Cancel/debounce rapid consecutive calls to `ArtworkPaletteExtractor.extractAccent` in `ExtractionViewModel.kt` during fast next/previous track skipping.
+14. **Pre-Validation of `default_web_client_id` & Firebase App Check Status UI:** Surface clear setup diagnostics inside `CloudSyncCard.kt` and `DetailTextAiSection.kt` when App Check token or Blaze plan quota fails, rather than generic failures.
 
 ### ⚡ Performance / Code-Quality Wins
-5. **Decompose `ExtractionViewModel.kt`**: Extract focused coordinators/use-cases (`PlaybackCoordinator`, `AiWorkflowController`, `ConversionQueueManager`, `LibraryExportCoordinator`) injected into `ExtractionViewModel` to eliminate state-sprawl and ease unit testing.
-6. **Expand MediaCodec Engine Tests**: Add Robolectric/shadow-MediaCodec coverage for `WavEngine`, `MuxedAudioEngine`, `AudioMergeEngine`, and `VoiceoverDuckingEngine` edge cases.
+15. **Enable R8 Code Shrinking & Resource Optimization for Release:** Flip `isMinifyEnabled = true` and `isShrinkResources = true` in `app/build.gradle.kts` (adding Keep rules for Room, Firebase models `@Keep`, and `AudiogramVideoExporter` reflection if any), reducing APK/AAB size.
+16. **Extract `AudioRepository` Queries for Filtered Library Counts:** Move heavy in-memory list scans in `LibraryScreen.kt` (`filterCounts`, `DuplicateDetector`) onto a `Dispatchers.Default` / `derivedStateOf` pipeline in `ExtractionViewModel` so large libraries (1,000+ tracks) never stutter UI frames.
 
 ---
 
 ## 11. Quick-Reference Cheat Sheet
 
-| If you want to change… | Look at… |
-|---|---|
-| App name, package ID, SDK versions, dependencies | `app/build.gradle.kts`, `gradle/libs.versions.toml`, `app/src/main/res/values/strings.xml`, `metadata.json` |
-| Manifest permissions, Share intents, Services, Widget | `app/src/main/AndroidManifest.xml` |
-| Theme colors, accent palettes, OLED dark mode | `app/src/main/java/com/example/ui/theme/Color.kt`, `Theme.kt`, `Glass.kt`, `ArtworkPaletteExtractor.kt` |
-| Typography & bundled fonts | `app/src/main/java/com/example/ui/theme/Type.kt`, `app/src/main/res/font/` |
-| Top-level tabs, adaptive tablet split, mini-player, dialogs | `app/src/main/java/com/example/ui/StudioApp.kt` |
-| Core UI state & action orchestration | `app/src/main/java/com/example/ui/ExtractionViewModel.kt` (`StudioUiState`) |
-| Import / conversion queue screen & option sheets | `app/src/main/java/com/example/ui/convert/` (`ConvertScreen.kt`, `OptionsSheet.kt`, `ItemSheet.kt`, `ReviewSheet.kt`) |
-| Audio conversion routing & codec engines | `app/src/main/java/com/example/engine/` (`EngineRouter.kt`, `CapabilityProber.kt`, `StreamCopyEngine.kt`, `WavEngine.kt`, `MuxedAudioEngine.kt`) |
-| PCM effects, loudness, silence detection, recorder, EQ | `app/src/main/java/com/example/dsp/` (`PcmDspProcessor.kt`, `LoudnessNormalizer.kt`, `SilenceDetector.kt`, `AudioEqualizer.kt`, `AudioRecorderController.kt`, `VoiceoverDuckingEngine.kt`) |
-| Audio merging & voiceover ducking UI | `app/src/main/java/com/example/ui/convert/MergeSheet.kt`, `VoiceoverDuckSheet.kt`, `engine/AudioMergeEngine.kt` |
-| Library search, filters, batch actions, playlists | `app/src/main/java/com/example/ui/library/LibraryScreen.kt`, `PlaylistSheets.kt` |
-| Track player, chapters, tags, lyrics, bake FX | `app/src/main/java/com/example/ui/library/AudioDetailScreen.kt`, `DetailPlayerSection.kt`, `DetailBookmarksSection.kt`, `DetailTrimChaptersSection.kt`, `DetailTextAiSection.kt`, `DetailInfoExportSection.kt`, `ui/components/WaveformScrubber.kt`, `KaraokeLyricsView.kt` |
-| Gemini AI transcription, LRC lyrics, smart tags/chapters | `app/src/main/java/com/example/ai/AiAudioAssistant.kt`, `AudioAiPreparer.kt`, `firebase/AppCheckInit.kt` |
-| Audiogram MP4 export | `app/src/main/java/com/example/export/AudiogramVideoExporter.kt`, `ui/library/AudiogramExportSheet.kt` |
-| ID3/MP4/WAV/FLAC/OGG file tagging & cover artwork | `app/src/main/java/com/example/export/AudioTagger.kt`, `data/CoverArtManager.kt` |
-| Wi-Fi HTTP share, QR code, ZIP export, `.vta` backup | `app/src/main/java/com/example/export/LocalWifiServer.kt`, `util/QrCodeEncoder.kt`, `export/ZipPackager.kt`, `export/StudioBackupManager.kt` |
-| Local Room schema & queries | `app/src/main/java/com/example/data/Entities.kt`, `AppDatabase.kt`, `AudioRecordDao.kt`, `ErrorLogDao.kt`, `AudioRepository.kt` |
-| Preferences & workflow settings | `app/src/main/java/com/example/data/SettingsRepository.kt`, `ui/settings/SettingsScreen.kt` |
-| Offline Error Log, crash capture & export | `app/src/main/java/com/example/diagnostics/`, `StudioApplication.kt`, `ui/settings/DiagnosticsCard.kt`, `ErrorLogSheet.kt`, `ErrorLogDetailSheet.kt` |
-| Google Sign-In & Firestore cloud sync | `app/src/main/java/com/example/cloud/` (`GoogleAuthHelper.kt`, `CloudModels.kt`, `CloudSyncRepository.kt`, `CloudSyncViewModel.kt`), `firestore.rules` |
-| Foreground services & home-screen widget | `app/src/main/java/com/example/service/`, `widget/StudioWidgetProvider.kt`, `res/layout/widget_studio_player.xml` |
-| Filename naming tokens & sanitization | `app/src/main/java/com/example/naming/NamingEngine.kt`, `Sanitizer.kt` |
+| If you want to change... | Look at... |
+| :--- | :--- |
+| App display name & widget strings | `app/src/main/res/values/strings.xml`, `settings.gradle.kts`, `metadata.json` |
+| App icon & custom static illustrations | `app/src/main/res/drawable/ic_launcher_*`, `app/src/main/res/drawable/img_*.jpg`, `app/src/main/res/mipmap-*/` |
+| Theme colors, OLED black, glass tint, accent palettes | `app/src/main/java/com/example/ui/theme/Color.kt`, `Theme.kt`, `Glass.kt` |
+| Bundled fonts & text styles (`Space Grotesk`, `Plus Jakarta Sans`, `JetBrains Mono`) | `app/src/main/java/com/example/ui/theme/Type.kt`, `app/src/main/res/font/*.ttf` |
+| Adaptive breakpoints, bottom pill bar, nav rail, mini-player | `app/src/main/java/com/example/ui/StudioApp.kt`, `ui/StudioAppContent.kt`, `ui/components/FloatingTabBar.kt` |
+| Queue onboarding, quick formats, conversion actions | `app/src/main/java/com/example/ui/convert/ConvertScreen.kt`, `OptionsSheet.kt`, `ItemSheet.kt`, `ReviewSheet.kt` |
+| Library filters, search, sorting, playlists, multi-select | `app/src/main/java/com/example/ui/library/LibraryScreen.kt`, `ui/library/PlaylistSheets.kt` |
+| Track player, waveform scrubber, A–B loop, chapters, bookmarks | `app/src/main/java/com/example/ui/library/DetailPlayerSection.kt`, `DetailTrimChaptersSection.kt`, `DetailBookmarksSection.kt`, `ui/components/WaveformScrubber.kt` |
+| Gemini transcription, LRC lyrics, insights & Nano Banana cover studio | `app/src/main/java/com/example/ai/AiAudioAssistant.kt`, `AudioAiPreparer.kt`, `DetailTextAiSection.kt`, `DetailInfoExportSection.kt` |
+| Audio extraction engines & device codec probing | `app/src/main/java/com/example/engine/EngineRouter.kt`, `CapabilityProber.kt`, `StreamCopyEngine.kt`, `WavEngine.kt`, `MuxedAudioEngine.kt`, `AudioMergeEngine.kt` |
+| Real-time EQ, DynamicsProcessing, PCM DSP, voice recorder, ducking | `app/src/main/java/com/example/dsp/AudioEqualizer.kt`, `PcmDspProcessor.kt`, `PlaybackSpectrumFeed.kt`, `AudioRecorderController.kt`, `VoiceoverDuckingEngine.kt` |
+| Native container metadata tagging (MP3/M4A/FLAC/OGG/WAV) | `app/src/main/java/com/example/export/AudioTagger.kt` |
+| Audiogram MP4 export, Wi-Fi HTTP share, ZIP backup/restore | `app/src/main/java/com/example/export/AudiogramVideoExporter.kt`, `LocalWifiServer.kt`, `ZipPackager.kt`, `StudioBackupManager.kt` |
+| Room database entities, DAOs, and migrations (currently v8) | `app/src/main/java/com/example/data/Entities.kt`, `AudioRecordDao.kt`, `ErrorLogDao.kt`, `AppDatabase.kt` |
+| DataStore preferences & workflow modes | `app/src/main/java/com/example/data/SettingsRepository.kt` |
+| Filename templates & sanitization tokens | `app/src/main/java/com/example/naming/NamingEngine.kt`, `Sanitizer.kt` |
+| Google Sign-In, Firestore Cloud Sync & security rules | `app/src/main/java/com/example/cloud/*`, `ui/settings/CloudSyncCard.kt`, `firestore.rules`, `firebase-blueprint.json` |
+| Crash capture, non-fatal diagnostics, redaction & logs UI | `app/src/main/java/com/example/diagnostics/*`, `ui/settings/DiagnosticsCard.kt`, `ErrorLogSheet.kt` |
+| Background services & home-screen widget | `app/src/main/java/com/example/service/AudioPlaybackService.kt`, `AudioExtractionService.kt`, `widget/StudioWidgetProvider.kt` |
+| Dependencies, SDK versions & Gradle configuration | `gradle/libs.versions.toml`, `app/build.gradle.kts`, `AndroidManifest.xml` |
+| Unit & Compose Robolectric tests (75 tests) | `app/src/test/java/com/example/*.kt`, `firestore.test.js` |
 
 ---
 
 ## How to Use This Document
 
-Read sections **1–6** for full product, stack, architecture, UI, and data context, then jump to **Section 10** (and **Section 9** for known tech debt) to pick an improvement area, referencing **Section 11** to locate the exact files to edit and **Section 7** to build and test your changes.
+Read sections 1–6 for context, then jump to section 10 to pick an improvement area.

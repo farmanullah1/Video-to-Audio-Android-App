@@ -1,10 +1,12 @@
 package com.example.ui.convert
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -28,6 +30,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.CallMerge
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
@@ -62,7 +65,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -70,6 +77,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.data.AudioRepository
 import com.example.domain.ConversionEstimator
 import com.example.domain.MediaProbe
@@ -124,12 +132,15 @@ fun ConvertScreen(
 ) {
     if (probes.isEmpty()) {
         EmptyConvertState(
+            selectedFormat = globalOptions.format,
             isProbing = isProbing,
             isLoadingSample = isLoadingSample,
             errorBanner = errorBanner,
             bottomClearance = bottomClearance,
             onboardingDismissed = onboardingDismissed,
             onDismissOnboarding = onDismissOnboarding,
+            onQuickFormatSelect = onQuickFormatSelect,
+            onOpenOptions = onOpenOptions,
             onPickVideos = onPickVideos,
             onBrowseFiles = onBrowseFiles,
             onLoadSampleVideo = onLoadSampleVideo,
@@ -174,12 +185,15 @@ fun ConvertScreen(
 
 @Composable
 private fun EmptyConvertState(
+    selectedFormat: OutputFormat,
     isProbing: Boolean,
     isLoadingSample: Boolean,
     errorBanner: ErrorBannerState?,
     bottomClearance: Dp,
     onboardingDismissed: Boolean,
     onDismissOnboarding: () -> Unit,
+    onQuickFormatSelect: (OutputFormat) -> Unit,
+    onOpenOptions: () -> Unit,
     onPickVideos: () -> Unit,
     onBrowseFiles: () -> Unit,
     onLoadSampleVideo: () -> Unit,
@@ -190,40 +204,48 @@ private fun EmptyConvertState(
 ) {
     val c = Studio.colors
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = Studio.screenPadding)
-            .padding(bottom = bottomClearance + 16.dp),
-        verticalArrangement = Arrangement.SpaceBetween
-    ) {
-        StudioScreenHeader(
-            title = "Studio",
-            subtitle = "On-device video to audio extraction",
-            actions = {
-                IconButton(
-                    onClick = onOpenRecorder,
-                    modifier = Modifier
-                        .size(48.dp)
-                        .testTag("header_record_audio_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Mic,
-                        contentDescription = "Record Audio",
-                        tint = c.accent
-                    )
-                }
-            }
-        )
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val compactHeight = maxHeight < 560.dp
 
         Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = Studio.screenPadding)
+                .padding(bottom = bottomClearance + 20.dp),
+            verticalArrangement = Arrangement.spacedBy(if (compactHeight) 12.dp else 16.dp)
         ) {
+            StudioScreenHeader(
+                title = "Studio",
+                subtitle = "On-device video to audio extraction",
+                actions = {
+                    IconButton(
+                        onClick = onOpenOptions,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("header_conversion_options_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Tune,
+                            contentDescription = "Default Conversion Options",
+                            tint = c.labelSecondary
+                        )
+                    }
+                    IconButton(
+                        onClick = onOpenRecorder,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("header_record_audio_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Mic,
+                            contentDescription = "Record Audio",
+                            tint = c.accent
+                        )
+                    }
+                }
+            )
+
             if (errorBanner != null) {
                 StudioErrorBanner(
                     title = errorBanner.title,
@@ -233,126 +255,157 @@ private fun EmptyConvertState(
                 )
             }
 
-            Box(
-                modifier = Modifier
-                    .size(102.dp)
-                    .glass(CircleShape, accentTint = c.accent, elevated = true)
-                    .background(
-                        Brush.radialGradient(
-                            colors = listOf(
-                                c.accent.copy(alpha = if (c.isDark) 0.28f else 0.16f),
-                                Color.Transparent
-                            )
-                        )
-                    ),
-                contentAlignment = Alignment.Center
+            // Hero Glass Showcase with custom studio wave artwork
+            GroupedCard(
+                accentTint = c.accent,
+                elevated = true
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(72.dp)
-                        .clip(CircleShape)
-                        .background(c.accentSoft)
-                        .border(0.85.dp, c.accent.copy(alpha = 0.35f), CircleShape),
-                    contentAlignment = Alignment.Center
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    if (isProbing || isLoadingSample) {
-                        CircularProgressIndicator(
-                            color = c.accent,
-                            strokeWidth = 2.5.dp,
-                            modifier = Modifier.size(30.dp)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(if (compactHeight) 108.dp else 148.dp)
+                    ) {
+                        Image(
+                            painter = painterResource(id = R.drawable.img_hero_studio_wave),
+                            contentDescription = "Studio audio extraction wave showcase",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
                         )
-                    } else {
-                        Icon(
-                            imageVector = Icons.Default.GraphicEq,
-                            contentDescription = null,
-                            tint = c.accent,
-                            modifier = Modifier.size(36.dp)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(
+                                    Brush.verticalGradient(
+                                        colors = listOf(
+                                            Color.Transparent,
+                                            c.surfaceElevated.copy(alpha = if (c.isDark) 0.85f else 0.72f)
+                                        )
+                                    )
+                                )
                         )
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .padding(horizontal = 16.dp, vertical = 12.dp)
+                                .clip(Studio.pill)
+                                .background(c.accent.copy(alpha = 0.92f))
+                                .padding(horizontal = 10.dp, vertical = 4.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                if (isProbing || isLoadingSample) {
+                                    CircularProgressIndicator(
+                                        color = Color.White,
+                                        strokeWidth = 2.dp,
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Default.GraphicEq,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                }
+                                Text(
+                                    text = when {
+                                        isLoadingSample -> "CREATING SAMPLE..."
+                                        isProbing -> "ANALYZING MEDIA..."
+                                        else -> "LOSSLESS STUDIO ENGINE"
+                                    },
+                                    style = StudioType.sectionLabel,
+                                    color = Color.White
+                                )
+                            }
+                        }
+                    }
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = "Extract Studio Audio",
+                                style = StudioType.title,
+                                color = c.label
+                            )
+                            Text(
+                                text = "Pick videos or audio files from your gallery or documents to extract, trim, enhance, and merge offline.",
+                                style = StudioType.subhead,
+                                color = c.labelSecondary
+                            )
+                        }
+
+                        PrimaryButton(
+                            text = if (isProbing) "Analyzing Media..." else "Choose Videos",
+                            icon = Icons.Default.VideoFile,
+                            enabled = !isProbing && !isLoadingSample,
+                            onClick = onPickVideos,
+                            modifier = Modifier.testTag("choose_videos_button")
+                        )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            SecondaryButton(
+                                text = "Audio & Video",
+                                icon = Icons.Default.FolderOpen,
+                                enabled = !isProbing && !isLoadingSample,
+                                onClick = onBrowseFiles,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("browse_documents_button")
+                            )
+
+                            SecondaryButton(
+                                text = if (isLoadingSample) "Creating..." else "Sample Clip",
+                                icon = Icons.Default.PlayCircleOutline,
+                                enabled = !isProbing && !isLoadingSample,
+                                onClick = onLoadSampleVideo,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("load_sample_button")
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            SecondaryButton(
+                                text = "Record Voice",
+                                icon = Icons.Default.Mic,
+                                enabled = !isProbing && !isLoadingSample,
+                                onClick = onOpenRecorder,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("record_audio_button")
+                            )
+
+                            SecondaryButton(
+                                text = "Voiceover Duck",
+                                icon = Icons.Default.GraphicEq,
+                                enabled = !isProbing && !isLoadingSample,
+                                onClick = onOpenVoiceoverDuck,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("voiceover_duck_button")
+                            )
+                        }
                     }
                 }
             }
 
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Text(
-                    text = "Extract Studio Audio",
-                    style = StudioType.title,
-                    color = c.label,
-                    textAlign = TextAlign.Center
-                )
-                Text(
-                    text = "Pick videos or audio files from your gallery or documents to extract, trim, enhance, and merge offline.",
-                    style = StudioType.subhead,
-                    color = c.labelSecondary,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.padding(horizontal = 8.dp)
-                )
-            }
-
-            Spacer(modifier = Modifier.height(4.dp))
-
-            PrimaryButton(
-                text = if (isProbing) "Analyzing Media..." else "Choose Videos",
-                icon = Icons.Default.VideoFile,
-                enabled = !isProbing && !isLoadingSample,
-                onClick = onPickVideos,
-                modifier = Modifier.testTag("choose_videos_button")
-            )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                SecondaryButton(
-                    text = "Audio & Video",
-                    icon = Icons.Default.FolderOpen,
-                    enabled = !isProbing && !isLoadingSample,
-                    onClick = onBrowseFiles,
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("browse_documents_button")
-                )
-
-                SecondaryButton(
-                    text = if (isLoadingSample) "Creating..." else "Sample Clip",
-                    icon = Icons.Default.PlayCircleOutline,
-                    enabled = !isProbing && !isLoadingSample,
-                    onClick = onLoadSampleVideo,
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("load_sample_button")
-                )
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                SecondaryButton(
-                    text = "Record Voice",
-                    icon = Icons.Default.Mic,
-                    enabled = !isProbing && !isLoadingSample,
-                    onClick = onOpenRecorder,
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("record_audio_button")
-                )
-
-                SecondaryButton(
-                    text = "Voiceover Duck",
-                    icon = Icons.Default.GraphicEq,
-                    enabled = !isProbing && !isLoadingSample,
-                    onClick = onOpenVoiceoverDuck,
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("voiceover_duck_button")
-                )
-            }
-        }
-
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (!onboardingDismissed) {
                 GroupedCard(modifier = Modifier.testTag("studio_onboarding_card")) {
                     Column(
@@ -366,11 +419,22 @@ private fun EmptyConvertState(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = "STUDIO QUICK START",
-                                style = StudioType.sectionLabel,
-                                color = c.accent
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = c.accent,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Text(
+                                    text = "STUDIO QUICK START",
+                                    style = StudioType.sectionLabel,
+                                    color = c.accent
+                                )
+                            }
                             IconButton(
                                 onClick = onDismissOnboarding,
                                 modifier = Modifier
@@ -385,36 +449,116 @@ private fun EmptyConvertState(
                                 )
                             }
                         }
-                        Text(
-                            text = "1. Extract lossless audio from videos or record live voice memos.\n2. Duck background music under voiceovers, or export MP4 audiograms.\n3. Use Gemini AI in Library detail view for transcripts, tags & chapters.",
-                            style = StudioType.footnote,
-                            color = c.labelSecondary
+
+                        QuickStartActionRow(
+                            stepNumber = "1",
+                            title = "Try instant conversion with a sample clip",
+                            enabled = !isProbing && !isLoadingSample,
+                            onClick = onLoadSampleVideo
+                        )
+                        QuickStartActionRow(
+                            stepNumber = "2",
+                            title = "Duck background music under live voiceovers",
+                            enabled = !isProbing && !isLoadingSample,
+                            onClick = onOpenVoiceoverDuck
+                        )
+                        QuickStartActionRow(
+                            stepNumber = "3",
+                            title = "Capture a live voice memo directly to Library",
+                            enabled = !isProbing && !isLoadingSample,
+                            onClick = onOpenRecorder
                         )
                     }
                 }
             }
 
-            // Minimalist format capabilities strip
+            // Interactive Pre-Queue Format Selector
             GroupedCard {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text(
-                        text = "SUPPORTED OUTPUTS",
-                        style = StudioType.sectionLabel,
-                        color = c.labelSecondary
-                    )
-                    Text(
-                        text = "MP3 • M4A (AAC) • WAV (16-bit PCM) • Original Stream Copy • FLAC • OGG",
-                        style = StudioType.footnote,
-                        color = c.label
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "DEFAULT OUTPUT FORMAT",
+                            style = StudioType.sectionLabel,
+                            color = c.labelSecondary
+                        )
+                        Text(
+                            text = selectedFormat.label,
+                            style = StudioType.caption,
+                            fontWeight = FontWeight.SemiBold,
+                            color = c.accent
+                        )
+                    }
+                    QuickFormatSelector(
+                        selectedFormat = selectedFormat,
+                        isConverting = false,
+                        showHeader = false,
+                        onQuickFormatSelect = onQuickFormatSelect
                     )
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun QuickStartActionRow(
+    stepNumber: String,
+    title: String,
+    enabled: Boolean,
+    onClick: () -> Unit
+) {
+    val c = Studio.colors
+    val haptic = LocalHapticFeedback.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(c.surface.copy(alpha = if (c.isDark) 0.55f else 0.72f))
+            .clickable(enabled = enabled) {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onClick()
+            }
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(24.dp)
+                .clip(CircleShape)
+                .background(c.accentSoft),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = stepNumber,
+                style = StudioType.mono,
+                fontWeight = FontWeight.Bold,
+                color = c.accent
+            )
+        }
+        Text(
+            text = title,
+            style = StudioType.footnote,
+            color = c.label,
+            modifier = Modifier.weight(1f),
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = "›",
+            style = StudioType.headline,
+            color = c.accent
+        )
     }
 }
 
@@ -851,15 +995,18 @@ private fun QueueConvertContent(
 private fun QuickFormatSelector(
     selectedFormat: OutputFormat,
     isConverting: Boolean,
+    showHeader: Boolean = true,
     onQuickFormatSelect: (OutputFormat) -> Unit
 ) {
     val c = Studio.colors
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(
-            text = "QUICK FORMAT",
-            style = StudioType.sectionLabel,
-            color = c.labelSecondary
-        )
+        if (showHeader) {
+            Text(
+                text = "QUICK FORMAT",
+                style = StudioType.sectionLabel,
+                color = c.labelSecondary
+            )
+        }
         LazyRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -1038,6 +1185,7 @@ private fun SwipeableQueueProbeCard(
     onRemoveProbe: () -> Unit
 ) {
     val c = Studio.colors
+    val haptic = LocalHapticFeedback.current
     if (isConverting) {
         QueueProbeCard(
             probe = probe,
@@ -1056,6 +1204,7 @@ private fun SwipeableQueueProbeCard(
     )
     LaunchedEffect(dismissState.currentValue) {
         if (dismissState.currentValue == SwipeToDismissBoxValue.EndToStart) {
+            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
             currentOnRemove()
         }
     }

@@ -16,6 +16,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.ai.AiAudioAssistant
 import com.example.ai.AiStreamEvent
 import com.example.ai.AiTrackInsights
+import com.example.ai.CoverArtStyle
 import com.example.data.AppDatabase
 import com.example.data.AudioEntity
 import com.example.data.AudioRepository
@@ -235,6 +236,8 @@ data class StudioUiState(
     val aiStatusMessage: String? = null,
     val aiErrorMessage: String? = null,
     val aiInsightsByTrack: Map<Long, AiTrackInsights> = emptyMap(),
+    val aiCoverBusyTrackId: Long? = null,
+    val aiCoverErrorMessage: String? = null,
     val showVoiceoverDuckSheet: Boolean = false,
     val duckingProgress: Float? = null,
     val duckingStage: String? = null,
@@ -305,6 +308,7 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
     private var sleepTimerJob: Job? = null
     private var conversionJob: Job? = null
     private var aiJob: Job? = null
+    private var aiCoverJob: Job? = null
     private var dynamicTintJob: Job? = null
     private var audiogramJob: Job? = null
     private var hasUserEditedGlobalOptions = false
@@ -583,7 +587,7 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
         } else {
             ErrorLogManager.setCurrentScreen("Library")
         }
-        _uiState.update { it.copy(selectedDetailRecord = record, aiErrorMessage = null) }
+        _uiState.update { it.copy(selectedDetailRecord = record, aiErrorMessage = null, aiCoverErrorMessage = null) }
         observeBookmarksFor(record?.id)
         refreshDynamicArtworkAccent()
     }
@@ -2306,6 +2310,55 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
         syncPlaybackNotification()
     }
 
+    fun playNext(record: AudioEntity) {
+        val current = _uiState.value.currentlyPlayingRecord
+        if (current == null) {
+            startPlayRecord(record)
+            return
+        }
+        if (current.id == record.id) {
+            showToast("\"${record.title}\" is already playing.")
+            return
+        }
+        _uiState.update { state ->
+            val currentQueue = state.playbackQueueIds.ifEmpty {
+                libraryRecords.value.map { it.id }
+            }.toMutableList()
+            currentQueue.removeAll { it == record.id }
+            val activeIdx = currentQueue.indexOf(current.id)
+            val insertIdx = if (activeIdx >= 0) activeIdx + 1 else 0
+            currentQueue.add(insertIdx.coerceIn(0, currentQueue.size), record.id)
+            val nextBase = state.baseQueueIds.ifEmpty { currentQueue }.toMutableList().apply {
+                if (record.id !in this) add(record.id)
+            }
+            state.copy(playbackQueueIds = currentQueue, baseQueueIds = nextBase)
+        }
+        syncPlaybackNotification()
+        showToast("Playing next: ${record.title}")
+    }
+
+    fun addToPlaybackQueue(record: AudioEntity) {
+        val current = _uiState.value.currentlyPlayingRecord
+        if (current == null) {
+            startPlayRecord(record)
+            return
+        }
+        _uiState.update { state ->
+            val currentQueue = state.playbackQueueIds.ifEmpty {
+                libraryRecords.value.map { it.id }
+            }.toMutableList()
+            if (record.id !in currentQueue) {
+                currentQueue.add(record.id)
+            }
+            val nextBase = state.baseQueueIds.ifEmpty { currentQueue }.toMutableList().apply {
+                if (record.id !in this) add(record.id)
+            }
+            state.copy(playbackQueueIds = currentQueue, baseQueueIds = nextBase)
+        }
+        syncPlaybackNotification()
+        showToast("Added to queue: ${record.title}")
+    }
+
     fun toggleShuffle() {
         var nextEnabled = false
         _uiState.update { state ->
@@ -3218,42 +3271,57 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
                 null
             }
 
-            if (record.albumArtUri != null && record.albumArtUri != newArtUri) {
-                CoverArtManager.deleteCoverIfInternal(getApplication(), record.albumArtUri)
-            }
-
-            val audioFile = File(record.filePath)
-            withContext(Dispatchers.IO) {
-                val coverBytes = readCoverBytes(newArtUri)
-                AudioTagger.writeTags(
-                    file = audioFile,
-                    formatExt = record.format,
-                    title = record.title,
-                    artist = record.artist,
-                    album = record.album,
-                    genre = record.genre,
-                    year = record.year,
-                    coverBytes = coverBytes
-                )
-            }
-            val updated = record.copy(
-                albumArtUri = newArtUri,
-                fileSizeBytes = if (audioFile.exists()) audioFile.length() else record.fileSizeBytes
+            applyPersistedCoverArt(
+                record = record,
+                newArtUri = newArtUri,
+                toastMessage = if (newArtUri != null) "Cover artwork updated." else "Cover artwork reset."
             )
-            audioRepository.updateRecord(updated)
-            _uiState.update { state ->
-                state.copy(
-                    selectedDetailRecord = if (state.selectedDetailRecord?.id == recordId) updated else state.selectedDetailRecord,
-                    currentlyPlayingRecord = if (state.currentlyPlayingRecord?.id == recordId) updated else state.currentlyPlayingRecord,
-                    toastMessage = if (newArtUri != null) "Cover artwork updated." else "Cover artwork reset.",
-                    toastCanUndo = false,
-                    toastId = nextToastId++
-                )
-            }
-            if (_uiState.value.currentlyPlayingRecord?.id == recordId) {
-                syncPlaybackNotification()
-            }
         }
+    }
+
+    private suspend fun applyPersistedCoverArt(
+        record: AudioEntity,
+        newArtUri: String?,
+        toastMessage: String
+    ) {
+        if (record.albumArtUri != null && record.albumArtUri != newArtUri) {
+            CoverArtManager.deleteCoverIfInternal(getApplication(), record.albumArtUri)
+        }
+
+        val audioFile = File(record.filePath)
+        withContext(Dispatchers.IO) {
+            val coverBytes = readCoverBytes(newArtUri)
+            AudioTagger.writeTags(
+                file = audioFile,
+                formatExt = record.format,
+                title = record.title,
+                artist = record.artist,
+                album = record.album,
+                genre = record.genre,
+                year = record.year,
+                coverBytes = coverBytes
+            )
+        }
+        val updated = record.copy(
+            albumArtUri = newArtUri,
+            fileSizeBytes = if (audioFile.exists()) audioFile.length() else record.fileSizeBytes
+        )
+        audioRepository.updateRecord(updated)
+        _uiState.update { state ->
+            state.copy(
+                aiCoverBusyTrackId = null,
+                aiCoverErrorMessage = null,
+                selectedDetailRecord = if (state.selectedDetailRecord?.id == record.id) updated else state.selectedDetailRecord,
+                currentlyPlayingRecord = if (state.currentlyPlayingRecord?.id == record.id) updated else state.currentlyPlayingRecord,
+                toastMessage = toastMessage,
+                toastCanUndo = false,
+                toastId = nextToastId++
+            )
+        }
+        if (_uiState.value.currentlyPlayingRecord?.id == record.id) {
+            syncPlaybackNotification()
+        }
+        refreshDynamicArtworkAccent()
     }
 
     // Manual Split Markers, Batch Chapter Splitting & Offline Speech Cues
@@ -3990,6 +4058,91 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
                 aiStatusMessage = null
             )
         }
+    }
+
+    fun generateAiCoverArt(
+        record: AudioEntity,
+        style: CoverArtStyle,
+        customPrompt: String,
+        useProModel: Boolean = true,
+        remixExistingCover: Boolean = false
+    ) {
+        if (_uiState.value.aiCoverBusyTrackId != null) return
+        aiCoverJob?.cancel()
+        aiCoverJob = viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    aiCoverBusyTrackId = record.id,
+                    aiCoverErrorMessage = null
+                )
+            }
+            val remixBitmap = if (remixExistingCover && !record.albumArtUri.isNullOrBlank()) {
+                withContext(Dispatchers.IO) {
+                    CoverArtManager.loadBitmapForSession(getApplication(), record.albumArtUri, 768)
+                }
+            } else null
+
+            if (remixExistingCover && remixBitmap == null) {
+                _uiState.update {
+                    it.copy(
+                        aiCoverBusyTrackId = null,
+                        aiCoverErrorMessage = "Unable to load the current cover image for remixing."
+                    )
+                }
+                return@launch
+            }
+
+            val result = aiAssistant.generateAlbumCoverArt(
+                context = getApplication(),
+                record = record,
+                style = style,
+                customPrompt = customPrompt,
+                useProModel = useProModel,
+                remixSourceBitmap = remixBitmap
+            )
+            result.onSuccess { generatedBitmap ->
+                val latestRecord = db.audioRecordDao().getRecordById(record.id) ?: record
+                val persistedUri = CoverArtManager.persistGeneratedCover(
+                    context = getApplication(),
+                    bitmap = generatedBitmap,
+                    recordId = record.id
+                )
+                if (!generatedBitmap.isRecycled) {
+                    generatedBitmap.recycle()
+                }
+                if (persistedUri == null) {
+                    _uiState.update {
+                        it.copy(
+                            aiCoverBusyTrackId = null,
+                            aiCoverErrorMessage = "Generated artwork could not be saved to device storage."
+                        )
+                    }
+                    return@onSuccess
+                }
+                applyPersistedCoverArt(
+                    record = latestRecord,
+                    newArtUri = persistedUri,
+                    toastMessage = if (remixExistingCover) "Remixed cover art applied." else "Nano Banana cover art applied."
+                )
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        aiCoverBusyTrackId = null,
+                        aiCoverErrorMessage = err.localizedMessage ?: "AI cover generation failed."
+                    )
+                }
+            }
+        }
+    }
+
+    fun cancelAiCoverJob() {
+        aiCoverJob?.cancel()
+        aiCoverJob = null
+        _uiState.update { it.copy(aiCoverBusyTrackId = null) }
+    }
+
+    fun clearAiCoverError() {
+        _uiState.update { it.copy(aiCoverErrorMessage = null) }
     }
 
     // ==================== Voiceover Auto-Ducking Mixer ====================

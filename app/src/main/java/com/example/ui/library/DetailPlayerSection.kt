@@ -3,6 +3,7 @@ package com.example.ui.library
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -72,6 +73,7 @@ import com.example.ui.components.AlbumCoverArt
 import com.example.ui.components.GroupedCard
 import com.example.ui.components.SpectrumVisualizer
 import com.example.ui.components.WaveformScrubber
+import com.example.ui.theme.LocalReduceMotion
 import com.example.ui.theme.Studio
 import com.example.ui.theme.StudioType
 import com.example.ui.theme.glass
@@ -112,9 +114,11 @@ internal fun DetailPlayerSection(
     spectrumBands: List<Float>,
     bookmarks: List<BookmarkEntity>,
     onAddBookmark: (String) -> Unit,
-    onDeleteBookmark: (Long) -> Unit
+    onDeleteBookmark: (Long) -> Unit,
+    hasActiveFx: Boolean = false
 ) {
     val c = Studio.colors
+    val reduceMotion = LocalReduceMotion.current
     val haptic = LocalHapticFeedback.current
 
     GroupedCard {
@@ -177,27 +181,64 @@ internal fun DetailPlayerSection(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Box(
-                    modifier = Modifier
-                        .padding(top = 4.dp)
-                        .clip(Studio.pill)
-                        .background(c.accentSoft)
-                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.padding(top = 4.dp)
                 ) {
-                    Text(
-                        text = "${record.format.uppercase()} • ${record.bitrateKbps} kbps • ${record.sampleRateHz / 1000} kHz",
-                        style = StudioType.mono,
-                        color = c.accent
-                    )
+                    Box(
+                        modifier = Modifier
+                            .clip(Studio.pill)
+                            .background(c.accentSoft)
+                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = "${record.format.uppercase()} • ${record.bitrateKbps} kbps • ${record.sampleRateHz / 1000} kHz",
+                            style = StudioType.mono,
+                            color = c.accent
+                        )
+                    }
+                    if (hasActiveFx) {
+                        Box(
+                            modifier = Modifier
+                                .clip(Studio.pill)
+                                .background(c.accent)
+                                .clickable {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onOpenEqualizer()
+                                }
+                                .padding(horizontal = 10.dp, vertical = 4.dp)
+                        ) {
+                            Text(
+                                text = "FX Active",
+                                style = StudioType.mono,
+                                color = Color.White
+                            )
+                        }
+                    }
                 }
             }
 
             Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                val bookmarkFractions = remember(bookmarks, record.durationMs) {
+                    if (record.durationMs <= 0L) emptyList()
+                    else bookmarks.map { (it.positionMs.toFloat() / record.durationMs.toFloat()).coerceIn(0f, 1f) }
+                }
+                val loopRangeFractions = remember(abLoopStartMs, abLoopEndMs, record.durationMs) {
+                    val start = abLoopStartMs
+                    val end = abLoopEndMs
+                    if (start != null && end != null && record.durationMs > 0L) {
+                        (start.toFloat() / record.durationMs.toFloat()).coerceIn(0f, 1f) to
+                            (end.toFloat() / record.durationMs.toFloat()).coerceIn(0f, 1f)
+                    } else null
+                }
                 WaveformScrubber(
                     waveform = record.waveformList,
                     progress = playbackProgress,
                     durationMs = record.durationMs,
-                    onSeek = onSeek
+                    onSeek = onSeek,
+                    loopRangeFractions = loopRangeFractions,
+                    markerFractions = bookmarkFractions
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -222,7 +263,10 @@ internal fun DetailPlayerSection(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(
-                    onClick = onSkipPrevious,
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onSkipPrevious()
+                    },
                     enabled = canSkipPrevious,
                     modifier = Modifier
                         .size(48.dp)
@@ -237,7 +281,10 @@ internal fun DetailPlayerSection(
                 }
 
                 IconButton(
-                    onClick = { onSkip(-10_000L) },
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onSkip(-10_000L)
+                    },
                     modifier = Modifier.size(48.dp)
                 ) {
                     Icon(
@@ -251,8 +298,8 @@ internal fun DetailPlayerSection(
                 val playInteraction = remember { MutableInteractionSource() }
                 val playPressed by playInteraction.collectIsPressedAsState()
                 val playScale by animateFloatAsState(
-                    targetValue = if (playPressed) 0.92f else 1f,
-                    animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                    targetValue = if (playPressed && !reduceMotion) 0.92f else 1f,
+                    animationSpec = if (reduceMotion) tween(0) else spring(stiffness = Spring.StiffnessMediumLow),
                     label = "detail_play_scale"
                 )
                 val playBrush = remember(c.accent) {
@@ -295,7 +342,10 @@ internal fun DetailPlayerSection(
                 }
 
                 IconButton(
-                    onClick = { onSkip(10_000L) },
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onSkip(10_000L)
+                    },
                     modifier = Modifier.size(48.dp)
                 ) {
                     Icon(
@@ -307,7 +357,10 @@ internal fun DetailPlayerSection(
                 }
 
                 IconButton(
-                    onClick = onSkipNext,
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onSkipNext()
+                    },
                     enabled = canSkipNext,
                     modifier = Modifier
                         .size(48.dp)
@@ -354,7 +407,10 @@ internal fun DetailPlayerSection(
                                         contentDescription = "Playback speed ${speed}x"
                                         stateDescription = if (active) "Selected" else "Not selected"
                                     }
-                                    .clickable { onSpeedChange(speed) }
+                                    .clickable {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onSpeedChange(speed)
+                                    }
                                     .padding(horizontal = 12.dp, vertical = 12.dp),
                                 contentAlignment = Alignment.Center
                             ) {
@@ -396,7 +452,10 @@ internal fun DetailPlayerSection(
                                         contentDescription = "Playback pitch ${pitch}x"
                                         stateDescription = if (active) "Selected" else "Not selected"
                                     }
-                                    .clickable { onPitchChange(pitch) }
+                                    .clickable {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onPitchChange(pitch)
+                                    }
                                     .padding(horizontal = 12.dp, vertical = 12.dp)
                                     .testTag("pitch_chip_$pitch"),
                                 contentAlignment = Alignment.Center
@@ -427,7 +486,10 @@ internal fun DetailPlayerSection(
                                 contentDescription = "Shuffle playback"
                                 stateDescription = if (isShuffleEnabled) "On" else "Off"
                             }
-                            .clickable { onToggleShuffle() }
+                            .clickable {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onToggleShuffle()
+                            }
                             .padding(horizontal = 12.dp, vertical = 10.dp)
                             .testTag("player_shuffle_button"),
                         verticalAlignment = Alignment.CenterVertically,
@@ -466,7 +528,10 @@ internal fun DetailPlayerSection(
                                 contentDescription = "Repeat mode"
                                 stateDescription = repeatText
                             }
-                            .clickable { onCycleRepeat() }
+                            .clickable {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onCycleRepeat()
+                            }
                             .padding(horizontal = 12.dp, vertical = 10.dp)
                             .testTag("player_repeat_button"),
                         verticalAlignment = Alignment.CenterVertically,
@@ -499,7 +564,10 @@ internal fun DetailPlayerSection(
                                 contentDescription = "Auto-play next track"
                                 stateDescription = if (autoPlayNext) "On" else "Off"
                             }
-                            .clickable { onToggleAutoPlayNext() }
+                            .clickable {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onToggleAutoPlayNext()
+                            }
                             .padding(horizontal = 12.dp, vertical = 10.dp)
                             .testTag("auto_play_next_toggle"),
                         verticalAlignment = Alignment.CenterVertically,

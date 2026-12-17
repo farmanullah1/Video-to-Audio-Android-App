@@ -25,9 +25,11 @@ import androidx.compose.material.icons.automirrored.filled.AltRoute
 import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.Tune
@@ -43,9 +45,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -113,16 +120,27 @@ fun SettingsScreen(
     modifier: Modifier = Modifier
 ) {
     val c = Studio.colors
-    var templateText by remember { mutableStateOf(namingTemplate) }
+    val haptic = LocalHapticFeedback.current
+    var templateField by remember {
+        mutableStateOf(
+            TextFieldValue(
+                text = namingTemplate,
+                selection = TextRange(namingTemplate.length)
+            )
+        )
+    }
     LaunchedEffect(namingTemplate) {
-        if (templateText != namingTemplate) {
-            templateText = namingTemplate
+        if (templateField.text != namingTemplate) {
+            templateField = TextFieldValue(
+                text = namingTemplate,
+                selection = TextRange(namingTemplate.length)
+            )
         }
     }
 
-    val namingPreview = remember(templateText, defaultFormat) {
+    val namingPreview = remember(templateField.text, defaultFormat) {
         NamingEngine.applyTemplate(
-            template = templateText.ifBlank { NamingEngine.DEFAULT_TEMPLATE },
+            template = templateField.text.ifBlank { NamingEngine.DEFAULT_TEMPLATE },
             sourceName = "VID_20250412_Concert.mp4",
             format = defaultFormat.ext.ifBlank { "m4a" },
             title = "Live Encore",
@@ -173,7 +191,10 @@ fun SettingsScreen(
                                     .clip(Studio.pill)
                                     .background(if (active) c.accent else c.surfaceElevated)
                                     .border(0.75.dp, if (active) c.accent else c.separator, Studio.pill)
-                                    .clickable { onAppearanceChange(mode) }
+                                    .clickable {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onAppearanceChange(mode)
+                                    }
                                     .padding(horizontal = 6.dp, vertical = 10.dp)
                                     .testTag("appearance_${mode.name}"),
                                 contentAlignment = Alignment.Center
@@ -207,7 +228,10 @@ fun SettingsScreen(
                                     .clip(Studio.pill)
                                     .background(if (active) swatchColor else c.surfaceElevated)
                                     .border(0.75.dp, if (active) swatchColor else c.separator, Studio.pill)
-                                    .clickable { onAccentPaletteChange(palette) }
+                                    .clickable {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onAccentPaletteChange(palette)
+                                    }
                                     .padding(horizontal = 12.dp, vertical = 10.dp)
                                     .testTag("accent_palette_${palette.name.lowercase()}"),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -229,6 +253,12 @@ fun SettingsScreen(
                         }
                     }
 
+                    LiveThemePreviewCard(
+                        accentPalette = accentPalette,
+                        reduceTransparency = reduceTransparency,
+                        formatLabel = defaultFormat.label
+                    )
+
                     Hairline()
 
                     Row(
@@ -236,7 +266,10 @@ fun SettingsScreen(
                             .fillMaxWidth()
                             .heightIn(min = 48.dp)
                             .clip(RoundedCornerShape(12.dp))
-                            .clickable { onDynamicArtworkTintChange(!dynamicArtworkTint) }
+                            .clickable {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onDynamicArtworkTintChange(!dynamicArtworkTint)
+                            }
                             .padding(vertical = 4.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
@@ -259,7 +292,10 @@ fun SettingsScreen(
                             .fillMaxWidth()
                             .heightIn(min = 48.dp)
                             .clip(RoundedCornerShape(12.dp))
-                            .clickable { onReduceTransparencyChange(!reduceTransparency) }
+                            .clickable {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onReduceTransparencyChange(!reduceTransparency)
+                            }
                             .padding(vertical = 4.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
@@ -301,7 +337,10 @@ fun SettingsScreen(
                                     .clip(Studio.pill)
                                     .background(if (active) c.accent else c.surfaceElevated)
                                     .border(0.75.dp, if (active) c.accent else c.separator, Studio.pill)
-                                    .clickable { onDefaultPresetChange(p) }
+                                    .clickable {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onDefaultPresetChange(p)
+                                    }
                                     .padding(horizontal = 14.dp, vertical = 12.dp)
                                     .testTag("settings_preset_${p.name}"),
                                 contentAlignment = Alignment.Center
@@ -334,7 +373,10 @@ fun SettingsScreen(
                                     .clip(Studio.pill)
                                     .background(if (active) c.accent else c.surfaceElevated)
                                     .border(0.75.dp, if (active) c.accent else c.separator, Studio.pill)
-                                    .clickable { onDefaultFormatChange(fmt) }
+                                    .clickable {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onDefaultFormatChange(fmt)
+                                    }
                                     .padding(horizontal = 14.dp, vertical = 12.dp)
                                     .testTag("settings_format_${fmt.name}"),
                                 contentAlignment = Alignment.Center
@@ -359,32 +401,136 @@ fun SettingsScreen(
             }
         }
 
-        // File Naming Template + Live Preview
+        // File Naming Template + Cursor-Aware Token Chips
         item {
+            val namingTokens = remember {
+                listOf(
+                    "{title}",
+                    "{artist}",
+                    "{source_name_clean}",
+                    "{date}",
+                    "{format}",
+                    "{sequence}"
+                )
+            }
+            val previewExt = defaultFormat.ext.ifBlank { "m4a" }
             GroupedCard {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(text = "FILE NAMING TEMPLATE", style = StudioType.sectionLabel, color = c.labelSecondary)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(text = "FILE NAMING TEMPLATE", style = StudioType.sectionLabel, color = c.labelSecondary)
+                        if (templateField.text != NamingEngine.DEFAULT_TEMPLATE) {
+                            Row(
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .clip(Studio.pill)
+                                    .clickable {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        val def = NamingEngine.DEFAULT_TEMPLATE
+                                        templateField = TextFieldValue(def, TextRange(def.length))
+                                        onNamingTemplateChange(def)
+                                    }
+                                    .padding(horizontal = 8.dp)
+                                    .testTag("naming_token_reset"),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.RestartAlt,
+                                    contentDescription = "Reset naming template",
+                                    tint = c.accent,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = "Default",
+                                    style = StudioType.caption,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = c.accent
+                                )
+                            }
+                        }
+                    }
+
                     OutlinedTextField(
-                        value = templateText,
-                        onValueChange = {
-                            templateText = it
-                            onNamingTemplateChange(it)
+                        value = templateField,
+                        onValueChange = { updated ->
+                            templateField = updated
+                            onNamingTemplateChange(updated.text)
                         },
                         label = { Text("Template Pattern") },
                         singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("naming_template_input"),
                         colors = studioTextFieldColors()
                     )
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(c.surfaceHighlight)
+                            .border(0.75.dp, c.separator, RoundedCornerShape(12.dp))
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Preview",
+                            style = StudioType.caption,
+                            fontWeight = FontWeight.SemiBold,
+                            color = c.labelSecondary
+                        )
+                        Text(
+                            text = "$namingPreview.$previewExt",
+                            style = StudioType.mono,
+                            color = c.accent,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
                     Text(
-                        text = "Preview: $namingPreview",
-                        style = StudioType.mono,
-                        color = c.accent
-                    )
-                    Text(
-                        text = "Tags: {source_name_clean}, {date}, {format}, {title}, {artist}",
+                        text = "Tap a token to insert at cursor",
                         style = StudioType.caption,
                         color = c.labelSecondary
                     )
+
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        namingTokens.forEach { token ->
+                            val cleanTagId = token.trim('{', '}')
+                            Box(
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .clip(Studio.pill)
+                                    .background(c.surfaceElevated)
+                                    .border(0.75.dp, c.separator, Studio.pill)
+                                    .clickable {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        val updated = insertNamingToken(templateField, token)
+                                        templateField = updated
+                                        onNamingTemplateChange(updated.text)
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                                    .testTag("naming_token_$cleanTagId"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = token,
+                                    style = StudioType.mono,
+                                    color = c.label,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -420,7 +566,10 @@ fun SettingsScreen(
                                     .clip(Studio.pill)
                                     .background(if (active) c.accent else c.surfaceElevated)
                                     .border(0.75.dp, if (active) c.accent else c.separator, Studio.pill)
-                                    .clickable { onCaptureWorkflowChange(mode) }
+                                    .clickable {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onCaptureWorkflowChange(mode)
+                                    }
                                     .padding(horizontal = 6.dp, vertical = 10.dp)
                                     .testTag("capture_workflow_${mode.name.lowercase()}"),
                                 contentAlignment = Alignment.Center
@@ -464,7 +613,10 @@ fun SettingsScreen(
                                     .clip(Studio.pill)
                                     .background(if (active) c.accent else c.surfaceElevated)
                                     .border(0.75.dp, if (active) c.accent else c.separator, Studio.pill)
-                                    .clickable { onShareWorkflowChange(mode) }
+                                    .clickable {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onShareWorkflowChange(mode)
+                                    }
                                     .padding(horizontal = 6.dp, vertical = 10.dp)
                                     .testTag("share_workflow_${mode.name.lowercase()}"),
                                 contentAlignment = Alignment.Center
@@ -492,17 +644,38 @@ fun SettingsScreen(
 
         // Storage Usage Breakdown
         item {
-            val totalAppBytes = (storageStats.libraryBytes + storageStats.cacheBytes).coerceAtLeast(1L)
+            val combinedAppBytes = storageStats.libraryBytes + storageStats.cacheBytes
+            val totalAppBytes = combinedAppBytes.coerceAtLeast(1L)
             val libraryShare = (storageStats.libraryBytes.toFloat() / totalAppBytes.toFloat()).coerceIn(0f, 1f)
 
             GroupedCard {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(imageVector = Icons.Default.Storage, contentDescription = null, tint = c.accent, modifier = Modifier.size(18.dp))
-                        Text(text = "STORAGE BREAKDOWN", style = StudioType.sectionLabel, color = c.labelSecondary)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(imageVector = Icons.Default.Storage, contentDescription = null, tint = c.accent, modifier = Modifier.size(18.dp))
+                            Text(text = "STORAGE BREAKDOWN", style = StudioType.sectionLabel, color = c.labelSecondary)
+                        }
+                        Box(
+                            modifier = Modifier
+                                .clip(Studio.pill)
+                                .background(c.accentSoft)
+                                .border(0.75.dp, c.accent.copy(alpha = 0.25f), Studio.pill)
+                                .padding(horizontal = 10.dp, vertical = 4.dp)
+                        ) {
+                            Text(
+                                text = "${AudioRepository.formatFileSize(combinedAppBytes)} used",
+                                style = StudioType.mono,
+                                color = c.accent,
+                                maxLines = 1
+                            )
+                        }
                     }
 
                     // Visual Storage Bar
@@ -753,6 +926,122 @@ private fun CodecRow(name: String, status: String) {
             textAlign = TextAlign.End
         )
     }
+}
+
+@Composable
+private fun LiveThemePreviewCard(
+    accentPalette: StudioAccentPalette,
+    reduceTransparency: Boolean,
+    formatLabel: String
+) {
+    val c = Studio.colors
+    val cardFill = if (reduceTransparency) c.surfaceElevated else c.glass
+    val outerBrush = if (reduceTransparency) {
+        Brush.horizontalGradient(listOf(c.surfaceHighlight, c.surfaceHighlight))
+    } else {
+        Brush.linearGradient(
+            listOf(
+                c.accent.copy(alpha = if (c.isDark) 0.22f else 0.14f),
+                c.thirdParty.copy(alpha = if (c.isDark) 0.16f else 0.10f)
+            )
+        )
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(outerBrush)
+            .border(0.75.dp, c.separator, RoundedCornerShape(16.dp))
+            .padding(12.dp)
+            .testTag("settings_theme_preview")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(cardFill)
+                .border(0.85.dp, if (reduceTransparency) c.separator else c.glassSpecularStroke, RoundedCornerShape(14.dp))
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(c.accentSoft)
+                    .border(0.75.dp, c.accent.copy(alpha = 0.28f), RoundedCornerShape(10.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Default.GraphicEq,
+                    contentDescription = null,
+                    tint = c.accent,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Preview Sample • $formatLabel",
+                        style = StudioType.footnote,
+                        fontWeight = FontWeight.SemiBold,
+                        color = c.label,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f).padding(end = 8.dp)
+                    )
+                    Text(
+                        text = "02:14",
+                        style = StudioType.mono,
+                        color = c.labelSecondary
+                    )
+                }
+                StudioProgress(fraction = 0.64f)
+                Text(
+                    text = "${accentPalette.label} • ${if (reduceTransparency) "Solid Contrast" else "Liquid Glass"}",
+                    style = StudioType.caption,
+                    color = c.accent,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+private fun insertNamingToken(current: TextFieldValue, token: String): TextFieldValue {
+    val text = current.text
+    val start = current.selection.start.coerceIn(0, text.length)
+    val end = current.selection.end.coerceIn(0, text.length)
+    val minIdx = minOf(start, end)
+    val maxIdx = maxOf(start, end)
+
+    val before = text.substring(0, minIdx)
+    val after = text.substring(maxIdx)
+
+    val needsLeadingUnderscore = before.isNotEmpty() && !before.endsWith("_") && !before.endsWith("-") && !before.endsWith(" ")
+    val needsTrailingUnderscore = after.isNotEmpty() && !after.startsWith("_") && !after.startsWith("-") && !after.startsWith(" ")
+
+    val insertion = buildString {
+        if (needsLeadingUnderscore) append('_')
+        append(token)
+        if (needsTrailingUnderscore) append('_')
+    }
+    val newText = before + insertion + after
+    val newCursor = before.length + insertion.length - (if (needsTrailingUnderscore) 1 else 0)
+    return TextFieldValue(
+        text = newText,
+        selection = TextRange(newCursor.coerceIn(0, newText.length))
+    )
 }
 
 @Composable

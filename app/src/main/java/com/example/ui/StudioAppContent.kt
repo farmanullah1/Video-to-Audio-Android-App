@@ -1,6 +1,7 @@
 package com.example.ui
 
 import android.content.Intent
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -9,12 +10,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Audiotrack
@@ -32,10 +35,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.data.AudioEntity
 import com.example.data.AudioRepository
 import com.example.data.PlaylistWithTracks
@@ -185,6 +195,18 @@ internal fun StudioAudioDetailPane(
         onAnalyzeAiInsights = { viewModel.analyzeAiInsights(record) },
         onApplyAiInsights = { insights -> viewModel.applyAiMetadataAndChapters(record, insights) },
         onCancelAiJob = { viewModel.cancelAiJob() },
+        aiCoverBusyTrackId = uiState.aiCoverBusyTrackId,
+        aiCoverErrorMessage = uiState.aiCoverErrorMessage,
+        onGenerateAiCoverArt = { style, prompt, usePro, remix ->
+            viewModel.generateAiCoverArt(
+                record = record,
+                style = style,
+                customPrompt = prompt,
+                useProModel = usePro,
+                remixExistingCover = remix
+            )
+        },
+        onCancelAiCoverJob = { viewModel.cancelAiCoverJob() },
         onExportAudiogram = { viewModel.openAudiogramSheet(record) },
         onShowMessage = { viewModel.showToast(it) }
     )
@@ -240,6 +262,8 @@ internal fun StudioLibraryPane(
         onRemoveTrackFromPlaylist = { plId, trackId -> viewModel.removeTrackFromPlaylist(plId, trackId) },
         onMoveTrackInPlaylist = { plId, fromIdx, toIdx -> viewModel.moveTrackInPlaylist(plId, fromIdx, toIdx) },
         onPlayPlaylist = { pl -> viewModel.playPlaylist(pl) },
+        onPlayNext = { record -> viewModel.playNext(record) },
+        onAddToQueue = { record -> viewModel.addToPlaybackQueue(record) },
         aiBusyTrackId = uiState.aiBusyTrackId,
         aiQueuedTrackIds = uiState.aiQueuedTrackIds,
         aiStatusMessage = uiState.aiStatusMessage,
@@ -250,6 +274,8 @@ internal fun StudioLibraryPane(
 
 @Composable
 internal fun EmptyDetailPanePlaceholder(
+    libraryCount: Int = 0,
+    totalDurationMs: Long = 0L,
     modifier: Modifier = Modifier
 ) {
     val c = Studio.colors
@@ -260,27 +286,40 @@ internal fun EmptyDetailPanePlaceholder(
         GroupedCard(
             modifier = Modifier
                 .fillMaxWidth()
-                .widthIn(max = 420.dp)
+                .widthIn(max = 460.dp),
+            elevated = true
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(28.dp),
+                    .padding(20.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 Box(
                     modifier = Modifier
-                        .size(64.dp)
-                        .clip(CircleShape)
-                        .background(c.accentSoft),
-                    contentAlignment = Alignment.Center
+                        .fillMaxWidth()
+                        .height(168.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .border(0.75.dp, c.glassStroke, RoundedCornerShape(16.dp))
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Audiotrack,
-                        contentDescription = null,
-                        tint = c.accent,
-                        modifier = Modifier.size(30.dp)
+                    Image(
+                        painter = painterResource(id = R.drawable.img_detail_placeholder_console),
+                        contentDescription = "Studio audio console artwork",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    colors = listOf(
+                                        Color.Transparent,
+                                        c.background.copy(alpha = if (c.isDark) 0.45f else 0.12f)
+                                    )
+                                )
+                            )
                     )
                 }
                 Text(
@@ -295,6 +334,21 @@ internal fun EmptyDetailPanePlaceholder(
                     color = c.labelSecondary,
                     textAlign = TextAlign.Center
                 )
+                if (libraryCount > 0) {
+                    Box(
+                        modifier = Modifier
+                            .clip(Studio.pill)
+                            .background(c.accentSoft)
+                            .border(0.75.dp, c.accent.copy(alpha = 0.30f), Studio.pill)
+                            .padding(horizontal = 12.dp, vertical = 5.dp)
+                    ) {
+                        Text(
+                            text = "$libraryCount track${if (libraryCount == 1) "" else "s"} • ${AudioRepository.formatDuration(totalDurationMs)} total",
+                            style = StudioType.mono,
+                            color = c.accent
+                        )
+                    }
+                }
             }
         }
     }
@@ -318,6 +372,7 @@ internal fun FloatingMiniPlayerPill(
     modifier: Modifier = Modifier
 ) {
     val c = Studio.colors
+    val haptic = LocalHapticFeedback.current
     val pillShape = Studio.pill
 
     BoxWithConstraints(
@@ -327,7 +382,7 @@ internal fun FloatingMiniPlayerPill(
         contentAlignment = Alignment.Center
     ) {
         val compactPill = maxWidth < 380.dp
-        val hasSleepTimer = sleepTimerRemainingSeconds != null && sleepTimerRemainingSeconds > 0L
+        val activeSleepTimerSeconds = sleepTimerRemainingSeconds?.takeIf { it > 0L }
 
         Column(
             modifier = Modifier
@@ -387,7 +442,7 @@ internal fun FloatingMiniPlayerPill(
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f, fill = false)
                             )
-                            if (compactPill && hasSleepTimer && sleepTimerRemainingSeconds != null) {
+                            if (compactPill && activeSleepTimerSeconds != null) {
                                 Row(
                                     modifier = Modifier
                                         .minimumInteractiveComponentSize()
@@ -406,7 +461,7 @@ internal fun FloatingMiniPlayerPill(
                                         modifier = Modifier.size(10.dp)
                                     )
                                     Text(
-                                        text = AudioRepository.formatDuration(sleepTimerRemainingSeconds * 1000L),
+                                        text = AudioRepository.formatDuration(activeSleepTimerSeconds * 1000L),
                                         style = StudioType.mono,
                                         color = c.accent
                                     )
@@ -420,9 +475,9 @@ internal fun FloatingMiniPlayerPill(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(0.dp)
                 ) {
-                    if (!compactPill && hasSleepTimer && sleepTimerRemainingSeconds != null) {
+                    if (!compactPill && activeSleepTimerSeconds != null) {
                         SleepTimerChip(
-                            remainingSeconds = sleepTimerRemainingSeconds,
+                            remainingSeconds = activeSleepTimerSeconds,
                             onClick = onOpenSleepTimer
                         )
                     }
@@ -440,7 +495,10 @@ internal fun FloatingMiniPlayerPill(
                         }
                     }
                     IconButton(
-                        onClick = onTogglePlay,
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onTogglePlay()
+                        },
                         modifier = Modifier.size(48.dp)
                     ) {
                         Icon(
@@ -452,7 +510,10 @@ internal fun FloatingMiniPlayerPill(
                     }
                     if (!compactPill && canSkipNext) {
                         IconButton(
-                            onClick = onSkipNext,
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSkipNext()
+                            },
                             modifier = Modifier.size(48.dp)
                         ) {
                             Icon(

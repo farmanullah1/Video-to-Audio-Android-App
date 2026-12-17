@@ -16,11 +16,6 @@ import java.io.File
 class ExampleUnitTest {
 
     @Test
-    fun addition_isCorrect() {
-        assertEquals(4, 2 + 2)
-    }
-
-    @Test
     fun formatDuration_formatsMinutesAndSeconds() {
         assertEquals("00:00", AudioRepository.formatDuration(0L))
         assertEquals("01:05", AudioRepository.formatDuration(65000L))
@@ -716,6 +711,3 @@ class ExampleUnitTest {
         assertTrue(pausedBands.all { it <= 0.08f })
     }
 }
-
-
-

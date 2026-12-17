@@ -114,9 +114,13 @@ fun StudioSwitch(
     enabled: Boolean = true
 ) {
     val c = Studio.colors
+    val haptic = LocalHapticFeedback.current
     Switch(
         checked = checked,
-        onCheckedChange = onCheckedChange,
+        onCheckedChange = { newValue ->
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            onCheckedChange(newValue)
+        },
         enabled = enabled,
         modifier = modifier,
         colors = SwitchDefaults.colors(
@@ -182,11 +186,12 @@ fun PrimaryButton(
 ) {
     val c = Studio.colors
     val haptic = LocalHapticFeedback.current
+    val reduceMotion = LocalReduceMotion.current
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (pressed && enabled) 0.975f else 1f,
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        targetValue = if (pressed && enabled && !reduceMotion) 0.975f else 1f,
+        animationSpec = if (reduceMotion) tween(0) else spring(stiffness = Spring.StiffnessMediumLow),
         label = "primary_btn_scale"
     )
     val fillBrush = remember(c.accent, c.surfaceHighlight, enabled) {
@@ -273,11 +278,13 @@ fun SecondaryButton(
     onClick: () -> Unit
 ) {
     val c = Studio.colors
+    val haptic = LocalHapticFeedback.current
+    val reduceMotion = LocalReduceMotion.current
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (pressed && enabled) 0.98f else 1f,
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        targetValue = if (pressed && enabled && !reduceMotion) 0.98f else 1f,
+        animationSpec = if (reduceMotion) tween(0) else spring(stiffness = Spring.StiffnessMediumLow),
         label = "secondary_btn_scale"
     )
     val contentColor = when {
@@ -301,9 +308,11 @@ fun SecondaryButton(
                 enabled = enabled,
                 interactionSource = interactionSource,
                 indication = androidx.compose.material3.ripple(),
-                role = Role.Button,
-                onClick = onClick
-            )
+                role = Role.Button
+            ) {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onClick()
+            }
             .padding(horizontal = 14.dp, vertical = 11.dp),
         contentAlignment = Alignment.Center
     ) {
@@ -341,11 +350,13 @@ fun StudioFilterChip(
     onClick: () -> Unit
 ) {
     val c = Studio.colors
+    val haptic = LocalHapticFeedback.current
+    val reduceMotion = LocalReduceMotion.current
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.96f else 1f,
-        animationSpec = spring(stiffness = Spring.StiffnessMedium),
+        targetValue = if (pressed && !reduceMotion) 0.96f else 1f,
+        animationSpec = if (reduceMotion) tween(0) else spring(stiffness = Spring.StiffnessMedium),
         label = "chip_scale"
     )
     Box(
@@ -368,9 +379,11 @@ fun StudioFilterChip(
             .clickable(
                 interactionSource = interactionSource,
                 indication = androidx.compose.material3.ripple(),
-                role = Role.Tab,
-                onClick = onClick
-            )
+                role = Role.Tab
+            ) {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onClick()
+            }
             .padding(horizontal = 16.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center
     ) {
@@ -606,11 +619,15 @@ fun TextAction(
     onClick: () -> Unit
 ) {
     val c = Studio.colors
+    val haptic = LocalHapticFeedback.current
     Box(
         modifier = modifier
             .heightIn(min = 48.dp)
             .clip(Studio.pill)
-            .clickable(role = Role.Button, onClick = onClick)
+            .clickable(role = Role.Button) {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onClick()
+            }
             .padding(horizontal = 12.dp),
         contentAlignment = Alignment.Center
     ) {

@@ -2,7 +2,11 @@ package com.example.ui.library
 
 import android.net.Uri
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.background
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -38,6 +42,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.ai.AiTrackInsights
+import com.example.ai.CoverArtStyle
 import com.example.data.AudioEntity
 import com.example.data.BookmarkEntity
 import com.example.domain.OutputFormat
@@ -48,6 +53,7 @@ import com.example.ui.components.KaraokeLyricsView
 import com.example.ui.components.SleepTimerChip
 import com.example.ui.components.StudioFilterChip
 import com.example.ui.components.StudioProgress
+import com.example.ui.theme.LocalReduceMotion
 import com.example.ui.theme.Studio
 import com.example.ui.theme.StudioType
 
@@ -141,18 +147,21 @@ fun AudioDetailScreen(
     onAnalyzeAiInsights: () -> Unit = {},
     onApplyAiInsights: (AiTrackInsights) -> Unit = {},
     onCancelAiJob: () -> Unit = {},
+    aiCoverBusyTrackId: Long? = null,
+    aiCoverErrorMessage: String? = null,
+    onGenerateAiCoverArt: (style: CoverArtStyle, customPrompt: String, useProModel: Boolean, remixExisting: Boolean) -> Unit = { _, _, _, _ -> },
+    onCancelAiCoverJob: () -> Unit = {},
     onExportAudiogram: () -> Unit = {},
     onShowMessage: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     BackHandler(enabled = showBackButton) { onBack() }
     val c = Studio.colors
+    val reduceMotion = LocalReduceMotion.current
     var activeTab by remember { mutableStateOf(DetailTab.PLAYER) }
 
     Column(
-        modifier = modifier
-            .fillMaxSize()
-            .background(c.background)
+        modifier = modifier.fillMaxSize()
     ) {
         // Unified Top Bar with status-bar breathing gap
         Row(
@@ -259,141 +268,159 @@ fun AudioDetailScreen(
             )
         }
 
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = Studio.screenPadding)
-                .testTag("detail_content_list"),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-            contentPadding = PaddingValues(top = 6.dp, bottom = bottomClearance + 28.dp)
-        ) {
-            when (activeTab) {
-                DetailTab.PLAYER -> {
-                    item {
-                        DetailPlayerSection(
-                            record = record,
-                            isPlaying = isPlaying,
-                            playbackProgress = playbackProgress,
-                            currentPositionMs = currentPositionMs,
-                            playbackSpeed = playbackSpeed,
-                            playbackPitch = playbackPitch,
-                            canSkipPrevious = canSkipPrevious,
-                            canSkipNext = canSkipNext,
-                            autoPlayNext = autoPlayNext,
-                            isShuffleEnabled = isShuffleEnabled,
-                            repeatMode = repeatMode,
-                            abLoopStartMs = abLoopStartMs,
-                            abLoopEndMs = abLoopEndMs,
-                            isAbLoopEnabled = isAbLoopEnabled,
-                            onTogglePlay = onTogglePlay,
-                            onSeek = onSeek,
-                            onSkip = onSkip,
-                            onSkipPrevious = onSkipPrevious,
-                            onSkipNext = onSkipNext,
-                            onToggleAutoPlayNext = onToggleAutoPlayNext,
-                            onToggleShuffle = onToggleShuffle,
-                            onCycleRepeat = onCycleRepeat,
-                            onOpenQueue = onOpenQueue,
-                            onSpeedChange = onSpeedChange,
-                            onPitchChange = onPitchChange,
-                            onOpenEqualizer = onOpenEqualizer,
-                            onSetAbLoopStart = onSetAbLoopStart,
-                            onSetAbLoopEnd = onSetAbLoopEnd,
-                            onToggleAbLoop = onToggleAbLoop,
-                            onClearAbLoop = onClearAbLoop,
-                            spectrumBands = spectrumBands,
-                            bookmarks = bookmarks,
-                            onAddBookmark = onAddBookmark,
-                            onDeleteBookmark = onDeleteBookmark
-                        )
-                    }
-
-                    if (record.lyricsText.isNotBlank()) {
+        AnimatedContent(
+            targetState = activeTab,
+            transitionSpec = {
+                if (reduceMotion) {
+                    fadeIn(tween(0)) togetherWith fadeOut(tween(0))
+                } else {
+                    fadeIn(tween(160)) togetherWith fadeOut(tween(110))
+                }
+            },
+            label = "detail_tab_transition",
+            modifier = Modifier.fillMaxSize()
+        ) { currentTab ->
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = Studio.screenPadding)
+                    .testTag("detail_content_list"),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+                contentPadding = PaddingValues(top = 6.dp, bottom = bottomClearance + 28.dp)
+            ) {
+                when (currentTab) {
+                    DetailTab.PLAYER -> {
                         item {
-                            KaraokeLyricsView(
-                                lyricsText = record.lyricsText,
+                            DetailPlayerSection(
+                                record = record,
+                                isPlaying = isPlaying,
+                                playbackProgress = playbackProgress,
                                 currentPositionMs = currentPositionMs,
-                                onSeekToTime = { timeMs ->
-                                    val fraction = if (record.durationMs > 0) {
-                                        timeMs.toFloat() / record.durationMs.toFloat()
-                                    } else 0f
-                                    onSeek(fraction)
-                                }
+                                playbackSpeed = playbackSpeed,
+                                playbackPitch = playbackPitch,
+                                canSkipPrevious = canSkipPrevious,
+                                canSkipNext = canSkipNext,
+                                autoPlayNext = autoPlayNext,
+                                isShuffleEnabled = isShuffleEnabled,
+                                repeatMode = repeatMode,
+                                abLoopStartMs = abLoopStartMs,
+                                abLoopEndMs = abLoopEndMs,
+                                isAbLoopEnabled = isAbLoopEnabled,
+                                onTogglePlay = onTogglePlay,
+                                onSeek = onSeek,
+                                onSkip = onSkip,
+                                onSkipPrevious = onSkipPrevious,
+                                onSkipNext = onSkipNext,
+                                onToggleAutoPlayNext = onToggleAutoPlayNext,
+                                onToggleShuffle = onToggleShuffle,
+                                onCycleRepeat = onCycleRepeat,
+                                onOpenQueue = onOpenQueue,
+                                onSpeedChange = onSpeedChange,
+                                onPitchChange = onPitchChange,
+                                onOpenEqualizer = onOpenEqualizer,
+                                onSetAbLoopStart = onSetAbLoopStart,
+                                onSetAbLoopEnd = onSetAbLoopEnd,
+                                onToggleAbLoop = onToggleAbLoop,
+                                onClearAbLoop = onClearAbLoop,
+                                spectrumBands = spectrumBands,
+                                bookmarks = bookmarks,
+                                onAddBookmark = onAddBookmark,
+                                onDeleteBookmark = onDeleteBookmark,
+                                hasActiveFx = hasActiveFx
+                            )
+                        }
+
+                        if (record.lyricsText.isNotBlank()) {
+                            item {
+                                KaraokeLyricsView(
+                                    lyricsText = record.lyricsText,
+                                    currentPositionMs = currentPositionMs,
+                                    onSeekToTime = { timeMs ->
+                                        val fraction = if (record.durationMs > 0) {
+                                            timeMs.toFloat() / record.durationMs.toFloat()
+                                        } else 0f
+                                        onSeek(fraction)
+                                    }
+                                )
+                            }
+                        }
+                    }
+                    DetailTab.TRIM -> {
+                        item {
+                            DetailTrimChaptersSection(
+                                record = record,
+                                isBusy = isBusy,
+                                playbackProgress = playbackProgress,
+                                currentPositionMs = currentPositionMs,
+                                isTrimPreviewPlaying = isTrimPreviewPlaying,
+                                manualSplitMarkersMs = manualSplitMarkersMs,
+                                bookmarks = bookmarks,
+                                onSeek = onSeek,
+                                onToggleTrimPreview = onToggleTrimPreview,
+                                onTrimAndSave = onTrimAndSave,
+                                onAddSplitMarker = onAddSplitMarker,
+                                onRemoveSplitMarker = onRemoveSplitMarker,
+                                onClearSplitMarkers = onClearSplitMarkers,
+                                onSplitChapters = onSplitChapters,
+                                onExportChaptersCue = onExportChaptersCue,
+                                onExportChaptersSrt = onExportChaptersSrt
                             )
                         }
                     }
-                }
-                DetailTab.TRIM -> {
-                    item {
-                        DetailTrimChaptersSection(
-                            record = record,
-                            isBusy = isBusy,
-                            playbackProgress = playbackProgress,
-                            currentPositionMs = currentPositionMs,
-                            isTrimPreviewPlaying = isTrimPreviewPlaying,
-                            manualSplitMarkersMs = manualSplitMarkersMs,
-                            bookmarks = bookmarks,
-                            onSeek = onSeek,
-                            onToggleTrimPreview = onToggleTrimPreview,
-                            onTrimAndSave = onTrimAndSave,
-                            onAddSplitMarker = onAddSplitMarker,
-                            onRemoveSplitMarker = onRemoveSplitMarker,
-                            onClearSplitMarkers = onClearSplitMarkers,
-                            onSplitChapters = onSplitChapters,
-                            onExportChaptersCue = onExportChaptersCue,
-                            onExportChaptersSrt = onExportChaptersSrt
-                        )
+                    DetailTab.TEXT -> {
+                        item {
+                            DetailTextAiSection(
+                                record = record,
+                                isBusy = isBusy,
+                                currentPositionMs = currentPositionMs,
+                                aiBusyTrackId = aiBusyTrackId,
+                                aiStreamingTranscript = aiStreamingTranscript,
+                                aiStatusMessage = aiStatusMessage,
+                                aiErrorMessage = aiErrorMessage,
+                                aiInsights = aiInsights,
+                                onStartAiTranscription = onStartAiTranscription,
+                                onGenerateAiSyncedLrc = onGenerateAiSyncedLrc,
+                                onAnalyzeAiInsights = onAnalyzeAiInsights,
+                                onApplyAiInsights = onApplyAiInsights,
+                                onCancelAiJob = onCancelAiJob,
+                                onUpdateTranscript = onUpdateTranscript,
+                                onUpdateLyrics = onUpdateLyrics,
+                                onImportText = onImportText,
+                                onExportLyrics = onExportLyrics,
+                                onExportTranscript = onExportTranscript,
+                                onGenerateSpeechCues = onGenerateSpeechCues
+                            )
+                        }
                     }
-                }
-                DetailTab.TEXT -> {
-                    item {
-                        DetailTextAiSection(
-                            record = record,
-                            isBusy = isBusy,
-                            currentPositionMs = currentPositionMs,
-                            aiBusyTrackId = aiBusyTrackId,
-                            aiStreamingTranscript = aiStreamingTranscript,
-                            aiStatusMessage = aiStatusMessage,
-                            aiErrorMessage = aiErrorMessage,
-                            aiInsights = aiInsights,
-                            onStartAiTranscription = onStartAiTranscription,
-                            onGenerateAiSyncedLrc = onGenerateAiSyncedLrc,
-                            onAnalyzeAiInsights = onAnalyzeAiInsights,
-                            onApplyAiInsights = onApplyAiInsights,
-                            onCancelAiJob = onCancelAiJob,
-                            onUpdateTranscript = onUpdateTranscript,
-                            onUpdateLyrics = onUpdateLyrics,
-                            onImportText = onImportText,
-                            onExportLyrics = onExportLyrics,
-                            onExportTranscript = onExportTranscript,
-                            onGenerateSpeechCues = onGenerateSpeechCues
-                        )
-                    }
-                }
-                DetailTab.INFO -> {
-                    item {
-                        DetailInfoExportSection(
-                            record = record,
-                            isBusy = isBusy,
-                            hasActiveFx = hasActiveFx,
-                            playbackSpeed = playbackSpeed,
-                            playbackPitch = playbackPitch,
-                            masteringCompress = masteringCompress,
-                            masteringVocalRemover = masteringVocalRemover,
-                            onMasteringCompressChange = onMasteringCompressChange,
-                            onMasteringVocalRemoverChange = onMasteringVocalRemoverChange,
-                            onUpdateCoverArt = onUpdateCoverArt,
-                            onUpdateMetadata = onUpdateMetadata,
-                            onExportAudiogram = onExportAudiogram,
-                            onSetRingtone = onSetRingtone,
-                            onTranscodeFormat = onTranscodeFormat,
-                            onBakePlaybackEffects = onBakePlaybackEffects,
-                            onShareZipBundle = onShareZipBundle,
-                            onStartWifiShare = onStartWifiShare,
-                            onExportToMusic = onExportToMusic,
-                            onShare = onShare,
-                            onShowMessage = onShowMessage
-                        )
+                    DetailTab.INFO -> {
+                        item {
+                            DetailInfoExportSection(
+                                record = record,
+                                isBusy = isBusy,
+                                hasActiveFx = hasActiveFx,
+                                playbackSpeed = playbackSpeed,
+                                playbackPitch = playbackPitch,
+                                masteringCompress = masteringCompress,
+                                masteringVocalRemover = masteringVocalRemover,
+                                onMasteringCompressChange = onMasteringCompressChange,
+                                onMasteringVocalRemoverChange = onMasteringVocalRemoverChange,
+                                onUpdateCoverArt = onUpdateCoverArt,
+                                aiCoverBusyTrackId = aiCoverBusyTrackId,
+                                aiCoverErrorMessage = aiCoverErrorMessage,
+                                onGenerateAiCoverArt = onGenerateAiCoverArt,
+                                onCancelAiCoverJob = onCancelAiCoverJob,
+                                onUpdateMetadata = onUpdateMetadata,
+                                onExportAudiogram = onExportAudiogram,
+                                onSetRingtone = onSetRingtone,
+                                onTranscodeFormat = onTranscodeFormat,
+                                onBakePlaybackEffects = onBakePlaybackEffects,
+                                onShareZipBundle = onShareZipBundle,
+                                onStartWifiShare = onStartWifiShare,
+                                onExportToMusic = onExportToMusic,
+                                onShare = onShare,
+                                onShowMessage = onShowMessage
+                            )
+                        }
                     }
                 }
             }

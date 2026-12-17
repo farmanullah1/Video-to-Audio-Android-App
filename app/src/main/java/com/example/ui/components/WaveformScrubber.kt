@@ -45,6 +45,8 @@ fun WaveformScrubber(
     onSeek: (Float) -> Unit,
     trimStartFraction: Float? = null,
     trimEndFraction: Float? = null,
+    loopRangeFractions: Pair<Float, Float>? = null,
+    markerFractions: List<Float> = emptyList(),
     modifier: Modifier = Modifier
 ) {
     val c = Studio.colors
@@ -139,6 +141,32 @@ fun WaveformScrubber(
             val barWidth = (totalWidth / count) * 0.62f
             val gap = (totalWidth - (count * barWidth)) / (count - 1).coerceAtLeast(1)
 
+            // Optional A-B loop range highlight
+            if (loopRangeFractions != null) {
+                val loopStart = totalWidth * minOf(loopRangeFractions.first, loopRangeFractions.second).coerceIn(0f, 1f)
+                val loopEnd = totalWidth * maxOf(loopRangeFractions.first, loopRangeFractions.second).coerceIn(0f, 1f)
+                if (loopEnd > loopStart) {
+                    drawRoundRect(
+                        color = c.accent.copy(alpha = if (c.isDark) 0.22f else 0.14f),
+                        topLeft = Offset(loopStart, 2f),
+                        size = Size(loopEnd - loopStart, canvasHeight - 4f),
+                        cornerRadius = CornerRadius(10f, 10f)
+                    )
+                    drawLine(
+                        color = c.accent.copy(alpha = 0.7f),
+                        start = Offset(loopStart, 2f),
+                        end = Offset(loopStart, canvasHeight - 2f),
+                        strokeWidth = 2f
+                    )
+                    drawLine(
+                        color = c.accent.copy(alpha = 0.7f),
+                        start = Offset(loopEnd, 2f),
+                        end = Offset(loopEnd, canvasHeight - 2f),
+                        strokeWidth = 2f
+                    )
+                }
+            }
+
             // Optional trim range highlight backdrop
             if (trimStartFraction != null && trimEndFraction != null) {
                 val startX = totalWidth * trimStartFraction.coerceIn(0f, 1f)
@@ -176,6 +204,16 @@ fun WaveformScrubber(
                     topLeft = Offset(x, y),
                     size = Size(barWidth, barHeight),
                     cornerRadius = CornerRadius(barWidth / 2f, barWidth / 2f)
+                )
+            }
+
+            // Optional bookmark / chapter marker ticks
+            markerFractions.forEach { markerFrac ->
+                val mx = (totalWidth * markerFrac.coerceIn(0f, 1f)).coerceIn(3f, maxOf(3f, totalWidth - 3f))
+                drawCircle(
+                    color = c.warning,
+                    radius = 3.5f,
+                    center = Offset(mx, canvasHeight - 5f)
                 )
             }
 

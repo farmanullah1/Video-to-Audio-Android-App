@@ -8,11 +8,14 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -43,6 +46,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.dp
@@ -58,7 +62,9 @@ import com.example.ui.components.StudioNavigationRail
 import com.example.ui.components.Tab
 import com.example.ui.convert.ConvertScreen
 import com.example.ui.settings.SettingsScreen
+import com.example.ui.theme.LocalReduceMotion
 import com.example.ui.theme.Studio
+import com.example.ui.theme.StudioAmbientBackground
 import com.example.ui.theme.StudioTheme
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -322,12 +328,16 @@ fun StudioApp(
         reduceMotion = uiState.reduceTransparency
     ) {
         val c = Studio.colors
+        val reduceMotion = LocalReduceMotion.current
+        val uniqueQueueCount = remember(uiState.probes) {
+            uiState.probes.distinctBy { it.uri.toString() }.size
+        }
 
         BoxWithConstraints(
-            modifier = modifier
-                .fillMaxSize()
-                .background(c.background)
+            modifier = modifier.fillMaxSize()
         ) {
+            StudioAmbientBackground(opaque = uiState.reduceTransparency)
+
             val isMediumOrExpanded = maxWidth >= 600.dp
             val isExpandedTwoPane = maxWidth >= 840.dp
             val selectedDetailRecord = uiState.selectedDetailRecord
@@ -336,7 +346,7 @@ fun StudioApp(
 
             Scaffold(
                 modifier = Modifier.fillMaxSize(),
-                containerColor = c.background,
+                containerColor = Color.Transparent,
                 contentWindowInsets = WindowInsets.safeDrawing,
                 snackbarHost = {
                     SnackbarHost(snackbarHostState) { data ->
@@ -377,8 +387,8 @@ fun StudioApp(
 
                                     AnimatedVisibility(
                                         visible = showMiniPlayer,
-                                        enter = fadeIn() + slideInVertically { it / 2 },
-                                        exit = fadeOut() + slideOutVertically { it / 2 }
+                                        enter = if (reduceMotion) fadeIn(tween(0)) else fadeIn(tween(180)) + slideInVertically(tween(200)) { it / 2 },
+                                        exit = if (reduceMotion) fadeOut(tween(0)) else fadeOut(tween(140)) + slideOutVertically(tween(160)) { it / 2 }
                                     ) {
                                         uiState.currentlyPlayingRecord?.let { record ->
                                             FloatingMiniPlayerPill(
@@ -404,7 +414,7 @@ fun StudioApp(
                                             selected = uiState.activeTab,
                                             onSelect = { viewModel.setActiveTab(it) },
                                             reduceTransparency = uiState.reduceTransparency,
-                                            queueBadgeCount = uiState.probes.size
+                                            queueBadgeCount = uniqueQueueCount
                                         )
                                     }
                                 }
@@ -434,7 +444,7 @@ fun StudioApp(
                                 selected = uiState.activeTab,
                                 onSelect = { viewModel.setActiveTab(it) },
                                 reduceTransparency = uiState.reduceTransparency,
-                                queueBadgeCount = uiState.probes.size
+                                queueBadgeCount = uniqueQueueCount
                             )
                         }
                     }
@@ -446,26 +456,43 @@ fun StudioApp(
                         contentAlignment = Alignment.TopCenter
                     ) {
                         val contentMaxWidth = if (isExpandedTwoPane) 1280.dp else 720.dp
+                        val navKey = when {
+                            showStandaloneDetail -> "detail:${selectedDetailRecord?.id}"
+                            uiState.activeTab == Tab.LIBRARY && isExpandedTwoPane -> "tab:LIBRARY_WIDE"
+                            else -> "tab:${uiState.activeTab.name}"
+                        }
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .widthIn(max = contentMaxWidth)
                         ) {
-                            when {
-                                showStandaloneDetail && selectedDetailRecord != null -> {
-                                    StudioAudioDetailPane(
-                                        record = selectedDetailRecord,
-                                        uiState = uiState,
-                                        libraryRecords = libraryRecords,
-                                        showBackButton = true,
-                                        bottomClearance = bottomClearance,
-                                        textActions = launchDetailCallbacks(selectedDetailRecord),
-                                        viewModel = viewModel,
-                                        onSafeStartChooser = safeStartChooser
-                                    )
-                                }
+                            AnimatedContent(
+                                targetState = navKey,
+                                transitionSpec = {
+                                    if (reduceMotion) {
+                                        fadeIn(tween(0)) togetherWith fadeOut(tween(0))
+                                    } else {
+                                        (fadeIn(tween(180)) + slideInVertically(tween(180)) { it / 32 }) togetherWith
+                                            fadeOut(tween(120))
+                                    }
+                                },
+                                label = "studio_main_nav"
+                            ) { destination ->
+                                when {
+                                    destination.startsWith("detail:") && selectedDetailRecord != null -> {
+                                        StudioAudioDetailPane(
+                                            record = selectedDetailRecord,
+                                            uiState = uiState,
+                                            libraryRecords = libraryRecords,
+                                            showBackButton = true,
+                                            bottomClearance = bottomClearance,
+                                            textActions = launchDetailCallbacks(selectedDetailRecord),
+                                            viewModel = viewModel,
+                                            onSafeStartChooser = safeStartChooser
+                                        )
+                                    }
 
-                                uiState.activeTab == Tab.CONVERT -> {
+                                    destination == "tab:CONVERT" -> {
                                     ConvertScreen(
                                         probes = uiState.probes,
                                         customSettings = uiState.customSettings,
@@ -510,7 +537,7 @@ fun StudioApp(
                                     )
                                 }
 
-                                uiState.activeTab == Tab.LIBRARY && isExpandedTwoPane -> {
+                                destination == "tab:LIBRARY_WIDE" -> {
                                     val activeDetail = uiState.selectedDetailRecord
                                     Row(
                                         modifier = Modifier.fillMaxSize(),
@@ -544,6 +571,8 @@ fun StudioApp(
                                                 )
                                             } else {
                                                 EmptyDetailPanePlaceholder(
+                                                    libraryCount = libraryRecords.size,
+                                                    totalDurationMs = libraryRecords.sumOf { it.durationMs },
                                                     modifier = Modifier
                                                         .fillMaxSize()
                                                         .padding(
@@ -557,7 +586,7 @@ fun StudioApp(
                                     }
                                 }
 
-                                uiState.activeTab == Tab.LIBRARY -> {
+                                destination == "tab:LIBRARY" -> {
                                     StudioLibraryPane(
                                         records = libraryRecords,
                                         playlists = playlists,
@@ -568,7 +597,7 @@ fun StudioApp(
                                     )
                                 }
 
-                                uiState.activeTab == Tab.SETTINGS -> {
+                                else -> {
                                     SettingsScreen(
                                         appearanceMode = uiState.appearanceMode,
                                         accentPalette = uiState.accentPalette,
@@ -614,6 +643,7 @@ fun StudioApp(
                                         onClearTempCache = { viewModel.requestConfirmation(ConfirmationAction.ClearCache) }
                                     )
                                 }
+                            }
                             }
 
                             StudioModalSheetsHost(

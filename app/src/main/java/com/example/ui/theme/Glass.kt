@@ -1,16 +1,60 @@
 package com.example.ui.theme
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.unit.dp
+
+/**
+ * Ambient radial studio atmosphere behind Liquid Glass surfaces.
+ * Automatically flattens to a clean solid canvas when [opaque] is true.
+ */
+@Composable
+fun StudioAmbientBackground(
+    opaque: Boolean = LocalReduceTransparency.current,
+    modifier: Modifier = Modifier
+) {
+    val c = Studio.colors
+    if (opaque) {
+        Canvas(modifier = modifier.fillMaxSize()) {
+            drawRect(color = c.background)
+        }
+        return
+    }
+
+    Canvas(modifier = modifier.fillMaxSize()) {
+        drawRect(color = c.background)
+
+        val primaryAlpha = if (c.isDark) 0.16f else 0.085f
+        val secondaryAlpha = if (c.isDark) 0.11f else 0.055f
+        val maxDim = maxOf(size.width, size.height).coerceAtLeast(1f)
+
+        drawRect(
+            brush = Brush.radialGradient(
+                colors = listOf(c.accent.copy(alpha = primaryAlpha), Color.Transparent),
+                center = Offset(size.width * 0.14f, size.height * 0.08f),
+                radius = maxDim * 0.68f
+            )
+        )
+        drawRect(
+            brush = Brush.radialGradient(
+                colors = listOf(c.thirdParty.copy(alpha = secondaryAlpha), Color.Transparent),
+                center = Offset(size.width * 0.88f, size.height * 0.82f),
+                radius = maxDim * 0.62f
+            )
+        )
+    }
+}
 
 /**
  * Refined Liquid Glass surface styling:

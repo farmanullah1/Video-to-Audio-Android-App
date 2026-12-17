@@ -11,11 +11,14 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.room.Room
@@ -41,10 +44,12 @@ import com.example.dsp.PlaybackSpectrumFeed
 import com.example.dsp.RecorderState
 import com.example.engine.CapabilityProber
 import com.example.export.StudioBackupManager
+import com.example.ai.CoverArtStyle
 import com.example.ui.RepeatMode
 import com.example.ui.components.PlaybackQueueSheet
 import com.example.ui.convert.ConvertScreen
 import com.example.ui.convert.GlobalConversionOptions
+import com.example.ui.library.DetailInfoExportSection
 import com.example.ui.library.DetailPlayerSection
 import com.example.ui.library.LibraryScreen
 import com.example.ui.library.PlaylistDetailSheet
@@ -588,5 +593,141 @@ class ExampleRobolectricTest {
         }
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("error_log_item_5").assertIsDisplayed()
+    }
+
+    @Test
+    fun settingsScreen_livePreviewAndNamingTokens_insertTokenCleanly() {
+        var latestTemplate = "{source_name_clean}"
+        composeTestRule.setContent {
+            StudioTheme(mode = AppearanceMode.DARK, accentPalette = StudioAccentPalette.VIOLET, reduceMotion = true) {
+                SettingsScreen(
+                    appearanceMode = AppearanceMode.DARK,
+                    accentPalette = StudioAccentPalette.VIOLET,
+                    reduceTransparency = false,
+                    defaultPreset = Preset.MUSIC,
+                    defaultFormat = OutputFormat.M4A,
+                    namingTemplate = "{source_name_clean}",
+                    storageStats = StorageStats(
+                        libraryBytes = 10_000_000L,
+                        cacheBytes = 1_000_000L,
+                        availableBytes = 10_000_000_000L,
+                        trackCount = 4
+                    ),
+                    bottomClearance = 0.dp,
+                    onAppearanceChange = {},
+                    onReduceTransparencyChange = {},
+                    onDefaultPresetChange = {},
+                    onDefaultFormatChange = {},
+                    onNamingTemplateChange = { latestTemplate = it },
+                    onClearTempCache = {}
+                )
+            }
+        }
+
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("settings_theme_preview").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNode(hasScrollToIndexAction()).performScrollToIndex(3)
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("naming_token_artist").performScrollTo().performClick()
+        composeTestRule.waitForIdle()
+        assertEquals("{source_name_clean}_{artist}", latestTemplate)
+    }
+
+    @Test
+    fun libraryScreen_filterNoMatch_showsResetFiltersAndRecovers() {
+        val sampleTrack = buildSampleTrack()
+        composeTestRule.setContent {
+            StudioTheme(mode = AppearanceMode.LIGHT, reduceMotion = true) {
+                LibraryScreen(
+                    records = listOf(sampleTrack),
+                    currentlyPlayingId = null,
+                    isPlaying = false,
+                    playbackProgress = 0f,
+                    bottomClearance = 0.dp,
+                    onSelectRecord = {},
+                    onTogglePlay = {},
+                    onToggleFavorite = { _, _ -> },
+                    onShare = {},
+                    onExportToMusic = {},
+                    onDelete = {},
+                    onBatchFavorite = { _, _ -> },
+                    onBatchExportToMusic = {},
+                    onBatchDelete = {},
+                    onNavigateToConvert = {}
+                )
+            }
+        }
+
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("audio_card_101").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("library_search_input").performTextInput("zzznomatch")
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("library_reset_filters_button").performScrollTo().assertIsDisplayed().performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("audio_card_101").assertIsDisplayed()
+    }
+
+    @Test
+    fun detailInfoExportSection_nanoBananaCoverStudio_selectsStyleModelAndTriggersGenerate() {
+        var capturedStyle: CoverArtStyle? = null
+        var capturedPrompt: String? = null
+        var capturedPro: Boolean? = null
+        var capturedRemix: Boolean? = null
+        val trackWithArt = buildSampleTrack().copy(albumArtUri = "file:///tmp/existing_cover.jpg")
+
+        composeTestRule.setContent {
+            StudioTheme(mode = AppearanceMode.DARK, reduceMotion = true) {
+                Box(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    DetailInfoExportSection(
+                        record = trackWithArt,
+                        isBusy = false,
+                        hasActiveFx = false,
+                        playbackSpeed = 1.0f,
+                        playbackPitch = 1.0f,
+                        masteringCompress = false,
+                        masteringVocalRemover = false,
+                        onMasteringCompressChange = {},
+                        onMasteringVocalRemoverChange = {},
+                        onUpdateCoverArt = {},
+                        aiCoverErrorMessage = "Quota test notice",
+                        onGenerateAiCoverArt = { style, prompt, usePro, remix ->
+                            capturedStyle = style
+                            capturedPrompt = prompt
+                            capturedPro = usePro
+                            capturedRemix = remix
+                        },
+                        onUpdateMetadata = { _, _, _, _, _ -> },
+                        onExportAudiogram = {},
+                        onSetRingtone = {},
+                        onTranscodeFormat = {},
+                        onBakePlaybackEffects = {},
+                        onShareZipBundle = {},
+                        onStartWifiShare = {},
+                        onExportToMusic = {},
+                        onShare = {}
+                    )
+                }
+            }
+        }
+
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("ai_cover_error_banner").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("remix_ai_cover_button").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("ai_cover_style_neon_synth").performScrollTo().performClick()
+        composeTestRule.onNodeWithTag("ai_cover_prompt_input").performScrollTo().performTextInput("Midnight synth aura")
+        composeTestRule.onNodeWithTag("generate_ai_cover_button").performScrollTo().performClick()
+        composeTestRule.waitForIdle()
+
+        assertEquals(CoverArtStyle.NEON_SYNTH, capturedStyle)
+        assertEquals("Midnight synth aura", capturedPrompt)
+        assertEquals(true, capturedPro)
+        assertEquals(false, capturedRemix)
+
+        composeTestRule.onNodeWithTag("ai_cover_model_toggle").performScrollTo().performClick()
+        composeTestRule.onNodeWithTag("remix_ai_cover_button").performScrollTo().performClick()
+        composeTestRule.waitForIdle()
+
+        assertEquals(false, capturedPro)
+        assertEquals(true, capturedRemix)
     }
 }

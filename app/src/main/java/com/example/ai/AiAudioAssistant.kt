@@ -1,6 +1,7 @@
 package com.example.ai
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.util.Log
 import com.example.data.AudioEntity
 import com.example.diagnostics.ErrorLogManager
@@ -12,8 +13,10 @@ import com.google.firebase.Firebase
 import com.google.firebase.FirebaseApp
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
+import com.google.firebase.ai.type.ImagePart
 import com.google.firebase.ai.type.QuotaExceededException
 import com.google.firebase.ai.type.RequestTimeoutException
+import com.google.firebase.ai.type.ResponseModality
 import com.google.firebase.ai.type.Schema
 import com.google.firebase.ai.type.ServerException
 import com.google.firebase.ai.type.ThinkingLevel
@@ -32,8 +35,11 @@ import org.json.JSONObject
 private const val TAG = "AiAudioAssistant"
 private const val PRIMARY_MODEL_ID = "gemini-4-hydrogen"
 private const val FALLBACK_MODEL_ID = "gemini-3.5-flash-lite"
+private const val IMAGE_PRO_MODEL_ID = "gemini-3-pro-image"
+private const val IMAGE_FAST_MODEL_ID = "gemini-nano-banana-2.1"
 private const val PRIMARY_TIMEOUT_MS = 25_000L
 private const val FALLBACK_TIMEOUT_MS = 35_000L
+private const val IMAGE_GEN_TIMEOUT_MS = 60_000L
 
 private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
 private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
@@ -63,6 +69,29 @@ sealed interface AiStreamEvent {
     data class Streaming(val partialText: String) : AiStreamEvent
     data class Completed(val text: String, val usedCompressedPreview: Boolean) : AiStreamEvent
     data class Error(val message: String) : AiStreamEvent
+}
+
+enum class CoverArtStyle(val label: String, val promptDirection: String) {
+    STUDIO_VINYL(
+        "Studio Vinyl",
+        "Sleek dark studio vinyl aesthetic with subtle metallic rims, balanced rim lighting, and tactile matte shadows."
+    ),
+    LIQUID_GLASS(
+        "Liquid Glass",
+        "Translucent frosted glass layers, crisp specular reflections, refractive azure and soft violet highlights."
+    ),
+    NEON_SYNTH(
+        "Neon Synth",
+        "Atmospheric analog synthwave lighting, luminous electric highlights, deep midnight backdrop, clean modern composition."
+    ),
+    MINIMAL_MONO(
+        "Minimalist",
+        "Architectural minimalist graphic album art, sculptural geometry, quiet neutral tones, crisp gallery contrast."
+    ),
+    ATMOSPHERIC(
+        "Atmospheric",
+        "Painterly ambient fine-art landscape/abstract texture evoking rich acoustic depth and cinematic emotion."
+    )
 }
 
 class AiAudioAssistant {
@@ -130,6 +159,22 @@ class AiAudioAssistant {
 
     private val fallbackInsightsModel by lazy {
         createStructuredInsightsModel(FALLBACK_MODEL_ID, ThinkingLevel.MINIMAL)
+    }
+
+    private fun createImageModel(modelName: String): GenerativeModel =
+        Firebase.ai.generativeModel(
+            modelName = modelName,
+            generationConfig = generationConfig {
+                responseModalities = listOf(ResponseModality.IMAGE)
+            }
+        )
+
+    private val proImageModel by lazy {
+        createImageModel(IMAGE_PRO_MODEL_ID)
+    }
+
+    private val fastImageModel by lazy {
+        createImageModel(IMAGE_FAST_MODEL_ID)
     }
 
     private fun isTransientAiFailure(e: Exception): Boolean {
@@ -444,6 +489,138 @@ class AiAudioAssistant {
             )
             Result.failure(e)
         }
+    }
+
+    suspend fun generateAlbumCoverArt(
+        context: Context,
+        record: AudioEntity,
+        style: CoverArtStyle,
+        customPrompt: String,
+        useProModel: Boolean = true,
+        remixSourceBitmap: Bitmap? = null
+    ): Result<Bitmap> {
+        if (!ensureFirebaseReady(context)) {
+            return Result.failure(IllegalStateException("Firebase AI is not configured for this build."))
+        }
+        val promptText = buildCoverArtPrompt(
+            record = record,
+            style = style,
+            customPrompt = customPrompt,
+            isRemix = remixSourceBitmap != null
+        )
+
+        suspend fun requestBitmap(model: GenerativeModel): Bitmap? {
+            val response = if (remixSourceBitmap != null) {
+                model.generateContent(
+                    content {
+                        image(remixSourceBitmap)
+                        text(promptText)
+                    }
+                )
+            } else {
+                model.generateContent(promptText)
+            }
+            return response.candidates
+                .firstOrNull()
+                ?.content
+                ?.parts
+                ?.filterIsInstance<ImagePart>()
+                ?.firstOrNull()
+                ?.image
+        }
+
+        val activeModelId = if (useProModel) IMAGE_PRO_MODEL_ID else IMAGE_FAST_MODEL_ID
+        return try {
+            val bitmap = if (useProModel) {
+                try {
+                    withTimeout(IMAGE_GEN_TIMEOUT_MS) { requestBitmap(proImageModel) }
+                } catch (e: TimeoutCancellationException) {
+                    currentCoroutineContext().ensureActive()
+                    Log.w(TAG, "Nano Banana Pro timed out; falling back to $IMAGE_FAST_MODEL_ID", e)
+                    withTimeout(IMAGE_GEN_TIMEOUT_MS) { requestBitmap(fastImageModel) }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    if (!isTransientAiFailure(e)) throw e
+                    currentCoroutineContext().ensureActive()
+                    Log.w(TAG, "Nano Banana Pro hit transient error; falling back to $IMAGE_FAST_MODEL_ID", e)
+                    withTimeout(IMAGE_GEN_TIMEOUT_MS) { requestBitmap(fastImageModel) }
+                }
+            } else {
+                withTimeout(IMAGE_GEN_TIMEOUT_MS) { requestBitmap(fastImageModel) }
+            }
+
+            if (bitmap != null) {
+                Result.success(bitmap)
+            } else {
+                Result.failure(IllegalStateException("Nano Banana did not return an image. Please refine your prompt and retry."))
+            }
+        } catch (e: TimeoutCancellationException) {
+            Log.e(TAG, "Nano Banana cover generation timed out", e)
+            ErrorLogManager.recordNonFatal(
+                tag = "ai_cover_art",
+                throwable = e,
+                title = "AI Cover Art Timed Out",
+                message = "Image generation timed out after 60 seconds.",
+                severity = ErrorSeverity.WARNING,
+                contextMap = mapOf("model" to activeModelId, "style" to style.name)
+            )
+            Result.failure(IllegalStateException("Image generation timed out after 60 seconds. Please try again."))
+        } catch (e: QuotaExceededException) {
+            Log.e(TAG, "Nano Banana quota exceeded", e)
+            ErrorLogManager.recordNonFatal(
+                tag = "ai_cover_art",
+                throwable = e,
+                title = "AI Cover Art Quota Reached",
+                severity = ErrorSeverity.WARNING,
+                contextMap = mapOf("model" to activeModelId)
+            )
+            Result.failure(IllegalStateException("Image generation quota reached (requires Blaze plan or wait for quota reset)."))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Nano Banana cover generation failed", e)
+            ErrorLogManager.recordNonFatal(
+                tag = "ai_cover_art",
+                throwable = e,
+                title = "AI Cover Art Failed",
+                severity = ErrorSeverity.ERROR,
+                contextMap = mapOf("model" to activeModelId, "style" to style.name)
+            )
+            Result.failure(e)
+        }
+    }
+
+    private fun buildCoverArtPrompt(
+        record: AudioEntity,
+        style: CoverArtStyle,
+        customPrompt: String,
+        isRemix: Boolean
+    ): String = buildString {
+        if (isRemix) {
+            appendLine("Transform and restyle the attached image into a cohesive, studio-grade square album cover artwork.")
+            appendLine("Preserve the recognizable subject or visual mood while elevating lighting, depth, and texture.")
+        } else {
+            appendLine("Create a cohesive, studio-grade square album cover artwork inspired by this audio track:")
+        }
+        appendLine("- Track title theme: ${record.title}")
+        if (record.artist.isNotBlank() && !record.artist.equals("Unknown Artist", ignoreCase = true)) {
+            appendLine("- Artist/creator mood: ${record.artist}")
+        }
+        if (record.genre.isNotBlank() && !record.genre.equals("General", ignoreCase = true)) {
+            appendLine("- Genre: ${record.genre}")
+        }
+        if (record.aiSummary.isNotBlank()) {
+            appendLine("- Audio atmosphere: ${record.aiSummary.take(220)}")
+        }
+        if (record.smartTagList.isNotEmpty()) {
+            appendLine("- Visual motif tags: ${record.smartTagList.take(5).joinToString(", ")}")
+        }
+        appendLine("- Art direction (${style.label}): ${style.promptDirection}")
+        if (customPrompt.isNotBlank()) {
+            appendLine("- Custom user visual direction: ${customPrompt.trim().take(280)}")
+        }
+        append("Full-bleed 1:1 square artwork, centered visual focal point, no borders, no typography, no letters, no watermarks.")
     }
 
     private fun buildSrtPrompt(title: String, prep: PreparedAiChunk): String = buildString {

@@ -79,6 +79,25 @@ object CoverArtManager {
         }
     }
 
+    suspend fun persistGeneratedCover(
+        context: Context,
+        bitmap: Bitmap,
+        recordId: Long
+    ): String? = withContext(Dispatchers.IO) {
+        try {
+            val scaled = scaleBitmap(bitmap, maxDimPx = 768)
+            val coversDir = File(context.filesDir, COVERS_DIR).apply { if (!exists()) mkdirs() }
+            val outFile = File(coversDir, "ai_cover_${recordId}_${System.currentTimeMillis()}.jpg")
+            FileOutputStream(outFile).use { fos ->
+                scaled.compress(Bitmap.CompressFormat.JPEG, 90, fos)
+            }
+            if (scaled !== bitmap) scaled.recycle()
+            Uri.fromFile(outFile).toString()
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     fun deleteCoverIfInternal(context: Context, uriString: String?) {
         if (uriString.isNullOrBlank()) return
         sessionBitmapCache.snapshot().keys

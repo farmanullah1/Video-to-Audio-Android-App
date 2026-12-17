@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Audiotrack
+import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.outlined.Audiotrack
@@ -37,6 +38,8 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -46,6 +49,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.ui.theme.LocalReduceMotion
 import com.example.ui.theme.LocalReduceTransparency
 import com.example.ui.theme.Studio
 import com.example.ui.theme.StudioType
@@ -66,7 +70,10 @@ fun FloatingTabBar(
     modifier: Modifier = Modifier
 ) {
     val c = Studio.colors
+    val reduceMotion = LocalReduceMotion.current
+    val haptic = LocalHapticFeedback.current
     val pillShape = RoundedCornerShape(percent = 50)
+    val badgeLabel = if (queueBadgeCount > 99) "99+" else queueBadgeCount.toString()
 
     Box(
         modifier = modifier
@@ -97,17 +104,17 @@ fun FloatingTabBar(
 
                 val itemBg by animateColorAsState(
                     targetValue = if (active) c.accentSoft else Color.Transparent,
-                    animationSpec = tween(200),
+                    animationSpec = tween(if (reduceMotion) 0 else 200),
                     label = "tabBg"
                 )
                 val itemTint by animateColorAsState(
                     targetValue = if (active) c.accent else c.labelSecondary,
-                    animationSpec = tween(200),
+                    animationSpec = tween(if (reduceMotion) 0 else 200),
                     label = "tabTint"
                 )
                 val itemScale by animateFloatAsState(
-                    targetValue = if (active) 1f else 0.96f,
-                    animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                    targetValue = if (active || reduceMotion) 1f else 0.96f,
+                    animationSpec = if (reduceMotion) tween(0) else spring(stiffness = Spring.StiffnessMediumLow),
                     label = "tabScale"
                 )
 
@@ -137,7 +144,12 @@ fun FloatingTabBar(
                                 Modifier
                             }
                         )
-                        .clickable(role = Role.Tab) { onSelect(tab) }
+                        .clickable(role = Role.Tab) {
+                            if (!active) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
+                            onSelect(tab)
+                        }
                         .semantics {
                             this.selected = active
                             contentDescription = if (tab == Tab.CONVERT && queueBadgeCount > 0) {
@@ -170,7 +182,7 @@ fun FloatingTabBar(
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Text(
-                                        text = queueBadgeCount.toString(),
+                                        text = badgeLabel,
                                         style = StudioType.mono,
                                         fontSize = 8.sp,
                                         fontWeight = FontWeight.Bold,
@@ -204,7 +216,10 @@ fun StudioNavigationRail(
     modifier: Modifier = Modifier
 ) {
     val c = Studio.colors
+    val reduceMotion = LocalReduceMotion.current
+    val haptic = LocalHapticFeedback.current
     val railShape = RoundedCornerShape(26.dp)
+    val badgeLabel = if (queueBadgeCount > 99) "99+" else queueBadgeCount.toString()
 
     Column(
         modifier = modifier
@@ -220,6 +235,22 @@ fun StudioNavigationRail(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
+        Box(
+            modifier = Modifier
+                .size(38.dp)
+                .clip(CircleShape)
+                .background(c.accentSoft)
+                .border(0.75.dp, c.accent.copy(alpha = 0.35f), CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Default.GraphicEq,
+                contentDescription = null,
+                tint = c.accent,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+
         Tab.entries.forEach { tab ->
             val active = tab == selected
             val icon = when (tab) {
@@ -229,12 +260,12 @@ fun StudioNavigationRail(
             }
             val itemBg by animateColorAsState(
                 targetValue = if (active) c.accentSoft else Color.Transparent,
-                animationSpec = tween(200),
+                animationSpec = tween(if (reduceMotion) 0 else 200),
                 label = "railBg"
             )
             val itemTint by animateColorAsState(
                 targetValue = if (active) c.accent else c.labelSecondary,
-                animationSpec = tween(200),
+                animationSpec = tween(if (reduceMotion) 0 else 200),
                 label = "railTint"
             )
 
@@ -248,7 +279,12 @@ fun StudioNavigationRail(
                         if (active) Modifier.border(0.85.dp, c.accent.copy(alpha = 0.35f), RoundedCornerShape(16.dp))
                         else Modifier
                     )
-                    .clickable(role = Role.Tab) { onSelect(tab) }
+                    .clickable(role = Role.Tab) {
+                        if (!active) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        }
+                        onSelect(tab)
+                    }
                     .semantics {
                         this.selected = active
                         contentDescription = if (tab == Tab.CONVERT && queueBadgeCount > 0) {
@@ -277,7 +313,7 @@ fun StudioNavigationRail(
                                 .padding(horizontal = 4.dp, vertical = 1.dp)
                         ) {
                             Text(
-                                text = queueBadgeCount.toString(),
+                                text = badgeLabel,
                                 style = StudioType.mono,
                                 fontSize = 8.sp,
                                 color = Color.White,
