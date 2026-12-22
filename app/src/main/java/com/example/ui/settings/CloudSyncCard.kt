@@ -1,11 +1,14 @@
 package com.example.ui.settings
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.CloudDone
@@ -43,10 +46,12 @@ import com.example.data.AudioRepository
 import com.example.data.SettingsRepository
 import com.example.domain.OutputFormat
 import com.example.domain.Preset
+import androidx.compose.ui.draw.clip
 import com.example.ui.components.GroupedCard
 import com.example.ui.components.Hairline
 import com.example.ui.components.PrimaryButton
 import com.example.ui.components.SecondaryButton
+import com.example.ui.components.StudioSwitch
 import com.example.ui.theme.Studio
 import com.example.ui.theme.StudioAccentPalette
 import com.example.ui.theme.StudioType
@@ -55,6 +60,7 @@ import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
 
 @Composable
 fun CloudSyncCard(
@@ -182,6 +188,7 @@ private fun SignedInCloudSyncContent(
 
     val streamState by cloudVm.cloudSnapshot.collectAsStateWithLifecycle()
     val syncStatus by cloudVm.syncStatus.collectAsStateWithLifecycle()
+    val syncCoverThumbnails by settingsRepository.syncCoverThumbnails.collectAsStateWithLifecycle(initialValue = true)
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(
@@ -214,12 +221,43 @@ private fun SignedInCloudSyncContent(
             }
             is CloudStreamState.Success -> {
                 val snap = st.data
+                val coverLabel = if (syncStatus.coversCount > 0) " • ${syncStatus.coversCount} covers" else ""
                 Text(
-                    text = "Cloud Library: ${snap.tracks.size} tracks • ${snap.playlists.size} playlists • ${snap.bookmarks.size} bookmarks",
+                    text = "Cloud Library: ${snap.tracks.size} tracks • ${snap.playlists.size} playlists • ${snap.bookmarks.size} bookmarks$coverLabel",
                     style = StudioType.footnote,
                     color = c.label
                 )
             }
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .defaultMinSize(minHeight = 48.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .clickable(enabled = !syncStatus.isSyncing && !isSigningOut) {
+                    scope.launch { settingsRepository.setSyncCoverThumbnails(!syncCoverThumbnails) }
+                }
+                .padding(vertical = 2.dp)
+                .testTag("cloud_sync_covers_toggle"),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                Text(text = "Sync Cover Thumbnails", style = StudioType.subhead, color = c.label)
+                Text(
+                    text = "Compressed 256×256 WebP/JPEG artwork backed up per track",
+                    style = StudioType.caption,
+                    color = c.labelSecondary
+                )
+            }
+            StudioSwitch(
+                checked = syncCoverThumbnails,
+                enabled = !syncStatus.isSyncing && !isSigningOut,
+                onCheckedChange = { enabled ->
+                    scope.launch { settingsRepository.setSyncCoverThumbnails(enabled) }
+                }
+            )
         }
 
         val effectiveLastSync = maxOf(lastCloudSyncMs, syncStatus.lastSyncedMs)
@@ -251,6 +289,8 @@ private fun SignedInCloudSyncContent(
                     dynamicArtworkTint = dynamicArtworkTint,
                     defaultFormat = defaultFormat,
                     defaultPreset = defaultPreset,
+                    appContext = context.applicationContext,
+                    syncCoverThumbnails = syncCoverThumbnails,
                     onCompleteMessage = onToastMessage
                 )
             },

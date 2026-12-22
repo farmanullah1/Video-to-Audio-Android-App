@@ -3,10 +3,12 @@ package com.example.ui.library
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -20,6 +22,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Bedtime
@@ -30,12 +33,16 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -45,15 +52,20 @@ import com.example.ai.AiTrackInsights
 import com.example.ai.CoverArtStyle
 import com.example.data.AudioEntity
 import com.example.data.BookmarkEntity
+import com.example.data.CoverHistoryEntry
 import com.example.domain.OutputFormat
 import com.example.dsp.ChapterMarker
+import com.example.dsp.EqualizerState
 import com.example.ui.RepeatMode
 import com.example.ui.TextImportTarget
+import com.example.ui.components.AnimatedPlayingEqualizerBars
+import com.example.ui.components.Hairline
 import com.example.ui.components.KaraokeLyricsView
 import com.example.ui.components.SleepTimerChip
 import com.example.ui.components.StudioFilterChip
 import com.example.ui.components.StudioProgress
 import com.example.ui.theme.LocalReduceMotion
+import com.example.ui.theme.LocalReduceTransparency
 import com.example.ui.theme.Studio
 import com.example.ui.theme.StudioType
 
@@ -131,12 +143,14 @@ fun AudioDetailScreen(
     hasActiveFx: Boolean = false,
     spectrumBands: List<Float> = emptyList(),
     bookmarks: List<BookmarkEntity> = emptyList(),
+    equalizerState: EqualizerState = EqualizerState(),
     masteringCompress: Boolean = false,
     masteringVocalRemover: Boolean = false,
     onAddBookmark: (String) -> Unit = {},
     onDeleteBookmark: (Long) -> Unit = {},
     onMasteringCompressChange: (Boolean) -> Unit = {},
     onMasteringVocalRemoverChange: (Boolean) -> Unit = {},
+    onMasterCleanPodcast: () -> Unit = {},
     aiBusyTrackId: Long? = null,
     aiStreamingTranscript: String? = null,
     aiStatusMessage: String? = null,
@@ -149,116 +163,180 @@ fun AudioDetailScreen(
     onCancelAiJob: () -> Unit = {},
     aiCoverBusyTrackId: Long? = null,
     aiCoverErrorMessage: String? = null,
+    coverHistory: List<CoverHistoryEntry> = emptyList(),
+    onSelectCoverHistory: (CoverHistoryEntry) -> Unit = {},
+    onDeleteCoverHistory: (CoverHistoryEntry) -> Unit = {},
     onGenerateAiCoverArt: (style: CoverArtStyle, customPrompt: String, useProModel: Boolean, remixExisting: Boolean) -> Unit = { _, _, _, _ -> },
     onCancelAiCoverJob: () -> Unit = {},
     onExportAudiogram: () -> Unit = {},
+    scrubAuditionEnabled: Boolean = false,
+    onToggleScrubAudition: (Boolean) -> Unit = {},
+    onScrubAudition: ((Float) -> Unit)? = null,
+    onScrubEnd: (() -> Unit)? = null,
     onShowMessage: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     BackHandler(enabled = showBackButton) { onBack() }
     val c = Studio.colors
     val reduceMotion = LocalReduceMotion.current
+    val reduceTransparency = LocalReduceTransparency.current
+    val haptic = LocalHapticFeedback.current
     var activeTab by remember { mutableStateOf(DetailTab.PLAYER) }
+    val listState = rememberLazyListState()
+    val isHeaderScrolled by remember {
+        derivedStateOf {
+            listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 10
+        }
+    }
+    val headerBackdrop by animateColorAsState(
+        targetValue = when {
+            !isHeaderScrolled -> Color.Transparent
+            reduceTransparency -> c.surface
+            else -> c.glass.copy(alpha = if (c.isDark) 0.78f else 0.88f)
+        },
+        animationSpec = tween(if (reduceMotion) 0 else 180),
+        label = "detail_header_bg"
+    )
 
     Column(
         modifier = modifier.fillMaxSize()
     ) {
-        // Unified Top Bar with status-bar breathing gap
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = Studio.topHeaderSpacing, start = 8.dp, end = 8.dp, bottom = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+                .background(headerBackdrop)
         ) {
-            if (showBackButton) {
-                IconButton(
-                    onClick = onBack,
+            // Unified Top Bar with status-bar breathing gap
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = Studio.topHeaderSpacing, start = 8.dp, end = 8.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                if (showBackButton) {
+                    IconButton(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onBack()
+                        },
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("detail_back_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Back",
+                            tint = c.label
+                        )
+                    }
+                } else {
+                    Spacer(modifier = Modifier.width(12.dp))
+                }
+                Row(
                     modifier = Modifier
-                        .size(48.dp)
-                        .testTag("detail_back_button")
+                        .weight(1f)
+                        .padding(horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = if (showBackButton) Arrangement.Center else Arrangement.Start
                 ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "Back",
-                        tint = c.label
+                    if (isPlaying) {
+                        AnimatedPlayingEqualizerBars(
+                            isPlaying = true,
+                            tint = c.accent,
+                            modifier = Modifier
+                                .padding(end = 6.dp)
+                                .size(width = 14.dp, height = 14.dp)
+                                .testTag("detail_playing_bars")
+                        )
+                    }
+                    Text(
+                        text = record.title,
+                        style = StudioType.headline,
+                        color = c.label,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = if (showBackButton) TextAlign.Center else TextAlign.Start
                     )
                 }
-            } else {
-                Spacer(modifier = Modifier.width(12.dp))
-            }
-            Text(
-                text = record.title,
-                style = StudioType.headline,
-                color = c.label,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = if (showBackButton) TextAlign.Center else TextAlign.Start,
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(horizontal = 4.dp)
-            )
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                if (sleepTimerRemainingSeconds != null && sleepTimerRemainingSeconds > 0L) {
-                    SleepTimerChip(
-                        remainingSeconds = sleepTimerRemainingSeconds,
-                        onClick = onOpenSleepTimer,
-                        modifier = Modifier.testTag("active_sleep_timer_chip")
-                    )
-                } else {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    if (sleepTimerRemainingSeconds != null && sleepTimerRemainingSeconds > 0L) {
+                        SleepTimerChip(
+                            remainingSeconds = sleepTimerRemainingSeconds,
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onOpenSleepTimer()
+                            },
+                            modifier = Modifier.testTag("active_sleep_timer_chip")
+                        )
+                    } else {
+                        IconButton(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onOpenSleepTimer()
+                            },
+                            modifier = Modifier.size(48.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Bedtime,
+                                contentDescription = "Sleep Timer",
+                                tint = c.labelSecondary
+                            )
+                        }
+                    }
                     IconButton(
-                        onClick = onOpenSleepTimer,
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onOpenEqualizer()
+                        },
                         modifier = Modifier.size(48.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Default.Bedtime,
-                            contentDescription = "Sleep Timer",
-                            tint = c.labelSecondary
+                            imageVector = Icons.Default.Tune,
+                            contentDescription = "Equalizer",
+                            tint = c.accent
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onToggleFavorite(!record.favorite)
+                        },
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (record.favorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                            contentDescription = if (record.favorite) "Remove from Favorites" else "Add to Favorites",
+                            tint = if (record.favorite) c.danger else c.labelSecondary
                         )
                     }
                 }
-                IconButton(
-                    onClick = onOpenEqualizer,
-                    modifier = Modifier.size(48.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Tune,
-                        contentDescription = "Equalizer",
-                        tint = c.accent
-                    )
-                }
-                IconButton(
-                    onClick = { onToggleFavorite(!record.favorite) },
-                    modifier = Modifier.size(48.dp)
-                ) {
-                    Icon(
-                        imageVector = if (record.favorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                        contentDescription = if (record.favorite) "Remove from Favorites" else "Add to Favorites",
-                        tint = if (record.favorite) c.danger else c.labelSecondary
+            }
+
+            // Horizontally Scrollable Pill Tabs (never wrap or clip)
+            LazyRow(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 10.dp),
+                contentPadding = PaddingValues(horizontal = Studio.screenPadding),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(DetailTab.entries, key = { it.name }) { tab ->
+                    StudioFilterChip(
+                        label = tab.label,
+                        selected = tab == activeTab,
+                        onClick = { activeTab = tab },
+                        modifier = Modifier.testTag("detail_tab_${tab.name.lowercase()}")
                     )
                 }
             }
         }
 
-        // Horizontally Scrollable Pill Tabs (never wrap or clip)
-        LazyRow(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(bottom = 10.dp),
-            contentPadding = PaddingValues(horizontal = Studio.screenPadding),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            items(DetailTab.entries, key = { it.name }) { tab ->
-                StudioFilterChip(
-                    label = tab.label,
-                    selected = tab == activeTab,
-                    onClick = { activeTab = tab },
-                    modifier = Modifier.testTag("detail_tab_${tab.name.lowercase()}")
-                )
-            }
+        if (isHeaderScrolled) {
+            Hairline()
         }
 
         if (isBusy) {
@@ -281,6 +359,7 @@ fun AudioDetailScreen(
             modifier = Modifier.fillMaxSize()
         ) { currentTab ->
             LazyColumn(
+                state = listState,
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(horizontal = Studio.screenPadding)
@@ -326,7 +405,13 @@ fun AudioDetailScreen(
                                 bookmarks = bookmarks,
                                 onAddBookmark = onAddBookmark,
                                 onDeleteBookmark = onDeleteBookmark,
-                                hasActiveFx = hasActiveFx
+                                hasActiveFx = hasActiveFx,
+                                equalizerState = equalizerState,
+                                masteringCompress = masteringCompress,
+                                scrubAuditionEnabled = scrubAuditionEnabled,
+                                onToggleScrubAudition = onToggleScrubAudition,
+                                onScrubAudition = onScrubAudition,
+                                onScrubEnd = onScrubEnd
                             )
                         }
 
@@ -391,6 +476,24 @@ fun AudioDetailScreen(
                                 onGenerateSpeechCues = onGenerateSpeechCues
                             )
                         }
+                        item {
+                            DetailCueEditorSection(
+                                record = record,
+                                bookmarks = bookmarks,
+                                chapters = aiInsights?.chapters.orEmpty(),
+                                isBusy = isBusy,
+                                onSeekToMs = { targetMs ->
+                                    if (record.durationMs > 0L) {
+                                        onSeek((targetMs.toFloat() / record.durationMs.toFloat()).coerceIn(0f, 1f))
+                                    }
+                                },
+                                onExportClipSegment = { startMs, endMs ->
+                                    onTrimAndSave(startMs, endMs)
+                                },
+                                onUpdateTranscript = onUpdateTranscript,
+                                onExportSrtContent = onExportTranscript
+                            )
+                        }
                     }
                     DetailTab.INFO -> {
                         item {
@@ -407,6 +510,9 @@ fun AudioDetailScreen(
                                 onUpdateCoverArt = onUpdateCoverArt,
                                 aiCoverBusyTrackId = aiCoverBusyTrackId,
                                 aiCoverErrorMessage = aiCoverErrorMessage,
+                                coverHistory = coverHistory,
+                                onSelectCoverHistory = onSelectCoverHistory,
+                                onDeleteCoverHistory = onDeleteCoverHistory,
                                 onGenerateAiCoverArt = onGenerateAiCoverArt,
                                 onCancelAiCoverJob = onCancelAiCoverJob,
                                 onUpdateMetadata = onUpdateMetadata,
@@ -414,6 +520,7 @@ fun AudioDetailScreen(
                                 onSetRingtone = onSetRingtone,
                                 onTranscodeFormat = onTranscodeFormat,
                                 onBakePlaybackEffects = onBakePlaybackEffects,
+                                onMasterCleanPodcast = onMasterCleanPodcast,
                                 onShareZipBundle = onShareZipBundle,
                                 onStartWifiShare = onStartWifiShare,
                                 onExportToMusic = onExportToMusic,

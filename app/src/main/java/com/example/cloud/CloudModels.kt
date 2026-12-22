@@ -169,6 +169,42 @@ data class CloudBookmark(
     )
 }
 
+@Keep
+@IgnoreExtraProperties
+data class CloudCoverThumbnail(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val trackSyncId: String = "",
+    val mimeType: String = "image/jpeg",
+    val width: Long = 256L,
+    val height: Long = 256L,
+    val thumbnailBase64: String = "",
+    val sourceHash: String = "",
+    val createdAt: Timestamp? = null,
+    val updatedAt: Timestamp? = null
+) {
+    fun toCreateMap(uid: String): Map<String, Any> = mapOf(
+        "userId" to uid,
+        "trackSyncId" to sanitizeFirestoreId(trackSyncId),
+        "mimeType" to if (mimeType == "image/webp") "image/webp" else "image/jpeg",
+        "width" to width.coerceIn(1L, 512L),
+        "height" to height.coerceIn(1L, 512L),
+        "thumbnailBase64" to thumbnailBase64.take(CoverThumbnailCodec.MAX_BASE64_LENGTH),
+        "sourceHash" to sourceHash.trim().take(128),
+        "createdAt" to FieldValue.serverTimestamp(),
+        "updatedAt" to FieldValue.serverTimestamp()
+    )
+
+    fun toUpdateMap(): Map<String, Any> = mapOf(
+        "mimeType" to if (mimeType == "image/webp") "image/webp" else "image/jpeg",
+        "width" to width.coerceIn(1L, 512L),
+        "height" to height.coerceIn(1L, 512L),
+        "thumbnailBase64" to thumbnailBase64.take(CoverThumbnailCodec.MAX_BASE64_LENGTH),
+        "sourceHash" to sourceHash.trim().take(128),
+        "updatedAt" to FieldValue.serverTimestamp()
+    )
+}
+
 fun sanitizeFirestoreId(raw: String): String {
     val clean = raw.replace(Regex("[^a-zA-Z0-9_\\-]"), "_").take(128)
     return clean.ifEmpty { "item_default" }

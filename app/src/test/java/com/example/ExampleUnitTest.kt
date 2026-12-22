@@ -157,8 +157,9 @@ class ExampleUnitTest {
 
     @Test
     fun presetsAndFormats_exposeExpectedDefaults() {
-        assertEquals(6, com.example.domain.Preset.entries.size)
+        assertEquals(7, com.example.domain.Preset.entries.size)
         assertEquals("Music", com.example.domain.Preset.MUSIC.label)
+        assertEquals("Clean Podcast", com.example.domain.Preset.CLEAN_PODCAST.label)
         assertEquals("Lossless", com.example.domain.Preset.LOSSLESS.label)
         assertTrue(!com.example.domain.OutputFormat.WAV.hasBitrate)
         assertTrue(com.example.domain.OutputFormat.M4A.hasBitrate)

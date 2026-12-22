@@ -24,7 +24,9 @@ import java.nio.ByteOrder
 import kotlin.math.abs
 import kotlin.math.max
 
-class WavEngine : AudioEngine {
+class WavEngine(
+    private val extractorFactory: () -> MediaExtractor = { MediaExtractor() }
+) : AudioEngine {
 
     override val id: String = "WavEngine"
 
@@ -40,14 +42,15 @@ class WavEngine : AudioEngine {
     ): Flow<EngineEvent> = flow {
         emit(EngineEvent.Stage("Preparing WAV decoding"))
 
-        val extractor = MediaExtractor()
-        val pfd = context.contentResolver.openFileDescriptor(probe.uri, "r")
-            ?: throw IllegalStateException("Cannot access source file")
+        val extractor = extractorFactory()
+        var pfd: android.os.ParcelFileDescriptor? = null
 
         var decoder: MediaCodec? = null
         var fos: FileOutputStream? = null
 
         try {
+            pfd = context.contentResolver.openFileDescriptor(probe.uri, "r")
+                ?: throw IllegalStateException("Cannot access source file")
             extractor.setDataSource(pfd.fileDescriptor)
             var audioTrackIndex = -1
             var inputFormat: MediaFormat? = null
@@ -128,7 +131,7 @@ class WavEngine : AudioEngine {
             emit(EngineEvent.Stage("Extracting uncompressed PCM"))
 
             val bufferInfo = MediaCodec.BufferInfo()
-            val gainEnvelope = LoudnessNormalizer.SmoothedGainEnvelope()
+            val gainEnvelope = LoudnessNormalizer.SmoothedGainEnvelope(targetLufs = spec.effects.targetLufs)
             val noiseGateState = PcmDspProcessor.NoiseGateState()
             val compressorState = PcmDspProcessor.SoftKneeCompressorState()
             val vocalRemoverState = PcmDspProcessor.VocalRemoverState()
@@ -137,7 +140,9 @@ class WavEngine : AudioEngine {
                     sampleRate = outSampleRate,
                     bandLevelsDb = spec.effects.eqBands,
                     bassBoostStrength = spec.effects.bassBoostStrength,
-                    vocalEnhancer = spec.effects.vocalEnhancer
+                    vocalEnhancer = spec.effects.vocalEnhancer,
+                    qFactors = spec.effects.eqQFactors,
+                    filterTypes = spec.effects.eqFilterTypes
                 )
             } else null
             val timeStretchRatio = speedFactor / pitchFactor
@@ -206,7 +211,9 @@ class WavEngine : AudioEngine {
                             sampleRate = outSampleRate,
                             bandLevelsDb = spec.effects.eqBands,
                             bassBoostStrength = spec.effects.bassBoostStrength,
-                            vocalEnhancer = spec.effects.vocalEnhancer
+                            vocalEnhancer = spec.effects.vocalEnhancer,
+                            qFactors = spec.effects.eqQFactors,
+                            filterTypes = spec.effects.eqFilterTypes
                         )
                     }
                     if (kotlin.math.abs(timeStretchRatio - 1.0f) >= 0.01f) {
@@ -392,7 +399,7 @@ class WavEngine : AudioEngine {
             try { decoder?.release() } catch (_: Exception) {}
             try { fos?.close() } catch (_: Exception) {}
             try { extractor.release() } catch (_: Exception) {}
-            try { pfd.close() } catch (_: Exception) {}
+            try { pfd?.close() } catch (_: Exception) {}
         }
     }.flowOn(Dispatchers.IO)
 

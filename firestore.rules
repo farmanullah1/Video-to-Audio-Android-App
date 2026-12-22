@@ -81,6 +81,19 @@ service cloud.firestore {
         data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
+    function isValidCover(data, userId, trackId) {
+      return data.userId == userId &&
+        data.trackSyncId == trackId &&
+        isValidId(data.trackSyncId) &&
+        data.mimeType in ['image/webp', 'image/jpeg'] &&
+        data.width is int && data.width >= 1 && data.width <= 512 &&
+        data.height is int && data.height >= 1 && data.height <= 512 &&
+        data.thumbnailBase64 is string && data.thumbnailBase64.size() >= 1 && data.thumbnailBase64.size() <= 131072 &&
+        data.sourceHash is string && data.sourceHash.size() >= 1 && data.sourceHash.size() <= 128 &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
     match /users/{userId} {
       allow get: if isOwner(userId) && isValidId(userId);
       allow list: if false;
@@ -158,6 +171,27 @@ service cloud.firestore {
           incoming().diff(existing()).affectedKeys().hasOnly(['trackSyncId', 'positionMs', 'label', 'updatedAt']);
 
         allow delete: if isOwner(userId) && isValidId(bookmarkId);
+      }
+
+      match /covers/{trackId} {
+        allow get: if isOwner(userId) && isValidId(trackId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+          isValidId(trackId) &&
+          incoming().keys().hasAll(['userId', 'trackSyncId', 'mimeType', 'width', 'height', 'thumbnailBase64', 'sourceHash', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'trackSyncId', 'mimeType', 'width', 'height', 'thumbnailBase64', 'sourceHash', 'createdAt', 'updatedAt']) &&
+          isValidCover(incoming(), userId, trackId);
+
+        allow update: if isOwner(userId) &&
+          isValidId(trackId) &&
+          incoming().userId == existing().userId &&
+          incoming().trackSyncId == existing().trackSyncId &&
+          incoming().createdAt == existing().createdAt &&
+          isValidCover(incoming(), userId, trackId) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['mimeType', 'width', 'height', 'thumbnailBase64', 'sourceHash', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(trackId);
       }
     }
   }

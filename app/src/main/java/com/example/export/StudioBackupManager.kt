@@ -2,6 +2,7 @@ package com.example.export
 
 import android.content.Context
 import android.net.Uri
+import androidx.core.net.toUri
 import androidx.room.withTransaction
 import com.example.data.AppDatabase
 import com.example.data.AudioEntity
@@ -23,7 +24,6 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -57,6 +57,7 @@ object StudioBackupManager {
 
             val appearance = settingsRepository.appearance.first().name
             val reduceMotion = settingsRepository.reduceMotion.first()
+            val reduceTransparency = settingsRepository.reduceTransparency.first()
             val accent = settingsRepository.accentPalette.first().name
             val dynamicTint = settingsRepository.dynamicArtworkTint.first()
             val naming = settingsRepository.namingTemplate.first()
@@ -75,6 +76,7 @@ object StudioBackupManager {
                 put("settings", JSONObject().apply {
                     put("appearance", appearance)
                     put("reduceMotion", reduceMotion)
+                    put("reduceTransparency", reduceTransparency)
                     put("accentPalette", accent)
                     put("dynamicArtworkTint", dynamicTint)
                     put("namingTemplate", naming)
@@ -115,7 +117,7 @@ object StudioBackupManager {
 
                         var coverEntryPath = ""
                         if (!rec.albumArtUri.isNullOrBlank()) {
-                            val uri = Uri.parse(rec.albumArtUri)
+                            val uri = rec.albumArtUri.toUri()
                             val uriPath = uri.path
                             if (uri.scheme == "file" && !uriPath.isNullOrBlank()) {
                                 val coverFile = File(uriPath)
@@ -166,6 +168,10 @@ object StudioBackupManager {
                             put("aiSummary", rec.aiSummary)
                             put("audioEntry", audioEntryPath)
                             put("coverEntry", coverEntryPath)
+                            put("playbackSpeed", rec.playbackSpeed.toDouble())
+                            put("playbackPitch", rec.playbackPitch.toDouble())
+                            if (rec.loopStartMs != null) put("loopStartMs", rec.loopStartMs)
+                            if (rec.loopEndMs != null) put("loopEndMs", rec.loopEndMs)
                         })
                         onProgress(((idx + 1).toFloat() / totalItems) * 0.9f)
                     }
@@ -234,18 +240,20 @@ object StudioBackupManager {
                         val name = entry.name
                         if (!entry.isDirectory && name.isNotBlank()) {
                             if (name == MANIFEST_NAME) {
-                                val baos = ByteArrayOutputStream()
+                                val manifestFile = File(tempExtractDir, MANIFEST_NAME)
                                 var manifestTotal = 0
-                                while (true) {
-                                    val r = zis.read(copyBuf)
-                                    if (r <= 0) break
-                                    manifestTotal += r
-                                    if (manifestTotal > maxManifestBytes) {
-                                        error("Backup manifest exceeds allowed size.")
+                                FileOutputStream(manifestFile).use { out ->
+                                    while (true) {
+                                        val r = zis.read(copyBuf)
+                                        if (r <= 0) break
+                                        manifestTotal += r
+                                        if (manifestTotal > maxManifestBytes) {
+                                            error("Backup manifest exceeds allowed size.")
+                                        }
+                                        out.write(copyBuf, 0, r)
                                     }
-                                    baos.write(copyBuf, 0, r)
                                 }
-                                manifestJson = JSONObject(baos.toString(Charsets.UTF_8.name()))
+                                manifestJson = JSONObject(manifestFile.readText(Charsets.UTF_8))
                             } else {
                                 val target = File(tempExtractDir, name)
                                 val canonicalBase = tempExtractDir.canonicalPath + File.separator
@@ -340,7 +348,11 @@ object StudioBackupManager {
                             smartTags = tObj.optString("smartTags", ""),
                             aiSummary = tObj.optString("aiSummary", ""),
                             syncId = syncId,
-                            updatedAtMs = tObj.optLong("updatedAtMs", System.currentTimeMillis())
+                            updatedAtMs = tObj.optLong("updatedAtMs", System.currentTimeMillis()),
+                            playbackSpeed = tObj.optDouble("playbackSpeed", 1.0).toFloat().coerceIn(0.5f, 3.0f),
+                            playbackPitch = tObj.optDouble("playbackPitch", 1.0).toFloat().coerceIn(0.5f, 2.5f),
+                            loopStartMs = if (tObj.has("loopStartMs") && !tObj.isNull("loopStartMs")) tObj.optLong("loopStartMs") else null,
+                            loopEndMs = if (tObj.has("loopEndMs") && !tObj.isNull("loopEndMs")) tObj.optLong("loopEndMs") else null
                         )
                     )
                     if (oldId > 0) oldIdToNewId[oldId] = newId
@@ -403,6 +415,11 @@ object StudioBackupManager {
                 }.getOrNull()?.let { settingsRepository.setAppearance(it) }
                 if (s.has("reduceMotion")) {
                     settingsRepository.setReduceMotion(s.optBoolean("reduceMotion", false))
+                }
+                if (s.has("reduceTransparency")) {
+                    settingsRepository.setReduceTransparency(s.optBoolean("reduceTransparency", false))
+                } else if (s.has("reduceMotion")) {
+                    settingsRepository.setReduceTransparency(s.optBoolean("reduceMotion", false))
                 }
                 StudioAccentPalette.entries.firstOrNull { it.name == s.optString("accentPalette", "") }
                     ?.let { settingsRepository.setAccentPalette(it) }

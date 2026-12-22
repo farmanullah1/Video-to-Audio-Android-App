@@ -3,12 +3,32 @@ package com.example.data
 import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.domain.AudiogramBrandTemplate
+import com.example.domain.AudiogramTemplateCodec
+import com.example.domain.CustomEqPreset
+import com.example.domain.CustomEqPresetCodec
+import com.example.domain.CustomStudioPreset
+import com.example.domain.HapticIntensity
+import com.example.domain.LibraryDensity
+import com.example.domain.LibrarySwipeAction
 import com.example.domain.OutputFormat
+import com.example.domain.PresetBundleCodec
+import com.example.domain.StartupTabMode
+import com.example.domain.StudioCornerStyle
+import com.example.domain.StudioCustomizationConfig
+import com.example.domain.StudioFontPairing
+import com.example.domain.TrackCardBadge
+import com.example.domain.VisualizerStyle
+import com.example.domain.WaveformColorTheme
+import com.example.domain.WaveformStyle
+import com.example.dsp.EqFilterType
 import com.example.dsp.EqualizerState
+import com.example.dsp.FftCalibration
 import com.example.ui.RepeatMode
 import com.example.ui.theme.AppearanceMode
 import com.example.ui.theme.StudioAccentPalette
@@ -34,6 +54,7 @@ class SettingsRepository(private val context: Context) {
     private object Keys {
         val APPEARANCE = stringPreferencesKey("appearance_mode")
         val REDUCE_MOTION = booleanPreferencesKey("reduce_motion")
+        val REDUCE_TRANSPARENCY = booleanPreferencesKey("reduce_transparency")
         val ACCENT_PALETTE = stringPreferencesKey("accent_palette")
         val DYNAMIC_ARTWORK_TINT = booleanPreferencesKey("dynamic_artwork_tint")
         val ONBOARDING_DISMISSED = booleanPreferencesKey("onboarding_dismissed")
@@ -46,6 +67,12 @@ class SettingsRepository(private val context: Context) {
         val EQ_BANDS = stringPreferencesKey("eq_bands")
         val EQ_BASS_BOOST = intPreferencesKey("eq_bass_boost")
         val EQ_VOCAL_ENHANCER = booleanPreferencesKey("eq_vocal_enhancer")
+        val EQ_Q_FACTORS = stringPreferencesKey("eq_q_factors")
+        val EQ_FILTER_TYPES = stringPreferencesKey("eq_filter_types")
+        val FFT_GAIN = floatPreferencesKey("fft_gain")
+        val FFT_NOISE_FLOOR = floatPreferencesKey("fft_noise_floor")
+        val FFT_SMOOTHING = floatPreferencesKey("fft_smoothing")
+        val CUSTOM_PRESETS_JSON = stringPreferencesKey("custom_presets_json")
         val PLAYBACK_SHUFFLE = booleanPreferencesKey("playback_shuffle")
         val PLAYBACK_REPEAT = stringPreferencesKey("playback_repeat")
         val PLAYBACK_AUTO_NEXT = booleanPreferencesKey("playback_auto_next")
@@ -53,6 +80,34 @@ class SettingsRepository(private val context: Context) {
         val SHARE_WORKFLOW = stringPreferencesKey("share_workflow_mode")
         val DIAGNOSTICS_NON_FATAL_ENABLED = booleanPreferencesKey("diagnostics_non_fatal_enabled")
         val LAST_PLAYED_TRACK_ID = longPreferencesKey("last_played_track_id")
+        val SCRUB_AUDITION_ENABLED = booleanPreferencesKey("scrub_audition_enabled")
+        val SYNC_COVER_THUMBNAILS = booleanPreferencesKey("sync_cover_thumbnails")
+        // v5 Customization & Templates
+        val CUSTOM_ACCENT_HEX = longPreferencesKey("custom_accent_hex")
+        val HAS_CUSTOM_ACCENT = booleanPreferencesKey("has_custom_accent")
+        val PURE_OLED_BLACK = booleanPreferencesKey("pure_oled_black")
+        val FONT_PAIRING = stringPreferencesKey("font_pairing")
+        val TEXT_SCALE = floatPreferencesKey("text_scale_multiplier")
+        val GLASS_INTENSITY = floatPreferencesKey("glass_intensity")
+        val CORNER_STYLE = stringPreferencesKey("corner_style")
+        val LIBRARY_DENSITY = stringPreferencesKey("library_density")
+        val VISIBLE_CARD_BADGES = stringPreferencesKey("visible_card_badges")
+        val SWIPE_RIGHT_ACTION = stringPreferencesKey("swipe_right_action")
+        val SWIPE_LEFT_ACTION = stringPreferencesKey("swipe_left_action")
+        val STARTUP_TAB_MODE = stringPreferencesKey("startup_tab_mode")
+        val LAST_ACTIVE_TAB = stringPreferencesKey("last_active_tab")
+        val HAPTIC_INTENSITY = stringPreferencesKey("haptic_intensity")
+        val VISUALIZER_STYLE = stringPreferencesKey("visualizer_style")
+        val VISUALIZER_PEAK_HOLD = booleanPreferencesKey("visualizer_peak_hold")
+        val WAVEFORM_STYLE = stringPreferencesKey("waveform_style")
+        val WAVEFORM_COLOR_THEME = stringPreferencesKey("waveform_color_theme")
+        val SKIP_INTERVAL_SEC = intPreferencesKey("skip_interval_sec")
+        val CROSSFADE_DURATION_SEC = intPreferencesKey("crossfade_duration_sec")
+        val EXPORT_MUSIC_FOLDER = stringPreferencesKey("export_music_folder_template")
+        val EXPORT_MOVIES_FOLDER = stringPreferencesKey("export_movies_folder_template")
+        val SHOW_NOTES_TEMPLATE = stringPreferencesKey("show_notes_template")
+        val AUDIOGRAM_TEMPLATES_JSON = stringPreferencesKey("audiogram_templates_json")
+        val CUSTOM_EQ_PRESETS_JSON = stringPreferencesKey("custom_eq_presets_json")
     }
 
     val appearance: Flow<AppearanceMode> = context.dataStore.data.map { prefs ->
@@ -63,6 +118,10 @@ class SettingsRepository(private val context: Context) {
 
     val reduceMotion: Flow<Boolean> = context.dataStore.data.map { prefs ->
         prefs[Keys.REDUCE_MOTION] ?: false
+    }
+
+    val reduceTransparency: Flow<Boolean> = context.dataStore.data.map { prefs ->
+        prefs[Keys.REDUCE_TRANSPARENCY] ?: prefs[Keys.REDUCE_MOTION] ?: false
     }
 
     val accentPalette: Flow<StudioAccentPalette> = context.dataStore.data.map { prefs ->
@@ -104,13 +163,48 @@ class SettingsRepository(private val context: Context) {
             .let { list ->
                 if (list.size == 5) list else listOf(0, 0, 0, 0, 0)
             }
+        val parsedQFactors = (prefs[Keys.EQ_Q_FACTORS] ?: "")
+            .split(",")
+            .mapNotNull { it.toFloatOrNull() }
+            .take(5)
+            .let { list ->
+                if (list.size == 5) list.map { it.coerceIn(EqualizerState.MIN_Q_FACTOR, EqualizerState.MAX_Q_FACTOR) }
+                else List(5) { EqualizerState.DEFAULT_Q_FACTOR }
+            }
+        val parsedFilterTypes = (prefs[Keys.EQ_FILTER_TYPES] ?: "")
+            .split(",")
+            .filter { it.isNotBlank() }
+            .take(5)
+            .let { list ->
+                if (list.size == 5) {
+                    list.map { raw -> EqFilterType.entries.firstOrNull { it.name == raw } ?: EqFilterType.PEAKING }
+                } else {
+                    List(5) { EqFilterType.PEAKING }
+                }
+            }
         EqualizerState(
             isEnabled = prefs[Keys.EQ_ENABLED] ?: false,
             presetName = prefs[Keys.EQ_PRESET] ?: "Flat",
             bandLevels = parsedBands,
             bassBoostStrength = (prefs[Keys.EQ_BASS_BOOST] ?: 0).coerceIn(0, 1000),
-            vocalEnhancer = prefs[Keys.EQ_VOCAL_ENHANCER] ?: false
+            vocalEnhancer = prefs[Keys.EQ_VOCAL_ENHANCER] ?: false,
+            bandQFactors = parsedQFactors,
+            bandFilterTypes = parsedFilterTypes
         )
+    }
+
+    val fftCalibration: Flow<FftCalibration> = context.dataStore.data.map { prefs ->
+        FftCalibration(
+            gain = prefs[Keys.FFT_GAIN] ?: FftCalibration.DEFAULT_GAIN,
+            noiseFloor = prefs[Keys.FFT_NOISE_FLOOR] ?: FftCalibration.DEFAULT_NOISE_FLOOR,
+            smoothing = prefs[Keys.FFT_SMOOTHING] ?: FftCalibration.DEFAULT_SMOOTHING
+        ).clamped()
+    }
+
+    val customPresets: Flow<List<CustomStudioPreset>> = context.dataStore.data.map { prefs ->
+        val raw = prefs[Keys.CUSTOM_PRESETS_JSON] ?: ""
+        if (raw.isBlank()) emptyList()
+        else PresetBundleCodec.decodePresets(raw).presets
     }
 
     val isShuffleEnabled: Flow<Boolean> = context.dataStore.data.map { prefs ->
@@ -147,12 +241,93 @@ class SettingsRepository(private val context: Context) {
         prefs[Keys.LAST_PLAYED_TRACK_ID] ?: -1L
     }
 
+    val scrubAuditionEnabled: Flow<Boolean> = context.dataStore.data.map { prefs ->
+        prefs[Keys.SCRUB_AUDITION_ENABLED] ?: false
+    }
+
+    val syncCoverThumbnails: Flow<Boolean> = context.dataStore.data.map { prefs ->
+        prefs[Keys.SYNC_COVER_THUMBNAILS] ?: true
+    }
+
+    val customizationConfig: Flow<StudioCustomizationConfig> = context.dataStore.data.map { prefs ->
+        val hasCustom = prefs[Keys.HAS_CUSTOM_ACCENT] ?: false
+        val customHex = if (hasCustom) prefs[Keys.CUSTOM_ACCENT_HEX] else null
+        StudioCustomizationConfig(
+            customAccentHex = customHex,
+            pureOledBlack = prefs[Keys.PURE_OLED_BLACK] ?: false,
+            fontPairing = StudioFontPairing.entries.firstOrNull { it.name == prefs[Keys.FONT_PAIRING] }
+                ?: StudioFontPairing.GROTESK,
+            textScaleMultiplier = (prefs[Keys.TEXT_SCALE] ?: StudioCustomizationConfig.DEFAULT_TEXT_SCALE)
+                .coerceIn(StudioCustomizationConfig.MIN_TEXT_SCALE, StudioCustomizationConfig.MAX_TEXT_SCALE),
+            glassIntensity = (prefs[Keys.GLASS_INTENSITY] ?: StudioCustomizationConfig.DEFAULT_GLASS_INTENSITY)
+                .coerceIn(0f, 1f),
+            cornerStyle = StudioCornerStyle.entries.firstOrNull { it.name == prefs[Keys.CORNER_STYLE] }
+                ?: StudioCornerStyle.ROUNDED,
+            libraryDensity = LibraryDensity.entries.firstOrNull { it.name == prefs[Keys.LIBRARY_DENSITY] }
+                ?: LibraryDensity.COMFORTABLE,
+            visibleCardBadges = TrackCardBadge.decode(prefs[Keys.VISIBLE_CARD_BADGES]),
+            swipeRightAction = LibrarySwipeAction.entries.firstOrNull { it.name == prefs[Keys.SWIPE_RIGHT_ACTION] }
+                ?: LibrarySwipeAction.PLAY_NEXT,
+            swipeLeftAction = LibrarySwipeAction.entries.firstOrNull { it.name == prefs[Keys.SWIPE_LEFT_ACTION] }
+                ?: LibrarySwipeAction.DELETE,
+            startupTabMode = StartupTabMode.entries.firstOrNull { it.name == prefs[Keys.STARTUP_TAB_MODE] }
+                ?: StartupTabMode.CONVERT,
+            lastActiveTab = prefs[Keys.LAST_ACTIVE_TAB] ?: "CONVERT",
+            hapticIntensity = HapticIntensity.entries.firstOrNull { it.name == prefs[Keys.HAPTIC_INTENSITY] }
+                ?: HapticIntensity.FULL,
+            visualizerStyle = VisualizerStyle.entries.firstOrNull { it.name == prefs[Keys.VISUALIZER_STYLE] }
+                ?: VisualizerStyle.BARS,
+            visualizerPeakHold = prefs[Keys.VISUALIZER_PEAK_HOLD] ?: true,
+            waveformStyle = WaveformStyle.entries.firstOrNull { it.name == prefs[Keys.WAVEFORM_STYLE] }
+                ?: WaveformStyle.BARS,
+            waveformColorTheme = WaveformColorTheme.entries.firstOrNull { it.name == prefs[Keys.WAVEFORM_COLOR_THEME] }
+                ?: WaveformColorTheme.ACCENT,
+            skipIntervalSec = prefs[Keys.SKIP_INTERVAL_SEC] ?: StudioCustomizationConfig.DEFAULT_SKIP_INTERVAL_SEC,
+            crossfadeDurationSec = (prefs[Keys.CROSSFADE_DURATION_SEC] ?: 0)
+                .coerceIn(0, StudioCustomizationConfig.MAX_CROSSFADE_SEC),
+            exportMusicFolderTemplate = prefs[Keys.EXPORT_MUSIC_FOLDER]
+                ?: StudioCustomizationConfig.DEFAULT_MUSIC_FOLDER,
+            exportMoviesFolderTemplate = prefs[Keys.EXPORT_MOVIES_FOLDER]
+                ?: StudioCustomizationConfig.DEFAULT_MOVIES_FOLDER,
+            showNotesTemplate = prefs[Keys.SHOW_NOTES_TEMPLATE] ?: ""
+        )
+    }
+
+    val audiogramTemplates: Flow<List<AudiogramBrandTemplate>> = context.dataStore.data.map { prefs ->
+        AudiogramTemplateCodec.decode(prefs[Keys.AUDIOGRAM_TEMPLATES_JSON] ?: "")
+    }
+
+    val customEqPresets: Flow<List<CustomEqPreset>> = context.dataStore.data.map { prefs ->
+        CustomEqPresetCodec.decode(prefs[Keys.CUSTOM_EQ_PRESETS_JSON] ?: "")
+    }
+
     suspend fun setAppearance(mode: AppearanceMode) {
         context.dataStore.edit { it[Keys.APPEARANCE] = mode.name }
     }
 
+    suspend fun migrateReducePreferencesIfNeeded() {
+        context.dataStore.edit { prefs ->
+            val legacy = prefs[Keys.REDUCE_MOTION]
+            if (legacy != null && Keys.REDUCE_TRANSPARENCY !in prefs) {
+                prefs[Keys.REDUCE_TRANSPARENCY] = legacy
+            }
+        }
+    }
+
     suspend fun setReduceMotion(enabled: Boolean) {
-        context.dataStore.edit { it[Keys.REDUCE_MOTION] = enabled }
+        context.dataStore.edit { prefs ->
+            val legacy = prefs[Keys.REDUCE_MOTION]
+            if (legacy != null && Keys.REDUCE_TRANSPARENCY !in prefs) {
+                prefs[Keys.REDUCE_TRANSPARENCY] = legacy
+            }
+            prefs[Keys.REDUCE_MOTION] = enabled
+        }
+    }
+
+    suspend fun setReduceTransparency(enabled: Boolean) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.REDUCE_TRANSPARENCY] = enabled
+        }
     }
 
     suspend fun setAccentPalette(palette: StudioAccentPalette) {
@@ -187,9 +362,31 @@ class SettingsRepository(private val context: Context) {
         context.dataStore.edit {
             it[Keys.EQ_ENABLED] = state.isEnabled
             it[Keys.EQ_PRESET] = state.presetName
-            it[Keys.EQ_BANDS] = state.bandLevels.take(5).joinToString(",")
+            it[Keys.EQ_BANDS] = List(5) { i -> state.bandLevels.getOrElse(i) { 0 }.coerceIn(-12, 12) }.joinToString(",")
             it[Keys.EQ_BASS_BOOST] = state.bassBoostStrength.coerceIn(0, 1000)
             it[Keys.EQ_VOCAL_ENHANCER] = state.vocalEnhancer
+            it[Keys.EQ_Q_FACTORS] = List(5) { i ->
+                state.bandQFactors.getOrElse(i) { EqualizerState.DEFAULT_Q_FACTOR }
+                    .coerceIn(EqualizerState.MIN_Q_FACTOR, EqualizerState.MAX_Q_FACTOR)
+            }.joinToString(",")
+            it[Keys.EQ_FILTER_TYPES] = List(5) { i ->
+                state.bandFilterTypes.getOrElse(i) { EqFilterType.PEAKING }.name
+            }.joinToString(",")
+        }
+    }
+
+    suspend fun setFftCalibration(calibration: FftCalibration) {
+        val c = calibration.clamped()
+        context.dataStore.edit {
+            it[Keys.FFT_GAIN] = c.gain
+            it[Keys.FFT_NOISE_FLOOR] = c.noiseFloor
+            it[Keys.FFT_SMOOTHING] = c.smoothing
+        }
+    }
+
+    suspend fun setCustomPresets(presets: List<CustomStudioPreset>) {
+        context.dataStore.edit {
+            it[Keys.CUSTOM_PRESETS_JSON] = PresetBundleCodec.encodePresets(presets)
         }
     }
 
@@ -219,5 +416,112 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setLastPlayedTrackId(trackId: Long) {
         context.dataStore.edit { it[Keys.LAST_PLAYED_TRACK_ID] = trackId }
+    }
+
+    suspend fun setScrubAuditionEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.SCRUB_AUDITION_ENABLED] = enabled }
+    }
+
+    suspend fun setSyncCoverThumbnails(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.SYNC_COVER_THUMBNAILS] = enabled }
+    }
+
+    suspend fun setCustomAccentHex(argb: Long?) {
+        context.dataStore.edit { prefs ->
+            if (argb == null) {
+                prefs[Keys.HAS_CUSTOM_ACCENT] = false
+                prefs.remove(Keys.CUSTOM_ACCENT_HEX)
+            } else {
+                prefs[Keys.HAS_CUSTOM_ACCENT] = true
+                prefs[Keys.CUSTOM_ACCENT_HEX] = argb
+            }
+        }
+    }
+
+    suspend fun updateCustomization(transform: (StudioCustomizationConfig) -> StudioCustomizationConfig) {
+        context.dataStore.edit { prefs ->
+            val hasCustom = prefs[Keys.HAS_CUSTOM_ACCENT] ?: false
+            val current = StudioCustomizationConfig(
+                customAccentHex = if (hasCustom) prefs[Keys.CUSTOM_ACCENT_HEX] else null,
+                pureOledBlack = prefs[Keys.PURE_OLED_BLACK] ?: false,
+                fontPairing = StudioFontPairing.entries.firstOrNull { it.name == prefs[Keys.FONT_PAIRING] }
+                    ?: StudioFontPairing.GROTESK,
+                textScaleMultiplier = prefs[Keys.TEXT_SCALE] ?: StudioCustomizationConfig.DEFAULT_TEXT_SCALE,
+                glassIntensity = prefs[Keys.GLASS_INTENSITY] ?: StudioCustomizationConfig.DEFAULT_GLASS_INTENSITY,
+                cornerStyle = StudioCornerStyle.entries.firstOrNull { it.name == prefs[Keys.CORNER_STYLE] }
+                    ?: StudioCornerStyle.ROUNDED,
+                libraryDensity = LibraryDensity.entries.firstOrNull { it.name == prefs[Keys.LIBRARY_DENSITY] }
+                    ?: LibraryDensity.COMFORTABLE,
+                visibleCardBadges = TrackCardBadge.decode(prefs[Keys.VISIBLE_CARD_BADGES]),
+                swipeRightAction = LibrarySwipeAction.entries.firstOrNull { it.name == prefs[Keys.SWIPE_RIGHT_ACTION] }
+                    ?: LibrarySwipeAction.PLAY_NEXT,
+                swipeLeftAction = LibrarySwipeAction.entries.firstOrNull { it.name == prefs[Keys.SWIPE_LEFT_ACTION] }
+                    ?: LibrarySwipeAction.DELETE,
+                startupTabMode = StartupTabMode.entries.firstOrNull { it.name == prefs[Keys.STARTUP_TAB_MODE] }
+                    ?: StartupTabMode.CONVERT,
+                lastActiveTab = prefs[Keys.LAST_ACTIVE_TAB] ?: "CONVERT",
+                hapticIntensity = HapticIntensity.entries.firstOrNull { it.name == prefs[Keys.HAPTIC_INTENSITY] }
+                    ?: HapticIntensity.FULL,
+                visualizerStyle = VisualizerStyle.entries.firstOrNull { it.name == prefs[Keys.VISUALIZER_STYLE] }
+                    ?: VisualizerStyle.BARS,
+                visualizerPeakHold = prefs[Keys.VISUALIZER_PEAK_HOLD] ?: true,
+                waveformStyle = WaveformStyle.entries.firstOrNull { it.name == prefs[Keys.WAVEFORM_STYLE] }
+                    ?: WaveformStyle.BARS,
+                waveformColorTheme = WaveformColorTheme.entries.firstOrNull { it.name == prefs[Keys.WAVEFORM_COLOR_THEME] }
+                    ?: WaveformColorTheme.ACCENT,
+                skipIntervalSec = prefs[Keys.SKIP_INTERVAL_SEC] ?: StudioCustomizationConfig.DEFAULT_SKIP_INTERVAL_SEC,
+                crossfadeDurationSec = prefs[Keys.CROSSFADE_DURATION_SEC] ?: 0,
+                exportMusicFolderTemplate = prefs[Keys.EXPORT_MUSIC_FOLDER]
+                    ?: StudioCustomizationConfig.DEFAULT_MUSIC_FOLDER,
+                exportMoviesFolderTemplate = prefs[Keys.EXPORT_MOVIES_FOLDER]
+                    ?: StudioCustomizationConfig.DEFAULT_MOVIES_FOLDER,
+                showNotesTemplate = prefs[Keys.SHOW_NOTES_TEMPLATE] ?: ""
+            )
+            val next = transform(current)
+            if (next.customAccentHex == null) {
+                prefs[Keys.HAS_CUSTOM_ACCENT] = false
+                prefs.remove(Keys.CUSTOM_ACCENT_HEX)
+            } else {
+                prefs[Keys.HAS_CUSTOM_ACCENT] = true
+                prefs[Keys.CUSTOM_ACCENT_HEX] = next.customAccentHex
+            }
+            prefs[Keys.PURE_OLED_BLACK] = next.pureOledBlack
+            prefs[Keys.FONT_PAIRING] = next.fontPairing.name
+            prefs[Keys.TEXT_SCALE] = next.clampedTextScale
+            prefs[Keys.GLASS_INTENSITY] = next.clampedGlassIntensity
+            prefs[Keys.CORNER_STYLE] = next.cornerStyle.name
+            prefs[Keys.LIBRARY_DENSITY] = next.libraryDensity.name
+            prefs[Keys.VISIBLE_CARD_BADGES] = TrackCardBadge.encode(next.visibleCardBadges)
+            prefs[Keys.SWIPE_RIGHT_ACTION] = next.swipeRightAction.name
+            prefs[Keys.SWIPE_LEFT_ACTION] = next.swipeLeftAction.name
+            prefs[Keys.STARTUP_TAB_MODE] = next.startupTabMode.name
+            prefs[Keys.LAST_ACTIVE_TAB] = next.lastActiveTab
+            prefs[Keys.HAPTIC_INTENSITY] = next.hapticIntensity.name
+            prefs[Keys.VISUALIZER_STYLE] = next.visualizerStyle.name
+            prefs[Keys.VISUALIZER_PEAK_HOLD] = next.visualizerPeakHold
+            prefs[Keys.WAVEFORM_STYLE] = next.waveformStyle.name
+            prefs[Keys.WAVEFORM_COLOR_THEME] = next.waveformColorTheme.name
+            prefs[Keys.SKIP_INTERVAL_SEC] = next.clampedSkipIntervalSec
+            prefs[Keys.CROSSFADE_DURATION_SEC] = next.clampedCrossfadeSec
+            prefs[Keys.EXPORT_MUSIC_FOLDER] = next.exportMusicFolderTemplate
+            prefs[Keys.EXPORT_MOVIES_FOLDER] = next.exportMoviesFolderTemplate
+            prefs[Keys.SHOW_NOTES_TEMPLATE] = next.showNotesTemplate
+        }
+    }
+
+    suspend fun setLastActiveTab(tabName: String) {
+        context.dataStore.edit { it[Keys.LAST_ACTIVE_TAB] = tabName }
+    }
+
+    suspend fun setAudiogramTemplates(templates: List<AudiogramBrandTemplate>) {
+        context.dataStore.edit {
+            it[Keys.AUDIOGRAM_TEMPLATES_JSON] = AudiogramTemplateCodec.encode(templates)
+        }
+    }
+
+    suspend fun setCustomEqPresets(presets: List<CustomEqPreset>) {
+        context.dataStore.edit {
+            it[Keys.CUSTOM_EQ_PRESETS_JSON] = CustomEqPresetCodec.encode(presets)
+        }
     }
 }

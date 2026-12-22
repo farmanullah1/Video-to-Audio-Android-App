@@ -248,6 +248,62 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "CloudCoverThumbnail": {
+      "title": "CloudCoverThumbnail",
+      "description": "Compressed 256x256 cover art thumbnail stored decoupled from track metadata.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the cover owner."
+        },
+        "trackSyncId": {
+          "type": "string",
+          "description": "Sync ID of the parent track."
+        },
+        "mimeType": {
+          "type": "string",
+          "description": "MIME type: image/webp or image/jpeg."
+        },
+        "width": {
+          "type": "integer",
+          "description": "Thumbnail width in pixels (1..512)."
+        },
+        "height": {
+          "type": "integer",
+          "description": "Thumbnail height in pixels (1..512)."
+        },
+        "thumbnailBase64": {
+          "type": "string",
+          "description": "Base64-encoded compressed image payload (<= 131072 chars)."
+        },
+        "sourceHash": {
+          "type": "string",
+          "description": "SHA-256 hex digest of source cover bytes for deduplication."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp submitted via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp submitted via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "trackSyncId",
+        "mimeType",
+        "width",
+        "height",
+        "thumbnailBase64",
+        "sourceHash",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -274,6 +330,12 @@
         "$ref": "#/entities/CloudBookmark"
       },
       "description": "Per-user timestamp bookmarks linked to synced tracks."
+    },
+    "/users/{userId}/covers/{trackId}": {
+      "schema": {
+        "$ref": "#/entities/CloudCoverThumbnail"
+      },
+      "description": "Per-user compressed album cover thumbnails synced separately from track metadata."
     }
   }
 }

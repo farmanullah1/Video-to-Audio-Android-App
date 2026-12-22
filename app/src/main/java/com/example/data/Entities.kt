@@ -34,7 +34,11 @@ data class AudioEntity(
     val smartTags: String = "",
     val aiSummary: String = "",
     val syncId: String = "",
-    val updatedAtMs: Long = System.currentTimeMillis()
+    val updatedAtMs: Long = System.currentTimeMillis(),
+    val playbackSpeed: Float = 1.0f,
+    val playbackPitch: Float = 1.0f,
+    val loopStartMs: Long? = null,
+    val loopEndMs: Long? = null
 ) {
     val waveformList: List<Float>
         get() = if (waveformPoints.isBlank()) emptyList() else waveformPoints.split(",").mapNotNull { it.toFloatOrNull() }

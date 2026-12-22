@@ -7,6 +7,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.widget.RemoteViews
+import androidx.core.content.edit
 import com.example.MainActivity
 import com.example.R
 import com.example.service.PlaybackBridge
@@ -84,16 +85,16 @@ class StudioWidgetProvider : AppWidgetProvider() {
             trackCount: Int
         ) {
             val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            prefs.edit()
-                .putString(KEY_TITLE, title?.takeIf { it.isNotBlank() } ?: context.getString(R.string.app_name))
-                .putString(
+            prefs.edit {
+                putString(KEY_TITLE, title?.takeIf { it.isNotBlank() } ?: context.getString(R.string.app_name))
+                putString(
                     KEY_SUBTITLE,
                     subtitle?.takeIf { it.isNotBlank() }
                         ?: if (trackCount > 0) "$trackCount audio track${if (trackCount == 1) "" else "s"} ready" else context.getString(R.string.widget_idle_subtitle)
                 )
-                .putBoolean(KEY_IS_PLAYING, isPlaying)
-                .putInt(KEY_TRACK_COUNT, trackCount)
-                .apply()
+                putBoolean(KEY_IS_PLAYING, isPlaying)
+                putInt(KEY_TRACK_COUNT, trackCount)
+            }
 
             refreshAllWidgets(context)
         }

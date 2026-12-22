@@ -20,6 +20,7 @@ import com.example.data.AudioRepository
 import com.example.data.ErrorLogEntity
 import com.example.diagnostics.ErrorExportFormat
 import com.example.ui.components.AudioRecorderSheet
+import com.example.ui.components.CustomPresetsSheet
 import com.example.ui.components.EqualizerSheet
 import com.example.ui.components.PlaybackQueueSheet
 import com.example.ui.components.SleepTimerDialog
@@ -32,6 +33,7 @@ import com.example.ui.convert.OptionsSheet
 import com.example.ui.convert.ReviewSheet
 import com.example.ui.convert.VoiceoverDuckSheet
 import com.example.ui.library.AudiogramExportSheet
+import com.example.ui.library.BatchSplitSheet
 import com.example.ui.settings.ErrorLogSheet
 import com.example.ui.theme.Studio
 import com.example.ui.theme.StudioType
@@ -77,8 +79,31 @@ internal fun StudioModalSheetsHost(
     if (uiState.showOptionsSheet) {
         OptionsSheet(
             initialOptions = uiState.globalOptions,
+            onOpenCustomPresets = { viewModel.setCustomPresetsSheetVisible(true) },
             onSave = { updated -> viewModel.updateGlobalOptions(updated) },
             onDismiss = { viewModel.setOptionsSheetVisible(false) }
+        )
+    }
+
+    if (uiState.showCustomPresetsSheet) {
+        CustomPresetsSheet(
+            presets = uiState.customPresets,
+            onSaveCurrentPreset = { name -> viewModel.saveCurrentAsCustomPreset(name) },
+            onApplyPreset = { preset -> viewModel.applyCustomPreset(preset) },
+            onDeletePreset = { id -> viewModel.deleteCustomPreset(id) },
+            onImportPresets = { imported -> viewModel.mergeImportedPresets(imported) },
+            onDismiss = { viewModel.setCustomPresetsSheetVisible(false) }
+        )
+    }
+
+    uiState.batchSplitTargets?.let { targets ->
+        BatchSplitSheet(
+            targets = targets,
+            isBusy = uiState.isDetailBusy,
+            onRunBatchSplit = { thresholdDb, minPauseMs ->
+                viewModel.batchSilenceSplit(targets, thresholdDb, minPauseMs)
+            },
+            onDismiss = { viewModel.dismissBatchSplitSheet() }
         )
     }
 
@@ -152,6 +177,14 @@ internal fun StudioModalSheetsHost(
     if (uiState.showEqualizerSheet) {
         EqualizerSheet(
             initialState = uiState.equalizerState,
+            isPlaying = uiState.isPlaying,
+            spectrumBands = uiState.spectrumBands,
+            compressDynamics = uiState.masteringCompress,
+            initialFftCalibration = uiState.fftCalibration,
+            customEqPresets = uiState.customEqPresets,
+            onSaveCustomEqPreset = { name, eq -> viewModel.saveCustomEqPreset(name, eq) },
+            onDeleteCustomEqPreset = { id -> viewModel.deleteCustomEqPreset(id) },
+            onSaveFftCalibration = { cal -> viewModel.updateFftCalibration(cal) },
             onSaveState = { newState -> viewModel.updateEqualizerState(newState) },
             onDismiss = { viewModel.setEqualizerSheetVisible(false) }
         )
@@ -172,6 +205,8 @@ internal fun StudioModalSheetsHost(
         WifiShareDialog(
             record = wifiSharingRecord,
             shareUrl = wifiShareUrl,
+            qrUrl = uiState.wifiShareQrUrl ?: wifiShareUrl,
+            pin = uiState.wifiSharePin.orEmpty(),
             onDismiss = { viewModel.stopWifiShare() }
         )
     }
@@ -202,8 +237,13 @@ internal fun StudioModalSheetsHost(
             record = targetRecord,
             progress = uiState.audiogramProgress,
             exportedFile = uiState.audiogramExportedFile,
-            onGenerate = { aspect, includeCaptions ->
-                viewModel.exportAudiogram(targetRecord, aspect, includeCaptions)
+            brandTemplates = uiState.audiogramTemplates,
+            onSaveBrandTemplate = { name, aspect, captions, style ->
+                viewModel.saveAudiogramBrandTemplate(name, aspect, captions, style)
+            },
+            onDeleteBrandTemplate = { id -> viewModel.deleteAudiogramBrandTemplate(id) },
+            onGenerate = { aspect, includeCaptions, styleConfig ->
+                viewModel.exportAudiogram(targetRecord, aspect, includeCaptions, styleConfig)
             },
             onSaveToMovies = { file ->
                 viewModel.saveAudiogramToMovies(file, targetRecord.title)

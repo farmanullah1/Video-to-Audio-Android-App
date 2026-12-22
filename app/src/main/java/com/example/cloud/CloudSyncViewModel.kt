@@ -1,5 +1,6 @@
 package com.example.cloud
 
+import android.content.Context
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -45,6 +46,7 @@ data class CloudSyncSnapshot(
 data class CloudSyncStatus(
     val isSyncing: Boolean = false,
     val lastSyncedMs: Long = 0L,
+    val coversCount: Int = 0,
     val statusMessage: String? = null,
     val errorMessage: String? = null
 )
@@ -78,15 +80,16 @@ class CloudSyncViewModel(
             if (firestoreError == null && error is CancellationException) throw error
             val rootError = firestoreError ?: error
             Log.w(TAG, "Cloud sync stream error", rootError)
+            val friendly = mapCloudSyncError(rootError)
             ErrorLogManager.recordNonFatal(
                 tag = "cloud_sync_stream",
                 throwable = rootError,
                 title = "Cloud Sync Listener Error",
-                message = rootError.message ?: "Unable to connect to Cloud Sync",
+                message = friendly,
                 severity = ErrorSeverity.WARNING,
                 contextMap = mapOf("stage" to "snapshot_listener")
             )
-            emit(CloudStreamState.Error(rootError.message ?: "Unable to connect to Cloud Sync"))
+            emit(CloudStreamState.Error(friendly))
         }
         .stateIn(
             scope = viewModelScope,
@@ -102,6 +105,8 @@ class CloudSyncViewModel(
         dynamicArtworkTint: Boolean,
         defaultFormat: OutputFormat,
         defaultPreset: Preset,
+        appContext: Context? = null,
+        syncCoverThumbnails: Boolean = true,
         onCompleteMessage: (String) -> Unit
     ) {
         if (_syncStatus.value.isSyncing) return
@@ -135,48 +140,9 @@ class CloudSyncViewModel(
                     val syncId = sanitizeFirestoreId(rec.effectiveSyncId())
                     syncIdByLocalId[rec.id] = syncId
                     val cloudMatch = currentCloud.tracks.firstOrNull { it.id == syncId }
-                    val cloudUpdatedMs = cloudMatch?.updatedAt?.toDate()?.time ?: 0L
-
-                    if (cloudMatch != null && cloudUpdatedMs > rec.updatedAtMs + 2000L) {
-                        toPull.add(
-                            rec.copy(
-                                title = cloudMatch.title.ifBlank { rec.title },
-                                artist = cloudMatch.artist.ifBlank { rec.artist },
-                                album = cloudMatch.album,
-                                genre = cloudMatch.genre.ifBlank { rec.genre },
-                                collectionName = cloudMatch.collectionName,
-                                favorite = cloudMatch.favorite,
-                                smartTags = cloudMatch.smartTags.joinToString(", "),
-                                aiSummary = cloudMatch.aiSummary,
-                                transcriptText = cloudMatch.transcriptText,
-                                lyricsText = cloudMatch.lyricsText,
-                                syncId = syncId,
-                                updatedAtMs = cloudUpdatedMs
-                            )
-                        )
-                    } else {
-                        toPush.add(
-                            syncId to CloudTrack(
-                                userId = currentUserId,
-                                title = rec.title.ifBlank { "Untitled Track" }.take(160),
-                                artist = rec.artist.take(120),
-                                album = rec.album.take(120),
-                                genre = rec.genre.take(80),
-                                collectionName = rec.collectionName.take(80),
-                                format = rec.format.ifBlank { "m4a" }.take(16),
-                                bitrateKbps = rec.bitrateKbps.toLong().coerceIn(0L, 10_000L),
-                                sampleRateHz = rec.sampleRateHz.toLong().coerceIn(0L, 384_000L),
-                                channels = rec.channels.toLong().coerceIn(0L, 16L),
-                                durationMs = rec.durationMs.coerceAtLeast(0L),
-                                fileSizeBytes = rec.fileSizeBytes.coerceAtLeast(0L),
-                                favorite = rec.favorite,
-                                smartTags = rec.smartTagList.take(12),
-                                aiSummary = rec.aiSummary.take(4000),
-                                transcriptText = rec.transcriptText.take(30_000),
-                                lyricsText = rec.lyricsText.take(30_000),
-                                outputFileName = rec.outputFileName.take(200)
-                            )
-                        )
+                    when (val decision = resolveTrackSyncDecision(rec, cloudMatch, syncId, currentUserId)) {
+                        is TrackSyncDecision.PullRemote -> toPull.add(decision.updatedLocal)
+                        is TrackSyncDecision.PushLocal -> toPush.add(decision.syncId to decision.cloudTrack)
                     }
                 }
 
@@ -255,13 +221,66 @@ class CloudSyncViewModel(
                     }
                 }
 
+                // 6. Optional compressed cover art thumbnail sync (decoupled from /tracks)
+                var syncedCoversCount = _syncStatus.value.coversCount
+                var pushedCovers = 0
+                var restoredCovers = 0
+                if (syncCoverThumbnails && appContext != null) {
+                    val existingCovers = repository.listCovers(currentUserId).getOrDefault(emptyList())
+                    val coverByTrackSync = existingCovers.associateBy { it.trackSyncId.ifBlank { it.id } }
+                    syncedCoversCount = coverByTrackSync.size
+
+                    val coverUploads = mutableListOf<Pair<String, CloudCoverThumbnail>>()
+                    for (rec in localRecords) {
+                        val syncId = syncIdByLocalId[rec.id] ?: continue
+                        val remoteCover = coverByTrackSync[syncId]
+                        val localArt = rec.albumArtUri
+                        if (!localArt.isNullOrBlank() && CoverThumbnailCodec.localCoverExists(localArt)) {
+                            val encoded = CoverThumbnailCodec.encodeLocalCover(appContext, localArt)
+                            if (encoded != null && encoded.sourceHash != remoteCover?.sourceHash) {
+                                coverUploads.add(
+                                    syncId to CloudCoverThumbnail(
+                                        userId = currentUserId,
+                                        trackSyncId = syncId,
+                                        mimeType = encoded.mimeType,
+                                        width = encoded.width.toLong(),
+                                        height = encoded.height.toLong(),
+                                        thumbnailBase64 = encoded.base64,
+                                        sourceHash = encoded.sourceHash
+                                    )
+                                )
+                            }
+                        } else if (remoteCover != null) {
+                            val restoredPath = CoverThumbnailCodec.restoreCoverIfMissing(appContext, syncId, remoteCover)
+                            if (restoredPath != null) {
+                                audioRepository.updateRecord(rec.copy(albumArtUri = restoredPath))
+                                restoredCovers++
+                            }
+                        }
+                    }
+
+                    coverUploads.chunked(4).forEach { batch ->
+                        coroutineScope {
+                            batch.map { (syncId, cloudCover) ->
+                                async { repository.upsertCover(syncId, cloudCover).getOrThrow() }
+                            }.awaitAll()
+                        }
+                        pushedCovers += batch.size
+                    }
+                    syncedCoversCount = (coverByTrackSync.keys + coverUploads.map { it.first }).size
+                }
+
                 val now = System.currentTimeMillis()
                 settingsRepository.setLastCloudSyncMs(now)
-                val summary = "Synced $pushedTracks track${if (pushedTracks == 1) "" else "s"} & $pushedPlaylists playlist${if (pushedPlaylists == 1) "" else "s"}"
+                val coverSuffix = if (pushedCovers > 0 || restoredCovers > 0) {
+                    ", ${pushedCovers + restoredCovers} cover${if (pushedCovers + restoredCovers == 1) "" else "s"}"
+                } else ""
+                val summary = "Synced $pushedTracks track${if (pushedTracks == 1) "" else "s"}, $pushedPlaylists playlist${if (pushedPlaylists == 1) "" else "s"}$coverSuffix"
                 _syncStatus.update {
                     it.copy(
                         isSyncing = false,
                         lastSyncedMs = now,
+                        coversCount = syncedCoversCount,
                         statusMessage = summary,
                         errorMessage = null
                     )
@@ -271,23 +290,108 @@ class CloudSyncViewModel(
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Cloud sync failed", e)
+                val err = mapCloudSyncError(e)
                 ErrorLogManager.recordNonFatal(
                     tag = "cloud_sync_push",
                     throwable = e,
                     title = "Cloud Sync Failed",
-                    message = e.localizedMessage ?: "Cloud sync failed.",
+                    message = err,
                     severity = ErrorSeverity.ERROR,
                     contextMap = mapOf("stage" to "sync_now")
                 )
-                val err = e.localizedMessage ?: "Cloud sync failed."
                 _syncStatus.update { it.copy(isSyncing = false, errorMessage = err, statusMessage = null) }
                 onCompleteMessage("Sync error: $err")
             }
         }
     }
 
-    private companion object {
-        const val TAG = "CloudSyncVM"
-        const val STOP_TIMEOUT_MILLIS = 5000L
+    internal sealed interface TrackSyncDecision {
+        data class PullRemote(val updatedLocal: AudioEntity) : TrackSyncDecision
+        data class PushLocal(val syncId: String, val cloudTrack: CloudTrack) : TrackSyncDecision
+    }
+
+    companion object {
+        private const val TAG = "CloudSyncVM"
+        private const val STOP_TIMEOUT_MILLIS = 5000L
+        internal const val CONFLICT_SKEW_MS = 2000L
+
+        internal fun resolveTrackSyncDecision(
+            local: AudioEntity,
+            cloudMatch: CloudTrack?,
+            syncId: String,
+            currentUserId: String
+        ): TrackSyncDecision {
+            val cloudUpdatedMs = cloudMatch?.updatedAt?.toDate()?.time ?: 0L
+            return if (cloudMatch != null && cloudUpdatedMs > local.updatedAtMs + CONFLICT_SKEW_MS) {
+                TrackSyncDecision.PullRemote(
+                    local.copy(
+                        title = cloudMatch.title.ifBlank { local.title },
+                        artist = cloudMatch.artist.ifBlank { local.artist },
+                        album = cloudMatch.album,
+                        genre = cloudMatch.genre.ifBlank { local.genre },
+                        collectionName = cloudMatch.collectionName,
+                        favorite = cloudMatch.favorite,
+                        smartTags = cloudMatch.smartTags.joinToString(", "),
+                        aiSummary = cloudMatch.aiSummary,
+                        transcriptText = cloudMatch.transcriptText,
+                        lyricsText = cloudMatch.lyricsText,
+                        syncId = syncId,
+                        updatedAtMs = cloudUpdatedMs
+                    )
+                )
+            } else {
+                TrackSyncDecision.PushLocal(
+                    syncId = syncId,
+                    cloudTrack = CloudTrack(
+                        userId = currentUserId,
+                        title = local.title.ifBlank { "Untitled Track" }.take(160),
+                        artist = local.artist.take(120),
+                        album = local.album.take(120),
+                        genre = local.genre.take(80),
+                        collectionName = local.collectionName.take(80),
+                        format = local.format.ifBlank { "m4a" }.take(16),
+                        bitrateKbps = local.bitrateKbps.toLong().coerceIn(0L, 10_000L),
+                        sampleRateHz = local.sampleRateHz.toLong().coerceIn(0L, 384_000L),
+                        channels = local.channels.toLong().coerceIn(0L, 16L),
+                        durationMs = local.durationMs.coerceAtLeast(0L),
+                        fileSizeBytes = local.fileSizeBytes.coerceAtLeast(0L),
+                        favorite = local.favorite,
+                        smartTags = local.smartTagList.take(12),
+                        aiSummary = local.aiSummary.take(4000),
+                        transcriptText = local.transcriptText.take(30_000),
+                        lyricsText = local.lyricsText.take(30_000),
+                        outputFileName = local.outputFileName.take(200)
+                    )
+                )
+            }
+        }
+
+        internal fun mapCloudSyncError(error: Throwable): String {
+            val fsError = generateSequence(error) { it.cause }
+                .filterIsInstance<FirebaseFirestoreException>()
+                .firstOrNull()
+            val rawLower = generateSequence(error) { it.cause }
+                .mapNotNull { it.message }
+                .joinToString(" | ")
+                .lowercase()
+
+            if ("app check" in rawLower || "appcheck" in rawLower || "attestation" in rawLower) {
+                return "Firebase App Check verification failed — register your Play Integrity or Debug token in Firebase Console."
+            }
+
+            return when (fsError?.code) {
+                FirebaseFirestoreException.Code.PERMISSION_DENIED ->
+                    "Firestore permission denied — sign in with the matching Google account or verify Firestore rules."
+                FirebaseFirestoreException.Code.UNAUTHENTICATED ->
+                    "Your Google Sign-In session expired. Please sign in again to sync."
+                FirebaseFirestoreException.Code.RESOURCE_EXHAUSTED ->
+                    "Firestore quota exceeded — verify your Firebase Blaze plan or retry later."
+                FirebaseFirestoreException.Code.UNAVAILABLE ->
+                    "Cloud Firestore is temporarily unavailable. Check your connection and retry."
+                FirebaseFirestoreException.Code.FAILED_PRECONDITION ->
+                    "Firestore sync precondition failed — check database index or project configuration."
+                else -> error.localizedMessage?.takeIf { it.isNotBlank() } ?: "Cloud sync failed."
+            }
+        }
     }
 }

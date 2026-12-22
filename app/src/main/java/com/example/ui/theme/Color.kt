@@ -83,3 +83,16 @@ val DarkColors = StudioColors(
     danger = Color(0xFFFF453A),
     thirdParty = Color(0xFFBF5AF2),
 )
+
+val OledDarkColors = DarkColors.copy(
+    background = Color(0xFF000000),
+    surface = Color(0xE0060609),
+    surfaceElevated = Color(0xF50B0B10),
+    surfaceHighlight = Color(0xFF14141B),
+    glass = Color(0xDC050508),
+    glassHighlight = Color(0xF00D0D13),
+    glassStroke = Color(0x30FFFFFF),
+    glassSpecularStroke = Color(0x66FFFFFF),
+    separator = Color(0xFF1E1E28),
+)
+

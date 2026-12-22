@@ -6,6 +6,7 @@ import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.util.LruCache
+import androidx.core.net.toUri
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -14,9 +15,18 @@ import java.util.UUID
 import kotlin.math.max
 import kotlin.math.roundToInt
 
+data class CoverHistoryEntry(
+    val uriString: String,
+    val styleLabel: String,
+    val isAiGenerated: Boolean,
+    val createdAtMs: Long
+)
+
 object CoverArtManager {
 
     private const val COVERS_DIR = "covers"
+    private const val HISTORY_DIR = "history"
+    const val MAX_HISTORY_PER_TRACK = 8
     private const val MAX_DIM_PX = 512
 
     private val sessionBitmapCache = object : LruCache<String, Bitmap>(8 * 1024 * 1024) {
@@ -98,18 +108,159 @@ object CoverArtManager {
         }
     }
 
-    fun deleteCoverIfInternal(context: Context, uriString: String?) {
-        if (uriString.isNullOrBlank()) return
+    fun historyDirForRecord(context: Context, recordId: Long): File =
+        File(File(File(context.filesDir, COVERS_DIR), HISTORY_DIR), recordId.toString())
+
+    fun isInsideCoverHistory(context: Context, recordId: Long, uriString: String?): Boolean {
+        if (uriString.isNullOrBlank() || recordId <= 0L) return false
+        return runCatching {
+            val uri = uriString.toUri()
+            if (uri.scheme != "file") return false
+            val path = uri.path ?: return false
+            val historyRoot = historyDirForRecord(context, recordId).canonicalPath
+            File(path).canonicalPath.startsWith(historyRoot)
+        }.getOrDefault(false)
+    }
+
+    fun saveToCoverHistory(
+        context: Context,
+        recordId: Long,
+        sourceUriString: String?,
+        styleLabel: String,
+        isAiGenerated: Boolean
+    ): String? {
+        if (recordId <= 0L || sourceUriString.isNullOrBlank()) return null
+        return runCatching {
+            val historyDir = historyDirForRecord(context, recordId).apply { if (!exists()) mkdirs() }
+            val existingUri = sourceUriString.toUri()
+            if (existingUri.scheme == "file") {
+                val path = existingUri.path
+                if (path != null) {
+                    val existingFile = File(path)
+                    if (existingFile.exists() && existingFile.canonicalPath.startsWith(historyDir.canonicalPath)) {
+                        return@runCatching sourceUriString
+                    }
+                }
+            }
+
+            val safeLabel = styleLabel.trim()
+                .ifEmpty { if (isAiGenerated) "AI Cover" else "Cover" }
+                .replace(Regex("[^A-Za-z0-9]+"), "-")
+                .trim('-')
+                .ifEmpty { "Cover" }
+                .take(24)
+            val kindTag = if (isAiGenerated) "ai" else "cov"
+            val ts = System.currentTimeMillis()
+            val rand = UUID.randomUUID().toString().take(4)
+            val destFile = File(historyDir, "${ts}_${kindTag}_${safeLabel}_$rand.jpg")
+
+            val srcFile = if (existingUri.scheme == "file") existingUri.path?.let { File(it) } else null
+            if (srcFile != null && srcFile.exists() && srcFile.length() > 0L) {
+                srcFile.copyTo(destFile, overwrite = true)
+            } else {
+                val decoded = decodeSampledFromUri(context, existingUri, 768) ?: return@runCatching null
+                val scaled = scaleBitmap(decoded, maxDimPx = 768)
+                if (scaled !== decoded) decoded.recycle()
+                FileOutputStream(destFile).use { fos ->
+                    scaled.compress(Bitmap.CompressFormat.JPEG, 90, fos)
+                }
+                scaled.recycle()
+            }
+
+            pruneHistoryDir(context, historyDir)
+            Uri.fromFile(destFile).toString()
+        }.getOrNull()
+    }
+
+    fun listCoverHistory(context: Context, recordId: Long): List<CoverHistoryEntry> {
+        if (recordId <= 0L) return emptyList()
+        val historyDir = historyDirForRecord(context, recordId)
+        if (!historyDir.exists() || !historyDir.isDirectory) return emptyList()
+        val files = historyDir.listFiles { f -> f.isFile && f.extension.equals("jpg", ignoreCase = true) }
+            ?: return emptyList()
+        return files.mapNotNull { file ->
+            parseHistoryEntry(file)
+        }
+            .sortedByDescending { it.createdAtMs }
+            .take(MAX_HISTORY_PER_TRACK)
+    }
+
+    fun deleteCoverHistoryEntry(context: Context, recordId: Long, uriString: String): Boolean {
+        if (recordId <= 0L || uriString.isBlank()) return false
+        evictFromCache(uriString)
+        return runCatching {
+            val uri = uriString.toUri()
+            if (uri.scheme != "file") return false
+            val path = uri.path ?: return false
+            val historyRoot = historyDirForRecord(context, recordId).canonicalPath
+            val target = File(path)
+            if (target.canonicalPath.startsWith(historyRoot) && target.exists()) {
+                target.delete()
+            } else {
+                false
+            }
+        }.getOrDefault(false)
+    }
+
+    fun deleteCoverHistory(context: Context, recordId: Long) {
+        if (recordId <= 0L) return
+        val historyDir = historyDirForRecord(context, recordId)
+        if (historyDir.exists()) {
+            historyDir.listFiles()?.forEach { file ->
+                evictFromCache(Uri.fromFile(file).toString())
+            }
+            runCatching { historyDir.deleteRecursively() }
+        }
+    }
+
+    private fun pruneHistoryDir(context: Context, historyDir: File) {
+        val files = historyDir.listFiles { f -> f.isFile && f.extension.equals("jpg", ignoreCase = true) }
+            ?.sortedByDescending { parseHistoryEntry(it)?.createdAtMs ?: it.lastModified() }
+            ?: return
+        if (files.size > MAX_HISTORY_PER_TRACK) {
+            files.drop(MAX_HISTORY_PER_TRACK).forEach { stale ->
+                evictFromCache(Uri.fromFile(stale).toString())
+                runCatching { stale.delete() }
+            }
+        }
+    }
+
+    private fun parseHistoryEntry(file: File): CoverHistoryEntry? {
+        if (!file.exists() || file.length() <= 0L) return null
+        val parts = file.nameWithoutExtension.split('_')
+        val ts = parts.getOrNull(0)?.toLongOrNull() ?: file.lastModified()
+        val isAi = parts.getOrNull(1) == "ai"
+        val rawStyle = parts.getOrNull(2)?.replace('-', ' ')?.trim().orEmpty()
+        val label = rawStyle.ifEmpty { if (isAi) "AI Cover" else "Cover" }
+        return CoverHistoryEntry(
+            uriString = Uri.fromFile(file).toString(),
+            styleLabel = label,
+            isAiGenerated = isAi,
+            createdAtMs = ts
+        )
+    }
+
+    private fun evictFromCache(uriString: String) {
         sessionBitmapCache.snapshot().keys
             .filter { it == uriString || it.startsWith("${uriString}_") }
             .forEach { sessionBitmapCache.remove(it) }
+    }
+
+    fun deleteCoverIfInternal(context: Context, uriString: String?) {
+        if (uriString.isNullOrBlank()) return
+        evictFromCache(uriString)
         try {
-            val uri = Uri.parse(uriString)
+            val uri = uriString.toUri()
             if (uri.scheme == "file") {
                 val path = uri.path ?: return
                 val coversRoot = File(context.filesDir, COVERS_DIR).canonicalPath
+                val historyRoot = File(File(context.filesDir, COVERS_DIR), HISTORY_DIR).canonicalPath
                 val target = File(path)
-                if (target.canonicalPath.startsWith(coversRoot) && target.exists()) {
+                val targetCanonical = target.canonicalPath
+                if (targetCanonical.startsWith(coversRoot) &&
+                    !targetCanonical.startsWith(historyRoot) &&
+                    target.exists()
+                ) {
                     target.delete()
                 }
             }
@@ -124,7 +275,7 @@ object CoverArtManager {
             sessionBitmapCache.remove(cacheKey)
         }
         return try {
-            val uri = Uri.parse(uriString)
+            val uri = uriString.toUri()
             val decoded = decodeSampledFromUri(context, uri, maxDimPx)
             if (decoded != null) {
                 val scaled = scaleBitmap(decoded, maxDimPx)

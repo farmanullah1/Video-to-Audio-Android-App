@@ -217,6 +217,63 @@ class CloudSyncRepository(private val db: FirebaseFirestore) {
         }
     }
 
+    suspend fun listCovers(userId: String): Result<List<CloudCoverThumbnail>> {
+        val path = "users/$userId/covers"
+        return try {
+            requireUserId()
+            val snap = db.collection("users").document(userId).collection("covers").get().await()
+            val items = snap.toObjects(
+                CloudCoverThumbnail::class.java,
+                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+            )
+            Result.success(items)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.LIST, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun upsertCover(trackSyncId: String, cover: CloudCoverThumbnail): Result<Unit> {
+        val safeId = sanitizeFirestoreId(trackSyncId)
+        var docPath = "users/${auth?.currentUser?.uid ?: "unauthenticated"}/covers/$safeId"
+        return try {
+            val uid = requireUserId()
+            val ref = db.collection("users").document(uid).collection("covers").document(safeId)
+            docPath = ref.path
+            val snap = ref.get().await()
+            if (snap.exists()) {
+                ref.update(cover.toUpdateMap()).await()
+            } else {
+                ref.set(cover.copy(trackSyncId = safeId).toCreateMap(uid)).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteCover(trackSyncId: String): Result<Unit> {
+        val safeId = sanitizeFirestoreId(trackSyncId)
+        var docPath = "users/${auth?.currentUser?.uid ?: "unauthenticated"}/covers/$safeId"
+        return try {
+            val uid = requireUserId()
+            val ref = db.collection("users").document(uid).collection("covers").document(safeId)
+            docPath = ref.path
+            ref.delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docPath)
+            Result.failure(e)
+        }
+    }
+
     private fun unwrapAndLog(error: Throwable, op: OperationType, path: String, expectedUid: String) {
         val firestoreError = generateSequence(error) { it.cause }
             .filterIsInstance<FirebaseFirestoreException>()

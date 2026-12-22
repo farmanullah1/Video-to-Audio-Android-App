@@ -63,7 +63,12 @@ object SilenceDetector {
      * Scans actual decoded audio RMS levels in 100ms windows to find genuine pause gaps
      * and construct natural chapter divisions, falling back gracefully if no pauses exist.
      */
-    suspend fun detectSilenceChapters(file: File, totalDurationMs: Long): List<ChapterMarker> =
+    suspend fun detectSilenceChapters(
+        file: File,
+        totalDurationMs: Long,
+        thresholdDb: Double = SILENCE_THRESHOLD_DB,
+        minSilenceMs: Long = MIN_SILENCE_MS
+    ): List<ChapterMarker> =
         withContext(Dispatchers.IO) {
             if (!file.exists() || totalDurationMs <= 25_000L) {
                 return@withContext detectChapters(file, totalDurationMs)
@@ -75,7 +80,7 @@ object SilenceDetector {
                 } else {
                     scanCodecRmsWindows(file)
                 }
-                findSplitPointsMs(windowLevelsDb, totalDurationMs)
+                findSplitPointsMs(windowLevelsDb, totalDurationMs, thresholdDb, minSilenceMs)
             }.getOrDefault(emptyList())
 
             if (splitPoints.isEmpty()) {
@@ -111,22 +116,29 @@ object SilenceDetector {
             if (markers.size <= 1) detectChapters(file, totalDurationMs) else markers
         }
 
-    private fun findSplitPointsMs(windowDb: List<Double>, totalDurationMs: Long): List<Long> {
+    private fun findSplitPointsMs(
+        windowDb: List<Double>,
+        totalDurationMs: Long,
+        thresholdDb: Double = SILENCE_THRESHOLD_DB,
+        minSilenceMs: Long = MIN_SILENCE_MS
+    ): List<Long> {
         if (windowDb.isEmpty()) return emptyList()
         val windowMs = 100L
         val splits = mutableListOf<Long>()
         var silentRunStartIdx = -1
         var lastSplitMs = 0L
+        val safeThreshold = thresholdDb.coerceIn(-52.0, -18.0)
+        val safeMinSilence = minSilenceMs.coerceIn(300L, 5000L)
 
         for (i in windowDb.indices) {
-            val isSilent = windowDb[i] < SILENCE_THRESHOLD_DB
+            val isSilent = windowDb[i] < safeThreshold
             if (isSilent) {
                 if (silentRunStartIdx == -1) silentRunStartIdx = i
             } else {
                 if (silentRunStartIdx != -1) {
                     val runMs = (i - silentRunStartIdx) * windowMs
                     val midpointMs = ((silentRunStartIdx + i) / 2L) * windowMs
-                    if (runMs >= MIN_SILENCE_MS &&
+                    if (runMs >= safeMinSilence &&
                         midpointMs - lastSplitMs >= MIN_CHAPTER_MS &&
                         totalDurationMs - midpointMs >= 10_000L
                     ) {

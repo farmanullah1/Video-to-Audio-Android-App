@@ -12,7 +12,6 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
-import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -221,7 +220,6 @@ object AudioAiPreparer {
             var decInputDone = false
             var decOutputDone = false
             var decPostEosSpins = 0
-            val resampleBuf = ByteArrayOutputStream(8192)
 
             BufferedOutputStream(FileOutputStream(pcmTemp), 32 * 1024).use { pcmOut ->
                 while (!decOutputDone && decPostEosSpins < 300) {
@@ -269,10 +267,9 @@ object AudioAiPreparer {
                                 outBuf.limit(decInfo.offset + decInfo.size)
                                 val chunk = ByteArray(decInfo.size)
                                 outBuf.get(chunk)
-                                resampleBuf.reset()
-                                appendDownsampledMono(chunk, srcChannels, srcSampleRate, 16000, resampleBuf)
-                                if (resampleBuf.size() > 0) {
-                                    pcmOut.write(resampleBuf.toByteArray())
+                                val monoBytes = downsampleToMono16BitPcm(chunk, srcChannels, srcSampleRate, 16000)
+                                if (monoBytes.isNotEmpty()) {
+                                    pcmOut.write(monoBytes)
                                 }
                             }
                         }
@@ -376,31 +373,34 @@ object AudioAiPreparer {
         }
     }
 
-    private fun appendDownsampledMono(
+    private fun downsampleToMono16BitPcm(
         srcBytes: ByteArray,
         srcChannels: Int,
         srcRate: Int,
-        targetRate: Int,
-        out: ByteArrayOutputStream
-    ) {
+        targetRate: Int
+    ): ByteArray {
         val ch = srcChannels.coerceAtLeast(1)
         val totalFrames = srcBytes.size / (2 * ch)
-        if (totalFrames <= 0) return
+        if (totalFrames <= 0) return ByteArray(0)
         val sb = ByteBuffer.wrap(srcBytes, 0, totalFrames * 2 * ch)
             .order(ByteOrder.LITTLE_ENDIAN)
             .asShortBuffer()
-        val ratio = srcRate.toDouble() / targetRate.toDouble()
+        val ratio = srcRate.coerceAtLeast(1).toDouble() / targetRate.coerceAtLeast(1).toDouble()
+        val estOutFrames = ((totalFrames / ratio).toInt() + 2).coerceAtLeast(1)
+        val out = ByteArray(estOutFrames * 2)
+        var outPos = 0
         var pos = 0.0
-        while (pos < totalFrames) {
+        while (pos < totalFrames && outPos + 1 < out.size) {
             val frameIdx = pos.toInt().coerceIn(0, totalFrames - 1)
             var sum = 0
             for (c in 0 until ch) {
                 sum += sb.get(frameIdx * ch + c).toInt()
             }
-            val mono = (sum / ch).toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
-            out.write(mono and 0xFF)
-            out.write((mono shr 8) and 0xFF)
+            val mono = (sum / ch).coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+            out[outPos++] = (mono and 0xFF).toByte()
+            out[outPos++] = ((mono shr 8) and 0xFF).toByte()
             pos += ratio
         }
+        return if (outPos == out.size) out else out.copyOf(outPos)
     }
 }

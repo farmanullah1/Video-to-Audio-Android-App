@@ -312,15 +312,16 @@ class AiAudioAssistant {
             throw e
         } catch (e: Exception) {
             Log.e(TAG, "AI transcription failed", e)
+            val friendly = mapAiErrorMessage(e)
             ErrorLogManager.recordNonFatal(
                 tag = "ai_transcribe",
                 throwable = e,
                 title = "AI Transcription Failed",
-                message = e.localizedMessage ?: "AI transcription failed.",
+                message = friendly,
                 severity = ErrorSeverity.ERROR,
                 contextMap = mapOf("model" to PRIMARY_MODEL_ID, "format" to record.format)
             )
-            emit(AiStreamEvent.Error(e.localizedMessage ?: "AI transcription failed."))
+            emit(AiStreamEvent.Error(friendly))
         }
     }
 
@@ -401,14 +402,16 @@ class AiAudioAssistant {
             throw e
         } catch (e: Exception) {
             Log.e(TAG, "AI LRC generation failed", e)
+            val friendly = mapAiErrorMessage(e)
             ErrorLogManager.recordNonFatal(
                 tag = "ai_lyrics",
                 throwable = e,
                 title = "AI LRC Sync Failed",
+                message = friendly,
                 severity = ErrorSeverity.ERROR,
                 contextMap = mapOf("model" to PRIMARY_MODEL_ID, "format" to record.format)
             )
-            Result.failure(e)
+            Result.failure(IllegalStateException(friendly, e))
         }
     }
 
@@ -480,14 +483,16 @@ class AiAudioAssistant {
             throw e
         } catch (e: Exception) {
             Log.e(TAG, "AI structured insights failed", e)
+            val friendly = mapAiErrorMessage(e)
             ErrorLogManager.recordNonFatal(
                 tag = "ai_insights",
                 throwable = e,
                 title = "AI Track Analysis Failed",
+                message = friendly,
                 severity = ErrorSeverity.ERROR,
                 contextMap = mapOf("model" to PRIMARY_MODEL_ID, "format" to record.format)
             )
-            Result.failure(e)
+            Result.failure(IllegalStateException(friendly, e))
         }
     }
 
@@ -568,26 +573,30 @@ class AiAudioAssistant {
             Result.failure(IllegalStateException("Image generation timed out after 60 seconds. Please try again."))
         } catch (e: QuotaExceededException) {
             Log.e(TAG, "Nano Banana quota exceeded", e)
+            val friendly = mapAiErrorMessage(e, isImage = true)
             ErrorLogManager.recordNonFatal(
                 tag = "ai_cover_art",
                 throwable = e,
                 title = "AI Cover Art Quota Reached",
+                message = friendly,
                 severity = ErrorSeverity.WARNING,
                 contextMap = mapOf("model" to activeModelId)
             )
-            Result.failure(IllegalStateException("Image generation quota reached (requires Blaze plan or wait for quota reset)."))
+            Result.failure(IllegalStateException(friendly, e))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Log.e(TAG, "Nano Banana cover generation failed", e)
+            val friendly = mapAiErrorMessage(e, isImage = true)
             ErrorLogManager.recordNonFatal(
                 tag = "ai_cover_art",
                 throwable = e,
                 title = "AI Cover Art Failed",
+                message = friendly,
                 severity = ErrorSeverity.ERROR,
                 contextMap = mapOf("model" to activeModelId, "style" to style.name)
             )
-            Result.failure(e)
+            Result.failure(IllegalStateException(friendly, e))
         }
     }
 
@@ -718,6 +727,49 @@ class AiAudioAssistant {
     }
 
     companion object {
+        internal fun mapAiErrorMessage(error: Throwable, isImage: Boolean = false): String {
+            if (error is TimeoutCancellationException || error is RequestTimeoutException) {
+                return if (isImage) {
+                    "Image generation timed out. Please retry."
+                } else {
+                    "AI request timed out. Try a shorter clip or retry."
+                }
+            }
+            val raw = generateSequence(error) { it.cause }
+                .mapNotNull { it.message }
+                .joinToString(" | ")
+            val lower = raw.lowercase()
+
+            if ("app check" in lower || "appcheck" in lower || "attestation" in lower ||
+                Regex("\\b40[13]\\b").containsMatchIn(lower)
+            ) {
+                return "Firebase App Check verification failed — register your Play Integrity or Debug token in Firebase Console."
+            }
+
+            if (error is QuotaExceededException ||
+                "quota" in lower ||
+                "resource_exhausted" in lower ||
+                "resource exhausted" in lower ||
+                "billing" in lower ||
+                "blaze" in lower ||
+                "429" in lower ||
+                "rate limit" in lower
+            ) {
+                return if (isImage) {
+                    "Image generation quota reached — verify your Firebase Blaze billing plan or wait for quota reset."
+                } else {
+                    "Gemini quota reached — wait for reset or verify your project's Firebase Blaze billing plan."
+                }
+            }
+
+            if ("network" in lower || "unable to resolve host" in lower || "connect" in lower) {
+                return "Network unavailable for AI processing. Check your connection and retry."
+            }
+
+            return error.localizedMessage?.takeIf { it.isNotBlank() }
+                ?: if (isImage) "AI image generation failed." else "AI processing failed."
+        }
+
         internal fun mergeInsightsChunks(
             chunks: List<AiTrackInsights>,
             totalDurationMs: Long,

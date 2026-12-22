@@ -55,6 +55,16 @@ interface AudioRecordDao {
     @Query("UPDATE audio_records SET artist = :artist, album = :album, genre = :genre, updatedAtMs = :updatedAtMs WHERE id IN (:ids)")
     suspend fun updateTagsBatch(ids: List<Long>, artist: String, album: String, genre: String, updatedAtMs: Long = System.currentTimeMillis())
 
+    @Query("UPDATE audio_records SET playbackSpeed = :playbackSpeed, playbackPitch = :playbackPitch, loopStartMs = :loopStartMs, loopEndMs = :loopEndMs, updatedAtMs = :updatedAtMs WHERE id = :id")
+    suspend fun updatePlaybackSettings(
+        id: Long,
+        playbackSpeed: Float,
+        playbackPitch: Float,
+        loopStartMs: Long?,
+        loopEndMs: Long?,
+        updatedAtMs: Long = System.currentTimeMillis()
+    )
+
     @Delete
     suspend fun deleteRecord(record: AudioEntity)
 
@@ -67,6 +77,9 @@ interface AudioRecordDao {
     // Bookmarks
     @Query("SELECT * FROM audio_bookmarks WHERE recordId = :recordId ORDER BY positionMs ASC")
     fun getBookmarksForRecord(recordId: Long): Flow<List<BookmarkEntity>>
+
+    @Query("SELECT * FROM audio_bookmarks ORDER BY createdAt ASC")
+    fun getAllBookmarks(): Flow<List<BookmarkEntity>>
 
     @Query("SELECT * FROM audio_bookmarks ORDER BY createdAt ASC")
     suspend fun getAllBookmarksSnapshot(): List<BookmarkEntity>

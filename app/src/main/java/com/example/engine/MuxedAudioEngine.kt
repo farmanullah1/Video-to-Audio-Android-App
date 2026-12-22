@@ -26,7 +26,9 @@ import java.nio.ByteOrder
 import kotlin.math.abs
 import kotlin.math.max
 
-class MuxedAudioEngine : AudioEngine {
+class MuxedAudioEngine(
+    private val extractorFactory: () -> MediaExtractor = { MediaExtractor() }
+) : AudioEngine {
 
     override val id: String = "MuxedAudioEngine"
 
@@ -45,9 +47,8 @@ class MuxedAudioEngine : AudioEngine {
     ): Flow<EngineEvent> = flow {
         emit(EngineEvent.Stage("Preparing audio decoder"))
 
-        val extractor = MediaExtractor()
-        val pfd = context.contentResolver.openFileDescriptor(probe.uri, "r")
-            ?: throw IllegalStateException("Cannot access source file")
+        val extractor = extractorFactory()
+        var pfd: android.os.ParcelFileDescriptor? = null
 
         var decoder: MediaCodec? = null
         var encoder: MediaCodec? = null
@@ -57,6 +58,8 @@ class MuxedAudioEngine : AudioEngine {
         var muxerTrack = -1
 
         try {
+            pfd = context.contentResolver.openFileDescriptor(probe.uri, "r")
+                ?: throw IllegalStateException("Cannot access source file")
             extractor.setDataSource(pfd.fileDescriptor)
             var audioTrackIndex = -1
             var inputFormat: MediaFormat? = null
@@ -216,7 +219,7 @@ class MuxedAudioEngine : AudioEngine {
 
             val decInfo = MediaCodec.BufferInfo()
             val encInfo = MediaCodec.BufferInfo()
-            val gainEnvelope = LoudnessNormalizer.SmoothedGainEnvelope()
+            val gainEnvelope = LoudnessNormalizer.SmoothedGainEnvelope(targetLufs = spec.effects.targetLufs)
             val noiseGateState = PcmDspProcessor.NoiseGateState()
             val compressorState = PcmDspProcessor.SoftKneeCompressorState()
             val vocalRemoverState = PcmDspProcessor.VocalRemoverState()
@@ -228,7 +231,9 @@ class MuxedAudioEngine : AudioEngine {
                     sampleRate = outSampleRate,
                     bandLevelsDb = spec.effects.eqBands,
                     bassBoostStrength = spec.effects.bassBoostStrength,
-                    vocalEnhancer = spec.effects.vocalEnhancer
+                    vocalEnhancer = spec.effects.vocalEnhancer,
+                    qFactors = spec.effects.eqQFactors,
+                    filterTypes = spec.effects.eqFilterTypes
                 )
             } else null
             var timeStretchState: PcmDspProcessor.TimeStretchState? = if (kotlin.math.abs(timeStretchRatio - 1.0f) >= 0.01f) {
@@ -423,7 +428,9 @@ class MuxedAudioEngine : AudioEngine {
                                 sampleRate = outSampleRate,
                                 bandLevelsDb = spec.effects.eqBands,
                                 bassBoostStrength = spec.effects.bassBoostStrength,
-                                vocalEnhancer = spec.effects.vocalEnhancer
+                                vocalEnhancer = spec.effects.vocalEnhancer,
+                                qFactors = spec.effects.eqQFactors,
+                                filterTypes = spec.effects.eqFilterTypes
                             )
                         }
                         if (kotlin.math.abs(timeStretchRatio - 1.0f) >= 0.01f) {
@@ -584,7 +591,7 @@ class MuxedAudioEngine : AudioEngine {
             try { muxer?.release() } catch (_: Exception) {}
             try { rawOut?.close() } catch (_: Exception) {}
             try { extractor.release() } catch (_: Exception) {}
-            try { pfd.close() } catch (_: Exception) {}
+            try { pfd?.close() } catch (_: Exception) {}
         }
     }.flowOn(Dispatchers.IO)
 

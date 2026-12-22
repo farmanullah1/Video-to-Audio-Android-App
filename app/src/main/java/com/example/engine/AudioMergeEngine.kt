@@ -19,7 +19,6 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
-import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.nio.ByteBuffer
@@ -230,7 +229,8 @@ object AudioMergeEngine {
                         feedSpins = 0
                         val encInBuf = activeEncoder.getInputBuffer(encInIndex)
                         if (encInBuf == null) {
-                            drainEncoder()
+                            activeEncoder.queueInputBuffer(encInIndex, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                            drainEncoder(markEosFlag = true)
                             break
                         }
                         encInBuf.clear()
@@ -309,7 +309,8 @@ object AudioMergeEngine {
                 emit(EngineEvent.Stage("Merging [${idx + 1}/$totalSources] ${source.title}"))
 
                 val isLastSource = idx == spec.sources.lastIndex
-                val holdBuffer = ByteArrayOutputStream()
+                val holdChunks = ArrayDeque<ByteArray>()
+                var heldByteCount = 0
 
                 fun pushProcessedChunk(rawOutChunk: ByteArray) {
                     if (rawOutChunk.isEmpty()) return
@@ -347,14 +348,24 @@ object AudioMergeEngine {
                     }
 
                     if (crossfadeCapacityBytes > 0 && !isLastSource) {
-                        holdBuffer.write(working)
-                        if (holdBuffer.size() > crossfadeCapacityBytes * 2) {
-                            val allBytes = holdBuffer.toByteArray()
-                            val emitLen = ((allBytes.size - crossfadeCapacityBytes) / bytesPerOutFrame) * bytesPerOutFrame
-                            if (emitLen > 0) {
-                                emitPcmChunk(allBytes.copyOfRange(0, emitLen))
-                                holdBuffer.reset()
-                                holdBuffer.write(allBytes, emitLen, allBytes.size - emitLen)
+                        holdChunks.addLast(working)
+                        heldByteCount += working.size
+                        while (heldByteCount > crossfadeCapacityBytes && holdChunks.isNotEmpty()) {
+                            val excessRaw = heldByteCount - crossfadeCapacityBytes
+                            val head = holdChunks.first()
+                            if (head.size <= excessRaw) {
+                                holdChunks.removeFirst()
+                                heldByteCount -= head.size
+                                emitPcmChunk(head)
+                            } else {
+                                val alignedEmit = (excessRaw / bytesPerOutFrame) * bytesPerOutFrame
+                                if (alignedEmit <= 0) break
+                                holdChunks.removeFirst()
+                                emitPcmChunk(head.copyOfRange(0, alignedEmit))
+                                val remainder = head.copyOfRange(alignedEmit, head.size)
+                                holdChunks.addFirst(remainder)
+                                heldByteCount -= alignedEmit
+                                break
                             }
                         }
                     } else {
@@ -363,10 +374,11 @@ object AudioMergeEngine {
                 }
 
                 val extractor = MediaExtractor()
-                val pfd = context.contentResolver.openFileDescriptor(source.uri, "r")
-                    ?: throw IllegalStateException("Cannot read ${source.title}")
+                var pfd: android.os.ParcelFileDescriptor? = null
                 var decoder: MediaCodec? = null
                 try {
+                    pfd = context.contentResolver.openFileDescriptor(source.uri, "r")
+                        ?: throw IllegalStateException("Cannot read ${source.title}")
                     extractor.setDataSource(pfd.fileDescriptor)
                     var trackIdx = -1
                     var inFmt: MediaFormat? = null
@@ -514,7 +526,7 @@ object AudioMergeEngine {
                     try { decoder?.stop() } catch (_: Exception) {}
                     try { decoder?.release() } catch (_: Exception) {}
                     try { extractor.release() } catch (_: Exception) {}
-                    try { pfd.close() } catch (_: Exception) {}
+                    try { pfd?.close() } catch (_: Exception) {}
                 }
 
                 // Flush any remaining crossfade tail from previous track if current track was shorter than crossfade
@@ -537,17 +549,38 @@ object AudioMergeEngine {
 
                 // Hold back end tail for next track when crossfade is enabled
                 if (crossfadeCapacityBytes > 0 && !isLastSource) {
-                    val heldBytes = holdBuffer.toByteArray()
-                    val keepLen = ((minOf(heldBytes.size, crossfadeCapacityBytes)) / bytesPerOutFrame) * bytesPerOutFrame
-                    val emitPrefixLen = heldBytes.size - keepLen
-                    if (emitPrefixLen > 0) {
-                        emitPcmChunk(heldBytes.copyOfRange(0, emitPrefixLen))
+                    val keepLen = ((minOf(heldByteCount, crossfadeCapacityBytes)) / bytesPerOutFrame) * bytesPerOutFrame
+                    var toEmitPrefix = heldByteCount - keepLen
+                    while (toEmitPrefix > 0 && holdChunks.isNotEmpty()) {
+                        val head = holdChunks.first()
+                        if (head.size <= toEmitPrefix) {
+                            holdChunks.removeFirst()
+                            emitPcmChunk(head)
+                            toEmitPrefix -= head.size
+                            heldByteCount -= head.size
+                        } else {
+                            holdChunks.removeFirst()
+                            emitPcmChunk(head.copyOfRange(0, toEmitPrefix))
+                            holdChunks.addFirst(head.copyOfRange(toEmitPrefix, head.size))
+                            heldByteCount -= toEmitPrefix
+                            toEmitPrefix = 0
+                        }
                     }
-                    pendingTail = if (keepLen > 0) {
-                        heldBytes.copyOfRange(emitPrefixLen, emitPrefixLen + keepLen)
+                    pendingTail = if (keepLen > 0 && heldByteCount > 0) {
+                        ByteArray(keepLen).also { dst ->
+                            var pos = 0
+                            for (chunk in holdChunks) {
+                                val take = minOf(chunk.size, keepLen - pos)
+                                if (take <= 0) break
+                                System.arraycopy(chunk, 0, dst, pos, take)
+                                pos += take
+                            }
+                        }
                     } else {
                         ByteArray(0)
                     }
+                    holdChunks.clear()
+                    heldByteCount = 0
                     pendingTailOffsetBytes = 0
                     crossfadeTotalFrames = pendingTail.size / bytesPerOutFrame
                     crossfadeFramePos = 0

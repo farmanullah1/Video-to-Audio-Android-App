@@ -21,7 +21,9 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.abs
 
-class StreamCopyEngine : AudioEngine {
+class StreamCopyEngine(
+    private val extractorFactory: () -> MediaExtractor = { MediaExtractor() }
+) : AudioEngine {
 
     override val id: String = "StreamCopyEngine"
 
@@ -41,12 +43,13 @@ class StreamCopyEngine : AudioEngine {
     ): Flow<EngineEvent> = flow {
         emit(EngineEvent.Stage("Preparing stream copy"))
 
-        val extractor = MediaExtractor()
-        val pfd = context.contentResolver.openFileDescriptor(probe.uri, "r")
-            ?: throw IllegalStateException("Cannot access source file")
+        val extractor = extractorFactory()
+        var pfd: android.os.ParcelFileDescriptor? = null
 
         var muxer: MediaMuxer? = null
         try {
+            pfd = context.contentResolver.openFileDescriptor(probe.uri, "r")
+                ?: throw IllegalStateException("Cannot access source file")
             extractor.setDataSource(pfd.fileDescriptor)
             var audioTrackIndex = -1
             var trackFormat: MediaFormat? = null
@@ -157,7 +160,7 @@ class StreamCopyEngine : AudioEngine {
             try { muxer?.stop() } catch (_: Exception) {}
             try { muxer?.release() } catch (_: Exception) {}
             try { extractor.release() } catch (_: Exception) {}
-            try { pfd.close() } catch (_: Exception) {}
+            try { pfd?.close() } catch (_: Exception) {}
         }
     }.flowOn(Dispatchers.IO)
 
@@ -166,7 +169,7 @@ class StreamCopyEngine : AudioEngine {
         durationUs: Long,
         targetCount: Int = 64
     ): List<Float> {
-        val buckets = FloatArray(targetCount) { 0f }
+        val buckets = FloatArray(targetCount)
         val extractor = MediaExtractor()
         var codec: MediaCodec? = null
         try {

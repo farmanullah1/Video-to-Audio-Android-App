@@ -27,12 +27,12 @@ object SubtitleExtractor {
         trimStartMs: Long = 0L,
         trimEndMs: Long = Long.MAX_VALUE
     ): List<TranscriptSegment> = withContext(Dispatchers.IO) {
-        val extractor = MediaExtractor()
         val pfd = try {
             context.contentResolver.openFileDescriptor(uri, "r")
         } catch (_: Exception) {
             null
         } ?: return@withContext emptyList()
+        val extractor = MediaExtractor()
 
         val rawCues = mutableListOf<Triple<Long, Long, String>>()
         try {

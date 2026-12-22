@@ -12,27 +12,85 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.hapticfeedback.HapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
+import com.example.domain.AccentColorUtils
+import com.example.domain.HapticIntensity
+import com.example.domain.StudioCustomizationConfig
 
 enum class AppearanceMode { SYSTEM, LIGHT, DARK }
+
+@Immutable
+data class StudioShapeSet(
+    val card: RoundedCornerShape = RoundedCornerShape(22.dp),
+    val sheet: RoundedCornerShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+    val medium: RoundedCornerShape = RoundedCornerShape(16.dp),
+    val small: RoundedCornerShape = RoundedCornerShape(12.dp)
+)
 
 val LocalStudioColors = staticCompositionLocalOf { LightColors }
 val LocalReduceTransparency = staticCompositionLocalOf { false }
 val LocalReduceMotion = staticCompositionLocalOf { false }
+val LocalStudioCustomization = staticCompositionLocalOf { StudioCustomizationConfig() }
+val LocalStudioShapes = staticCompositionLocalOf { StudioShapeSet() }
+val LocalStudioType = staticCompositionLocalOf { DefaultStudioTypography }
+val LocalOnAccentColor = staticCompositionLocalOf { Color.White }
+
+/**
+ * Haptic trigger helper that automatically respects the user's [HapticIntensity] preference.
+ */
+class StudioHaptics(
+    private val feedback: HapticFeedback,
+    private val intensity: HapticIntensity
+) {
+    fun tick() {
+        if (intensity == HapticIntensity.FULL) {
+            feedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        }
+    }
+
+    fun confirm() {
+        when (intensity) {
+            HapticIntensity.OFF -> Unit
+            HapticIntensity.SUBTLE -> feedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            HapticIntensity.FULL -> feedback.performHapticFeedback(HapticFeedbackType.LongPress)
+        }
+    }
+}
+
+@Composable
+fun rememberStudioHaptics(): StudioHaptics {
+    val feedback = LocalHapticFeedback.current
+    val intensity = LocalStudioCustomization.current.hapticIntensity
+    return remember(feedback, intensity) { StudioHaptics(feedback, intensity) }
+}
 
 object Studio {
     val colors: StudioColors
         @Composable get() = LocalStudioColors.current
-    val cardShape = RoundedCornerShape(22.dp)
+    val cardShape: RoundedCornerShape
+        @Composable get() = LocalStudioShapes.current.card
     val chipShape = RoundedCornerShape(percent = 50)
-    val sheetShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+    val sheetShape: RoundedCornerShape
+        @Composable get() = LocalStudioShapes.current.sheet
     val pill = RoundedCornerShape(percent = 50)
+    val type: StudioTypographySet
+        @Composable get() = LocalStudioType.current
+    val onAccent: Color
+        @Composable get() = LocalOnAccentColor.current
+    val customization: StudioCustomizationConfig
+        @Composable get() = LocalStudioCustomization.current
     val screenPadding = 20.dp
     val topHeaderSpacing = 12.dp
     val sectionSpacing = 16.dp
@@ -46,6 +104,7 @@ fun StudioTheme(
     dynamicArtworkAccent: Color? = null,
     reduceTransparency: Boolean = false,
     reduceMotion: Boolean = reduceTransparency,
+    customization: StudioCustomizationConfig = StudioCustomizationConfig(),
     content: @Composable () -> Unit
 ) {
     val dark = when (mode) {
@@ -53,26 +112,48 @@ fun StudioTheme(
         AppearanceMode.LIGHT -> false
         AppearanceMode.DARK -> true
     }
-    val base = if (dark) DarkColors else LightColors
-    val targetAccent = dynamicArtworkAccent ?: accentPalette.resolveColor(dark)
+    val base = when {
+        dark && customization.pureOledBlack -> OledDarkColors
+        dark -> DarkColors
+        else -> LightColors
+    }
+    val presetOrCustom = customization.customAccentHex?.let { Color(it) } ?: accentPalette.resolveColor(dark)
+    val targetAccent = dynamicArtworkAccent ?: presetOrCustom
     val animatedAccent by animateColorAsState(
         targetValue = targetAccent,
         animationSpec = tween(durationMillis = if (reduceMotion) 0 else 420),
         label = "studio_accent_color"
     )
+    val onAccentColor = remember(targetAccent) {
+        Color(AccentColorUtils.computeOnAccentArgb(targetAccent.toArgb().toLong() and 0xFFFFFFFFL))
+    }
     val c = base.copy(
         accent = animatedAccent,
         accentSoft = animatedAccent.copy(alpha = if (dark) 0.18f else 0.11f)
     )
 
+    val studioType = remember(customization.fontPairing, customization.clampedTextScale) {
+        buildStudioTypography(customization.fontPairing, customization.clampedTextScale)
+    }
+    val m3Typography = remember(studioType) { buildM3Typography(studioType) }
+    val studioShapes = remember(customization.cornerStyle) {
+        val cs = customization.cornerStyle
+        StudioShapeSet(
+            card = RoundedCornerShape(cs.cardDp.dp),
+            sheet = RoundedCornerShape(topStart = cs.sheetDp.dp, topEnd = cs.sheetDp.dp),
+            medium = RoundedCornerShape(cs.mediumDp.dp),
+            small = RoundedCornerShape(cs.smallDp.dp)
+        )
+    }
+
     val scheme = if (dark) {
         darkColorScheme(
             primary = c.accent,
-            onPrimary = Color.White,
+            onPrimary = onAccentColor,
             primaryContainer = c.accentSoft,
             onPrimaryContainer = Color.White,
             secondary = c.accent,
-            onSecondary = Color.White,
+            onSecondary = onAccentColor,
             secondaryContainer = c.accentSoft,
             onSecondaryContainer = Color.White,
             background = c.background,
@@ -96,11 +177,11 @@ fun StudioTheme(
     } else {
         lightColorScheme(
             primary = c.accent,
-            onPrimary = Color.White,
+            onPrimary = onAccentColor,
             primaryContainer = c.accentSoft,
             onPrimaryContainer = c.accent,
             secondary = c.accent,
-            onSecondary = Color.White,
+            onSecondary = onAccentColor,
             secondaryContainer = c.accentSoft,
             onSecondaryContainer = c.accent,
             background = c.background,
@@ -137,17 +218,22 @@ fun StudioTheme(
         LocalStudioColors provides c,
         LocalReduceTransparency provides reduceTransparency,
         LocalReduceMotion provides reduceMotion,
+        LocalStudioCustomization provides customization,
+        LocalStudioShapes provides studioShapes,
+        LocalStudioType provides studioType,
+        LocalOnAccentColor provides onAccentColor,
         LocalContentColor provides c.label
     ) {
         MaterialTheme(
             colorScheme = scheme,
-            typography = M3Typography,
+            typography = m3Typography,
             shapes = Shapes(
-                small = RoundedCornerShape(12.dp),
-                medium = RoundedCornerShape(16.dp),
-                large = RoundedCornerShape(22.dp)
+                small = studioShapes.small,
+                medium = studioShapes.medium,
+                large = studioShapes.card
             ),
             content = content
         )
     }
 }
+

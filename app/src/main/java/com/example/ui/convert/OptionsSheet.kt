@@ -81,6 +81,7 @@ data class GlobalConversionOptions(
 @Composable
 fun OptionsSheet(
     initialOptions: GlobalConversionOptions,
+    onOpenCustomPresets: () -> Unit = {},
     onSave: (GlobalConversionOptions) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -125,6 +126,15 @@ fun OptionsSheet(
                 sampleRateHz = 44100
                 channels = 1
                 normalizeLoudness = true
+            }
+            Preset.CLEAN_PODCAST -> {
+                format = if (caps.hasMp3) OutputFormat.MP3 else OutputFormat.M4A
+                bitrateKbps = 96
+                sampleRateHz = 44100
+                channels = 1
+                normalizeLoudness = true
+                noiseReduction = true
+                trimSilence = true
             }
             Preset.RINGTONE -> {
                 format = OutputFormat.M4A
@@ -209,6 +219,25 @@ fun OptionsSheet(
                         }
                     }
                     Text(text = preset.description, style = StudioType.footnote, color = c.labelSecondary)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .clip(Studio.pill)
+                            .background(c.surfaceElevated)
+                            .border(0.75.dp, c.separator, Studio.pill)
+                            .clickable { onOpenCustomPresets() }
+                            .padding(horizontal = 14.dp, vertical = 10.dp)
+                            .testTag("open_custom_presets_button"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "Custom Presets & JSON Templates",
+                            style = StudioType.caption,
+                            fontWeight = FontWeight.SemiBold,
+                            color = c.accent
+                        )
+                    }
                 }
             }
 

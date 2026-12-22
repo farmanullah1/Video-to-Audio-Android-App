@@ -17,6 +17,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -46,9 +47,20 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -78,6 +90,7 @@ fun StudioApp(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val libraryRecords by viewModel.libraryRecords.collectAsStateWithLifecycle()
     val playlists by viewModel.playlistsWithTracks.collectAsStateWithLifecycle()
+    val libraryStats by viewModel.libraryStats.collectAsStateWithLifecycle()
     val errorLogs by viewModel.errorLogs.collectAsStateWithLifecycle()
     val openErrorCount by viewModel.openErrorCount.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -325,16 +338,79 @@ fun StudioApp(
         accentPalette = uiState.accentPalette,
         dynamicArtworkAccent = uiState.dynamicArtworkAccent,
         reduceTransparency = uiState.reduceTransparency,
-        reduceMotion = uiState.reduceTransparency
+        reduceMotion = uiState.reduceMotion,
+        customization = uiState.customizationConfig
     ) {
         val c = Studio.colors
         val reduceMotion = LocalReduceMotion.current
+        val localView = LocalView.current
+        val rootFocusRequester = remember { FocusRequester() }
         val uniqueQueueCount = remember(uiState.probes) {
             uiState.probes.distinctBy { it.uri.toString() }.size
         }
 
+        LaunchedEffect(Unit) {
+            runCatching { rootFocusRequester.requestFocus() }
+        }
+
         BoxWithConstraints(
-            modifier = modifier.fillMaxSize()
+            modifier = modifier
+                .fillMaxSize()
+                .focusRequester(rootFocusRequester)
+                .focusable()
+                .onPreviewKeyEvent { event ->
+                    if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                    val isTextInputFocused = localView.findFocus()?.onCheckIsTextEditor() == true
+                    val hasPrimaryMod = event.isCtrlPressed || event.isMetaPressed
+                    if (hasPrimaryMod && event.key == Key.F) {
+                        viewModel.bumpLibrarySearchFocus()
+                        return@onPreviewKeyEvent true
+                    }
+                    if (isTextInputFocused || hasPrimaryMod) return@onPreviewKeyEvent false
+
+                    val activeTrack = uiState.currentlyPlayingRecord ?: uiState.selectedDetailRecord
+                    when (event.key) {
+                        Key.Spacebar -> {
+                            val target = activeTrack ?: libraryRecords.firstOrNull()
+                            if (target != null) {
+                                viewModel.togglePlayRecord(target)
+                                true
+                            } else false
+                        }
+                        Key.DirectionLeft -> {
+                            if (event.isShiftPressed) {
+                                viewModel.skipToPrevious()
+                                true
+                            } else if (uiState.currentlyPlayingRecord != null) {
+                                viewModel.skipPlayback(-uiState.customizationConfig.clampedSkipIntervalSec * 1000L)
+                                true
+                            } else false
+                        }
+                        Key.DirectionRight -> {
+                            if (event.isShiftPressed) {
+                                viewModel.skipToNext()
+                                true
+                            } else if (uiState.currentlyPlayingRecord != null) {
+                                viewModel.skipPlayback(uiState.customizationConfig.clampedSkipIntervalSec * 1000L)
+                                true
+                            } else false
+                        }
+                        Key.L -> {
+                            if (activeTrack != null) {
+                                viewModel.toggleAbLoop()
+                                true
+                            } else false
+                        }
+                        Key.M -> {
+                            val playing = uiState.currentlyPlayingRecord
+                            if (playing != null) {
+                                viewModel.togglePlayRecord(playing)
+                                true
+                            } else false
+                        }
+                        else -> false
+                    }
+                }
         ) {
             StudioAmbientBackground(opaque = uiState.reduceTransparency)
 
@@ -372,13 +448,25 @@ fun StudioApp(
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .widthIn(max = if (isMediumOrExpanded) 760.dp else 680.dp)
+                                        .widthIn(
+                                            max = when {
+                                                isExpandedTwoPane -> 1140.dp
+                                                isMediumOrExpanded -> 760.dp
+                                                else -> 680.dp
+                                            }
+                                        )
                                 ) {
                                     val effectiveQueueIds = if (uiState.playbackQueueIds.isNotEmpty()) {
                                         uiState.playbackQueueIds
                                     } else {
                                         libraryRecords.map { it.id }
                                     }
+                                    val canMiniSkipPrev = uiState.currentlyPlayingRecord?.let { rec ->
+                                        val idx = effectiveQueueIds.indexOf(rec.id)
+                                        idx > 0 ||
+                                            (uiState.repeatMode == RepeatMode.ALL && effectiveQueueIds.size > 1) ||
+                                            uiState.currentPositionMs > 3000L
+                                    } ?: false
                                     val canMiniSkipNext = uiState.currentlyPlayingRecord?.let { rec ->
                                         val idx = effectiveQueueIds.indexOf(rec.id)
                                         (idx in 0 until effectiveQueueIds.lastIndex) ||
@@ -391,21 +479,42 @@ fun StudioApp(
                                         exit = if (reduceMotion) fadeOut(tween(0)) else fadeOut(tween(140)) + slideOutVertically(tween(160)) { it / 2 }
                                     ) {
                                         uiState.currentlyPlayingRecord?.let { record ->
-                                            FloatingMiniPlayerPill(
-                                                record = record,
-                                                isPlaying = uiState.isPlaying,
-                                                progress = uiState.playbackProgress,
-                                                spectrumBands = uiState.spectrumBands,
-                                                sleepTimerRemainingSeconds = uiState.sleepTimerRemainingSeconds,
-                                                reduceTransparency = uiState.reduceTransparency,
-                                                canSkipNext = canMiniSkipNext,
-                                                onTogglePlay = { viewModel.togglePlayRecord(record) },
-                                                onSkipNext = { viewModel.skipToNext() },
-                                                onOpenQueue = { viewModel.setQueueSheetVisible(true) },
-                                                onOpenDetail = { viewModel.openDetailRecord(record) },
-                                                onOpenSleepTimer = { viewModel.setSleepTimerDialogVisible(true) },
-                                                onClose = { viewModel.stopPlayback() }
-                                            )
+                                            if (isExpandedTwoPane) {
+                                                TabletTransportBar(
+                                                    record = record,
+                                                    isPlaying = uiState.isPlaying,
+                                                    progress = uiState.playbackProgress,
+                                                    currentPositionMs = uiState.currentPositionMs,
+                                                    sleepTimerRemainingSeconds = uiState.sleepTimerRemainingSeconds,
+                                                    reduceTransparency = uiState.reduceTransparency,
+                                                    canSkipPrevious = canMiniSkipPrev,
+                                                    canSkipNext = canMiniSkipNext,
+                                                    onTogglePlay = { viewModel.togglePlayRecord(record) },
+                                                    onSkipPrevious = { viewModel.skipToPrevious() },
+                                                    onSkipNext = { viewModel.skipToNext() },
+                                                    onOpenQueue = { viewModel.setQueueSheetVisible(true) },
+                                                    onOpenEqualizer = { viewModel.setEqualizerSheetVisible(true) },
+                                                    onOpenSleepTimer = { viewModel.setSleepTimerDialogVisible(true) },
+                                                    onOpenDetail = { viewModel.openDetailRecord(record) },
+                                                    onClose = { viewModel.stopPlayback() }
+                                                )
+                                            } else {
+                                                FloatingMiniPlayerPill(
+                                                    record = record,
+                                                    isPlaying = uiState.isPlaying,
+                                                    progress = uiState.playbackProgress,
+                                                    spectrumBands = uiState.spectrumBands,
+                                                    sleepTimerRemainingSeconds = uiState.sleepTimerRemainingSeconds,
+                                                    reduceTransparency = uiState.reduceTransparency,
+                                                    canSkipNext = canMiniSkipNext,
+                                                    onTogglePlay = { viewModel.togglePlayRecord(record) },
+                                                    onSkipNext = { viewModel.skipToNext() },
+                                                    onOpenQueue = { viewModel.setQueueSheetVisible(true) },
+                                                    onOpenDetail = { viewModel.openDetailRecord(record) },
+                                                    onOpenSleepTimer = { viewModel.setSleepTimerDialogVisible(true) },
+                                                    onClose = { viewModel.stopPlayback() }
+                                                )
+                                            }
                                         }
                                     }
 
@@ -528,8 +637,10 @@ fun StudioApp(
                                         onRemoveInvalid = { viewModel.removeInvalidProbes() },
                                         onClearAll = { viewModel.requestConfirmation(ConfirmationAction.ClearQueue) },
                                         onMergeQueue = { viewModel.openMergeSheetForQueue() },
+                                        onMoveQueueItem = { from, to -> viewModel.moveConvertQueueItem(from, to) },
                                         onOpenRecorder = { openRecorderWithPermissionCheck() },
                                         onOpenVoiceoverDuck = { viewModel.setVoiceoverDuckSheetVisible(true) },
+                                        onApplyCleanPodcastPreset = { viewModel.applyCleanPodcastPreset() },
                                         onStartConversion = { viewModel.setReviewSheetVisible(true) },
                                         onRetryFailed = { startConversionWithPermissionCheck(true) },
                                         onCancelConversion = { viewModel.cancelConversion() },
@@ -546,6 +657,7 @@ fun StudioApp(
                                         StudioLibraryPane(
                                             records = libraryRecords,
                                             playlists = playlists,
+                                            libraryStats = libraryStats,
                                             uiState = uiState,
                                             bottomClearance = bottomClearance,
                                             selectedRecordId = activeDetail?.id,
@@ -590,6 +702,7 @@ fun StudioApp(
                                     StudioLibraryPane(
                                         records = libraryRecords,
                                         playlists = playlists,
+                                        libraryStats = libraryStats,
                                         uiState = uiState,
                                         bottomClearance = bottomClearance,
                                         viewModel = viewModel,
@@ -607,6 +720,7 @@ fun StudioApp(
                                         audioRepository = viewModel.audioRepository,
                                         settingsRepository = viewModel.settingsRepository,
                                         reduceTransparency = uiState.reduceTransparency,
+                                        reduceMotion = uiState.reduceMotion,
                                         defaultPreset = uiState.defaultPreset,
                                         defaultFormat = uiState.defaultFormat,
                                         namingTemplate = uiState.namingTemplate,
@@ -621,6 +735,7 @@ fun StudioApp(
                                         onAccentPaletteChange = { viewModel.setAccentPalette(it) },
                                         onDynamicArtworkTintChange = { viewModel.setDynamicArtworkTint(it) },
                                         onReduceTransparencyChange = { viewModel.setReduceTransparency(it) },
+                                        onReduceMotionChange = { viewModel.setReduceMotion(it) },
                                         onDefaultPresetChange = { viewModel.setDefaultPreset(it) },
                                         onDefaultFormatChange = { viewModel.setDefaultFormat(it) },
                                         onNamingTemplateChange = { viewModel.setNamingTemplate(it) },
@@ -640,7 +755,11 @@ fun StudioApp(
                                             }
                                         },
                                         onToastMessage = { msg -> viewModel.showToast(msg) },
-                                        onClearTempCache = { viewModel.requestConfirmation(ConfirmationAction.ClearCache) }
+                                        onClearTempCache = { viewModel.requestConfirmation(ConfirmationAction.ClearCache) },
+                                        customizationConfig = uiState.customizationConfig,
+                                        onUpdateCustomization = viewModel::updateCustomization,
+                                        onSetCustomAccentHex = viewModel::setCustomAccentHex,
+                                        onSaveExportFolders = viewModel::saveExportFolderTemplates
                                     )
                                 }
                             }

@@ -1,21 +1,35 @@
-# Add project specific ProGuard rules here.
-# You can control the set of applied configuration files using the
-# proguardFiles setting in build.gradle.
-#
-# For more details, see
-#   http://developer.android.com/guide/developing/tools/proguard.html
+# Preserve stack trace line numbers for redacted error diagnostics
+-keepattributes SourceFile,LineNumberTable
+-renamesourcefileattribute SourceFile
 
-# If your project uses WebView with JS, uncomment the following
-# and specify the fully qualified class name to the JavaScript interface
-# class:
-#-keepclassmembers class fqcn.of.javascript.interface.for.webview {
-#   public *;
-#}
+# Annotations & Kotlin metadata for reflection/serialization
+-keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod
+-keep class androidx.annotation.Keep
+-keep @androidx.annotation.Keep class * { *; }
 
-# Uncomment this to preserve the line number information for
-# debugging stack traces.
-#-keepattributes SourceFile,LineNumberTable
+# Firestore CloudModels (also annotated with @Keep)
+-keep class com.example.cloud.** { *; }
 
-# If you keep the line number information, uncomment this to
-# hide the original source file name.
-#-renamesourcefileattribute SourceFile
+# Room entities, DAOs, Database, and generated _Impl classes
+-keep class * extends androidx.room.RoomDatabase
+-keep @androidx.room.Entity class * { *; }
+-keep @androidx.room.Dao interface * { *; }
+-keep class com.example.data.*_Impl { *; }
+
+# Diagnostics models and breadcrumb serializer
+-keep class com.example.diagnostics.** { *; }
+
+# WorkManager workers instantiated via reflection
+-keep class com.example.work.** extends androidx.work.ListenableWorker {
+    public <init>(android.content.Context, androidx.work.WorkerParameters);
+}
+
+# Credential Manager & Google Sign-In
+-keep class androidx.credentials.** { *; }
+-keep class com.google.android.libraries.identity.googleid.** { *; }
+
+# Firebase AI / Firestore / App Check
+-keep class com.google.firebase.ai.** { *; }
+-keep class com.google.firebase.firestore.** { *; }
+-keep class com.google.firebase.appcheck.** { *; }
+

@@ -9,6 +9,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
@@ -25,6 +26,7 @@ import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
 import androidx.core.content.FileProvider
+import androidx.core.content.res.ResourcesCompat
 import com.example.R
 import com.example.data.AudioEntity
 import com.example.data.AudioRepository
@@ -63,6 +65,7 @@ object AudiogramVideoExporter {
         aspect: AudiogramAspect,
         accentColorInt: Int,
         includeCaptions: Boolean,
+        styleConfig: AudiogramStyleConfig = AudiogramStyleConfig(),
         onProgress: (Float) -> Unit
     ): Result<File> = withContext(Dispatchers.IO) {
         val outDir = File(context.cacheDir, "audiograms").apply { if (!exists()) mkdirs() }
@@ -125,6 +128,11 @@ object AudiogramVideoExporter {
                 ?: runCatching {
                     CoverArtManager.decodeSampledResource(context, R.drawable.img_studio_cover, 512)
                 }.getOrNull()
+            val backgroundBitmap = if (styleConfig.backgroundMode != AudiogramBackgroundMode.THEME) {
+                AudiogramBackgroundHelper.loadBackgroundBitmap(context, record, styleConfig, w, h)
+            } else {
+                null
+            }
 
             val waveform = record.waveformList.ifEmpty { List(48) { 0.35f } }
             val info = MediaCodec.BufferInfo()
@@ -164,9 +172,20 @@ object AudiogramVideoExporter {
                 }
             }
 
-            val renderer = AudiogramFrameRenderer(w, h, record, coverBitmap, waveform, accentColorInt)
+            val renderer = AudiogramFrameRenderer(
+                context = context,
+                width = w,
+                height = h,
+                record = record,
+                coverBitmap = coverBitmap,
+                backgroundBitmap = backgroundBitmap,
+                waveform = waveform,
+                accentColor = accentColorInt,
+                styleConfig = styleConfig
+            )
 
-            for (frame in 0 until totalFrames) {
+            try {
+                for (frame in 0 until totalFrames) {
                 coroutineContext.ensureActive()
                 val timeMs = (frame * 1000L) / FPS
                 val activeCaption = srtCues.firstOrNull { timeMs in it.startMs..it.endMs }?.text ?: ""
@@ -182,6 +201,11 @@ object AudiogramVideoExporter {
                     onProgress(0.08f + (frame.toFloat() / totalFrames) * 0.78f)
                 }
             }
+            } finally {
+                if (backgroundBitmap != null && backgroundBitmap !== coverBitmap && !backgroundBitmap.isRecycled) {
+                    runCatching { backgroundBitmap.recycle() }
+                }
+            }
 
             videoEncoder.signalEndOfInputStream()
             var guard = 0
@@ -191,11 +215,17 @@ object AudiogramVideoExporter {
 
             // Copy audio frames up to targetDurationMs into muxer
             if (muxerStarted && muxAudioTrack >= 0) {
-                val audioBuf = ByteBuffer.allocateDirect(256 * 1024)
+                val maxAudioBufSize = (if (audioFormat.containsKey(MediaFormat.KEY_MAX_INPUT_SIZE)) {
+                    audioFormat.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE)
+                } else {
+                    256 * 1024
+                }).coerceIn(256 * 1024, 2 * 1024 * 1024)
+                val audioBuf = ByteBuffer.allocateDirect(maxAudioBufSize)
                 val audioInfo = MediaCodec.BufferInfo()
                 val maxAudioUs = targetDurationMs * 1000L
                 while (true) {
                     coroutineContext.ensureActive()
+                    audioBuf.clear()
                     val sampleSize = audioExtractor.readSampleData(audioBuf, 0)
                     val pts = audioExtractor.sampleTime
                     if (sampleSize < 0 || pts > maxAudioUs) break
@@ -235,13 +265,31 @@ object AudiogramVideoExporter {
         }
     }
 
-    fun saveToMovies(context: Context, mp4File: File, title: String): Result<Uri> = runCatching {
+    fun saveToMovies(
+        context: Context,
+        mp4File: File,
+        title: String,
+        folderTemplate: String = com.example.domain.StudioCustomizationConfig.DEFAULT_MOVIES_FOLDER,
+        artist: String = "",
+        album: String = "",
+        genre: String = "",
+        format: String = "MP4"
+    ): Result<Uri> = runCatching {
         val cleanName = title.replace(Regex("""[^\w.-]"""), "_").ifBlank { "audiogram" }
+        val relPath = com.example.domain.ExportFolderSanitizer.resolveRelativeSubfolder(
+            baseDirectory = Environment.DIRECTORY_MOVIES,
+            template = folderTemplate,
+            artist = artist,
+            album = album,
+            genre = genre,
+            format = format,
+            fallbackFolder = com.example.domain.StudioCustomizationConfig.DEFAULT_MOVIES_FOLDER
+        )
         val values = ContentValues().apply {
             put(MediaStore.Video.Media.DISPLAY_NAME, "${cleanName}_audiogram.mp4")
             put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                put(MediaStore.Video.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MOVIES}/VideoToAudio")
+                put(MediaStore.Video.Media.RELATIVE_PATH, relPath)
                 put(MediaStore.Video.Media.IS_PENDING, 1)
             }
         }
@@ -464,20 +512,38 @@ object AudiogramVideoExporter {
     private fun muxStartedSafe(flag: Boolean): Boolean = flag
 
     private class AudiogramFrameRenderer(
+        context: Context,
         private val width: Int,
         private val height: Int,
         private val record: AudioEntity,
         private val coverBitmap: Bitmap?,
+        private val backgroundBitmap: Bitmap?,
         private val waveform: List<Float>,
-        private val accentColor: Int
+        private val accentColor: Int,
+        private val styleConfig: AudiogramStyleConfig
     ) {
+        private val theme = styleConfig.theme
+        private val baseTypeface: Typeface = run {
+            val fontRes = when (styleConfig.fontStyle) {
+                AudiogramFontStyle.SANS -> R.font.plus_jakarta_sans
+                AudiogramFontStyle.DISPLAY -> R.font.space_grotesk
+                AudiogramFontStyle.SERIF -> R.font.playfair_display
+                AudiogramFontStyle.MONO -> R.font.jetbrains_mono
+            }
+            runCatching { ResourcesCompat.getFont(context, fontRes) }.getOrNull()
+                ?: if (styleConfig.fontStyle == AudiogramFontStyle.SERIF) Typeface.SERIF
+                else if (styleConfig.fontStyle == AudiogramFontStyle.MONO) Typeface.MONOSPACE
+                else Typeface.DEFAULT
+        }
+        private val boldTypeface: Typeface = Typeface.create(baseTypeface, Typeface.BOLD)
+
         private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             shader = LinearGradient(
                 0f, 0f, width.toFloat(), height.toFloat(),
                 intArrayOf(
-                    Color.rgb(10, 12, 18),
-                    blendColor(Color.rgb(16, 20, 30), accentColor, 0.25f),
-                    Color.rgb(8, 9, 14)
+                    theme.bgTopArgb,
+                    blendColor(theme.bgMidArgb, accentColor, if (theme.isLightSurface) 0.08f else 0.24f),
+                    theme.bgBottomArgb
                 ),
                 floatArrayOf(0f, 0.55f, 1f),
                 Shader.TileMode.CLAMP
@@ -485,115 +551,226 @@ object AudiogramVideoExporter {
         }
         private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = accentColor
-            alpha = 46
+            alpha = if (theme == AudiogramTheme.NEON_PULSE) 72 else if (theme.isLightSurface) 28 else 46
         }
         private val cardPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(190, 22, 24, 32)
+            color = theme.cardArgb
         }
         private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = 2f
-            color = Color.argb(64, 255, 255, 255)
+            strokeWidth = if (theme == AudiogramTheme.NEON_PULSE) 3f else 2f
+            color = theme.strokeArgb
+        }
+        private val vinylGroovePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 2.2f
+            color = Color.argb(65, 240, 198, 130)
         }
         private val titlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE
+            color = theme.titleArgb
             textSize = (width * 0.048f).coerceIn(28f, 46f)
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            typeface = boldTypeface
             textAlign = Paint.Align.CENTER
         }
         private val subtitlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(200, 210, 216, 228)
+            color = theme.subtitleArgb
             textSize = (width * 0.028f).coerceIn(18f, 28f)
+            typeface = baseTypeface
             textAlign = Paint.Align.CENTER
         }
         private val captionPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE
-            textSize = (width * 0.032f).coerceIn(20f, 30f)
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            color = theme.captionTextArgb
+            textSize = ((width * 0.032f).coerceIn(20f, 32f)) * styleConfig.captionScale.scaleMultiplier
+            typeface = boldTypeface
+        }
+        private val captionPillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = theme.captionBoxArgb
+        }
+        private val watermarkPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = theme.subtitleArgb
+            alpha = if (theme.isLightSurface) 170 else 185
+            textSize = (width * 0.024f).coerceIn(15f, 24f)
+            typeface = boldTypeface
         }
         private val timePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(190, 190, 198, 212)
+            color = theme.subtitleArgb
             textSize = (width * 0.024f).coerceIn(16f, 24f)
             typeface = Typeface.MONOSPACE
             textAlign = Paint.Align.CENTER
         }
         private val barActivePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = accentColor
+            strokeCap = Paint.Cap.ROUND
+        }
+        private val ribbonStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 6f
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+            color = accentColor
+        }
+        private val ribbonGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 14f
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+            color = accentColor
+            alpha = 65
         }
         private val barInactivePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(95, 255, 255, 255)
+            color = theme.inactiveWaveArgb
+            strokeCap = Paint.Cap.ROUND
         }
         private val progressBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(60, 255, 255, 255)
+            color = theme.inactiveWaveArgb
         }
 
+        private val bgDimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb((styleConfig.clampedDimAlpha * 255f).toInt().coerceIn(0, 255), 0, 0, 0)
+        }
+        private val fullFrameRect = RectF(0f, 0f, width.toFloat(), height.toFloat())
+
         fun drawFrame(canvas: Canvas, timeMs: Long, totalDurationMs: Long, caption: String) {
-            canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bgPaint)
+            if (backgroundBitmap != null && !backgroundBitmap.isRecycled) {
+                canvas.drawBitmap(backgroundBitmap, null, fullFrameRect, null)
+                if (styleConfig.clampedDimAlpha > 0.01f) {
+                    canvas.drawRect(fullFrameRect, bgDimPaint)
+                }
+            } else {
+                canvas.drawRect(fullFrameRect, bgPaint)
+            }
             val progress = (timeMs.toFloat() / totalDurationMs.coerceAtLeast(1L)).coerceIn(0f, 1f)
 
             val pad = width * 0.08f
             val cardRect = RectF(pad, height * 0.08f, width - pad, height * 0.92f)
-            canvas.drawCircle(width * 0.5f, height * 0.34f, minOf(width, height) * 0.32f, glowPaint)
+            canvas.drawCircle(width * 0.5f, height * 0.34f, minOf(width, height) * 0.34f, glowPaint)
             canvas.drawRoundRect(cardRect, 42f, 42f, cardPaint)
             canvas.drawRoundRect(cardRect, 42f, 42f, borderPaint)
 
-            val artSize = minOf(width, height) * (if (height > width) 0.34f else 0.30f)
+            val isCircularArt = theme == AudiogramTheme.STUDIO_VINYL || styleConfig.waveStyle == AudiogramWaveStyle.RING
+            val artSize = minOf(width, height) * (if (height > width) 0.32f else 0.28f)
             val artLeft = (width - artSize) / 2f
             val artTop = cardRect.top + cardRect.height() * 0.08f
             val artRect = RectF(artLeft, artTop, artLeft + artSize, artTop + artSize)
+            val artCenterX = artRect.centerX()
+            val artCenterY = artRect.centerY()
+            val phaseSec = timeMs / 1000f
+
+            if (styleConfig.waveStyle == AudiogramWaveStyle.RING) {
+                val spokeCount = 48
+                val innerR = artSize * 0.54f
+                val maxSpoke = minOf(cardRect.width(), cardRect.height()) * 0.085f
+                for (i in 0 until spokeCount) {
+                    val angle = ((i.toFloat() / spokeCount) * 2.0 * PI) - PI / 2.0
+                    val base = waveform[(i * waveform.size / spokeCount).coerceIn(0, waveform.lastIndex)]
+                    val pulse = 0.72f + 0.34f * abs(sin(phaseSec * 5.4f + i * 0.42f)).toFloat()
+                    val spokeLen = (base * pulse * maxSpoke).coerceIn(8f, maxSpoke)
+                    val sx = artCenterX + (kotlin.math.cos(angle) * innerR).toFloat()
+                    val sy = artCenterY + (kotlin.math.sin(angle) * innerR).toFloat()
+                    val ex = artCenterX + (kotlin.math.cos(angle) * (innerR + spokeLen)).toFloat()
+                    val ey = artCenterY + (kotlin.math.sin(angle) * (innerR + spokeLen)).toFloat()
+                    val isPlayed = (i.toFloat() / spokeCount) <= progress
+                    val paint = if (isPlayed) barActivePaint else barInactivePaint
+                    paint.strokeWidth = 5f
+                    canvas.drawLine(sx, sy, ex, ey, paint)
+                }
+            }
+
+            if (theme == AudiogramTheme.STUDIO_VINYL) {
+                val vinylRadius = artSize * 0.58f
+                val vinylDiscPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF0E0C0A.toInt() }
+                canvas.drawCircle(artCenterX, artCenterY, vinylRadius, vinylDiscPaint)
+                canvas.drawCircle(artCenterX, artCenterY, vinylRadius * 0.92f, vinylGroovePaint)
+                canvas.drawCircle(artCenterX, artCenterY, vinylRadius * 0.80f, vinylGroovePaint)
+            }
+
+            val cornerRad = if (isCircularArt) artSize / 2f else 28f
             if (coverBitmap != null) {
                 canvas.save()
-                val path = android.graphics.Path().apply {
-                    addRoundRect(artRect, 28f, 28f, android.graphics.Path.Direction.CW)
+                val path = Path().apply {
+                    addRoundRect(artRect, cornerRad, cornerRad, Path.Direction.CW)
                 }
                 canvas.clipPath(path)
                 canvas.drawBitmap(coverBitmap, null, artRect, null)
                 canvas.restore()
             } else {
-                canvas.drawRoundRect(artRect, 28f, 28f, barActivePaint)
+                canvas.drawRoundRect(artRect, cornerRad, cornerRad, barActivePaint)
             }
 
-            val titleY = artRect.bottom + height * 0.055f
+            val titleY = artRect.bottom + height * (if (styleConfig.waveStyle == AudiogramWaveStyle.RING) 0.075f else 0.055f)
             val cleanTitle = if (record.title.length > 34) record.title.take(32) + "..." else record.title
             canvas.drawText(cleanTitle, width / 2f, titleY, titlePaint)
             val artistLine = listOf(record.artist, record.format.uppercase()).filter { it.isNotBlank() }.joinToString(" • ")
             canvas.drawText(artistLine, width / 2f, titleY + subtitlePaint.textSize * 1.4f, subtitlePaint)
 
-            // Animated mirrored waveform bars
             val waveLeft = cardRect.left + 44f
             val waveRight = cardRect.right - 44f
-            val waveCenterY = cardRect.top + cardRect.height() * 0.68f
-            val maxBarH = cardRect.height() * 0.16f
-            val barCount = 36
-            val slotW = (waveRight - waveLeft) / barCount
-            val barW = slotW * 0.56f
-            val phaseSec = timeMs / 1000f
+            val waveCenterY = cardRect.top + cardRect.height() * 0.69f
+            val maxBarH = cardRect.height() * 0.15f
 
-            for (i in 0 until barCount) {
-                val base = waveform[(i * waveform.size / barCount).coerceIn(0, waveform.lastIndex)]
-                val pulse = 0.78f + 0.28f * abs(sin(phaseSec * 5.2f + i * 0.45f)).toFloat()
-                val h = (base * pulse * maxBarH).coerceIn(10f, maxBarH)
-                val cx = waveLeft + i * slotW + slotW / 2f
-                val isPlayed = (i.toFloat() / barCount) <= progress
-                val rect = RectF(cx - barW / 2f, waveCenterY - h / 2f, cx + barW / 2f, waveCenterY + h / 2f)
-                canvas.drawRoundRect(rect, barW / 2f, barW / 2f, if (isPlayed) barActivePaint else barInactivePaint)
+            when (styleConfig.waveStyle) {
+                AudiogramWaveStyle.BARS -> {
+                    val barCount = 36
+                    val slotW = (waveRight - waveLeft) / barCount
+                    val barW = slotW * 0.56f
+                    for (i in 0 until barCount) {
+                        val base = waveform[(i * waveform.size / barCount).coerceIn(0, waveform.lastIndex)]
+                        val pulse = 0.78f + 0.28f * abs(sin(phaseSec * 5.2f + i * 0.45f)).toFloat()
+                        val h = (base * pulse * maxBarH).coerceIn(10f, maxBarH)
+                        val cx = waveLeft + i * slotW + slotW / 2f
+                        val isPlayed = (i.toFloat() / barCount) <= progress
+                        val rect = RectF(cx - barW / 2f, waveCenterY - h / 2f, cx + barW / 2f, waveCenterY + h / 2f)
+                        canvas.drawRoundRect(rect, barW / 2f, barW / 2f, if (isPlayed) barActivePaint else barInactivePaint)
+                    }
+                }
+                AudiogramWaveStyle.WAVE -> {
+                    val sampleCount = 56
+                    val stepW = (waveRight - waveLeft) / (sampleCount - 1).coerceAtLeast(1)
+                    val wavePath = Path()
+                    for (i in 0 until sampleCount) {
+                        val base = waveform[(i * waveform.size / sampleCount).coerceIn(0, waveform.lastIndex)]
+                        val env = sin((i.toFloat() / (sampleCount - 1)) * PI).toFloat().coerceAtLeast(0.18f)
+                        val sign = if (i % 2 == 0) 1f else -1f
+                        val pulse = 0.75f + 0.35f * sin(phaseSec * 6.0f + i * 0.5f).toFloat()
+                        val y = waveCenterY + sign * base * env * pulse * (maxBarH * 0.65f)
+                        val x = waveLeft + i * stepW
+                        if (i == 0) wavePath.moveTo(x, y) else wavePath.lineTo(x, y)
+                    }
+                    canvas.drawPath(wavePath, ribbonGlowPaint)
+                    canvas.drawPath(wavePath, ribbonStrokePaint)
+                }
+                AudiogramWaveStyle.RING -> {
+                    // Orbital ring is already drawn around the cover art; draw subtle baseline shimmer
+                    val baselineRect = RectF(waveLeft, waveCenterY - 2f, waveRight, waveCenterY + 2f)
+                    canvas.drawRoundRect(baselineRect, 2f, 2f, barInactivePaint)
+                }
             }
 
-            // Optional synced caption box
+            val progY = cardRect.bottom - 52f
             if (caption.isNotBlank()) {
-                val maxTextW = (cardRect.width() - 80f).toInt().coerceAtLeast(100)
+                val maxTextW = (cardRect.width() - 96f).toInt().coerceAtLeast(100)
                 val layout = StaticLayout.Builder.obtain(caption, 0, caption.length, captionPaint, maxTextW)
                     .setAlignment(Layout.Alignment.ALIGN_CENTER)
                     .setMaxLines(2)
                     .build()
+                val textHeight = layout.height.toFloat()
+                val boxY = when (styleConfig.captionPosition) {
+                    AudiogramCaptionPosition.CENTER -> waveCenterY - textHeight * 0.5f
+                    AudiogramCaptionPosition.BOTTOM -> (progY - textHeight - 44f).coerceAtLeast(waveCenterY + maxBarH * 0.45f)
+                }
+                val pillRect = RectF(
+                    cardRect.left + 32f,
+                    boxY - 12f,
+                    cardRect.right - 32f,
+                    boxY + textHeight + 12f
+                )
+                canvas.drawRoundRect(pillRect, 20f, 20f, captionPillPaint)
                 canvas.save()
-                canvas.translate(cardRect.left + 40f, waveCenterY + maxBarH * 0.65f)
+                canvas.translate(cardRect.left + 48f, boxY)
                 layout.draw(canvas)
                 canvas.restore()
             }
 
-            // Progress bar & timestamp
-            val progY = cardRect.bottom - 52f
             val progRect = RectF(waveLeft, progY, waveRight, progY + 8f)
             canvas.drawRoundRect(progRect, 4f, 4f, progressBgPaint)
             val fillRect = RectF(waveLeft, progY, waveLeft + (waveRight - waveLeft) * progress, progY + 8f)
@@ -601,6 +778,20 @@ object AudiogramVideoExporter {
 
             val timeLabel = "${AudioRepository.formatDuration(timeMs)} / ${AudioRepository.formatDuration(totalDurationMs)}"
             canvas.drawText(timeLabel, width / 2f, progY - 16f, timePaint)
+
+            if (styleConfig.showWatermark && styleConfig.sanitizedWatermark.isNotEmpty()) {
+                val wm = styleConfig.sanitizedWatermark
+                when (styleConfig.watermarkPosition) {
+                    AudiogramWatermarkPosition.TOP_END -> {
+                        watermarkPaint.textAlign = Paint.Align.RIGHT
+                        canvas.drawText(wm, cardRect.right - 28f, cardRect.top + 38f, watermarkPaint)
+                    }
+                    AudiogramWatermarkPosition.BOTTOM_CENTER -> {
+                        watermarkPaint.textAlign = Paint.Align.CENTER
+                        canvas.drawText(wm, width / 2f, cardRect.bottom - 18f, watermarkPaint)
+                    }
+                }
+            }
         }
 
         private fun blendColor(c1: Int, c2: Int, ratio: Float): Int {

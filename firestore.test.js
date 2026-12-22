@@ -212,3 +212,74 @@ test("User profile, playlists, and bookmarks follow schema & ownership rules", a
     })
   );
 });
+
+function validCoverPayload(uid, trackId, overrides = {}) {
+  const now = new Date(Date.now() - 2000);
+  return {
+    userId: uid,
+    trackSyncId: trackId,
+    mimeType: "image/jpeg",
+    width: 256,
+    height: 256,
+    thumbnailBase64: "UklGRgAAAABXRUJQVlA4",
+    sourceHash: "abc123def456",
+    createdAt: now,
+    updatedAt: now,
+    ...overrides,
+  };
+}
+
+test("Cover art thumbnails enforce ownership, mime type, size cap, and immutability", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+
+  await assertFails(
+    unauthDb.collection("users").doc(ALICE_UID).collection("covers").doc("track_1").get()
+  );
+
+  const aliceCovers = aliceDb.collection("users").doc(ALICE_UID).collection("covers");
+  await assertSucceeds(aliceCovers.get());
+  await assertSucceeds(aliceCovers.doc("track_1").set(validCoverPayload(ALICE_UID, "track_1")));
+
+  // Owner partial update succeeds
+  await assertSucceeds(
+    aliceCovers.doc("track_1").update({
+      mimeType: "image/webp",
+      sourceHash: "updatedhash789",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Cross-user read/write denied
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("covers").doc("track_1").get()
+  );
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("covers").doc("track_1").delete()
+  );
+
+  // Oversized base64 rejected (> 131072 chars)
+  await assertFails(
+    aliceCovers.doc("track_big").set(
+      validCoverPayload(ALICE_UID, "track_big", { thumbnailBase64: "A".repeat(131073) })
+    )
+  );
+
+  // Invalid mimeType rejected
+  await assertFails(
+    aliceCovers.doc("track_badmime").set(
+      validCoverPayload(ALICE_UID, "track_badmime", { mimeType: "image/svg+xml" })
+    )
+  );
+
+  // Immutable trackSyncId mutation rejected
+  await assertFails(
+    aliceCovers.doc("track_1").update({
+      trackSyncId: "track_other",
+      updatedAt: new Date(Date.now() - 200),
+    })
+  );
+
+  await assertSucceeds(aliceCovers.doc("track_1").delete());
+});

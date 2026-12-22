@@ -7,6 +7,7 @@ import android.net.Uri
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.core.graphics.ColorUtils
+import androidx.core.net.toUri
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -30,7 +31,7 @@ object ArtworkPaletteExtractor {
     }
 
     private fun decodeSampledBitmap(context: Context, artUri: String): Bitmap? {
-        val uri = Uri.parse(artUri)
+        val uri = artUri.toUri()
         val optsBounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         openStreamForUri(context, uri)?.use { BitmapFactory.decodeStream(it, null, optsBounds) }
         val maxDim = maxOf(optsBounds.outWidth, optsBounds.outHeight)

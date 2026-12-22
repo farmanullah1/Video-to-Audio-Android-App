@@ -84,11 +84,30 @@ class AudioRepository(private val context: Context, private val dao: AudioRecord
         )
     }
 
+    suspend fun updatePlaybackSettings(
+        id: Long,
+        playbackSpeed: Float,
+        playbackPitch: Float,
+        loopStartMs: Long?,
+        loopEndMs: Long?
+    ) {
+        dao.updatePlaybackSettings(
+            id = id,
+            playbackSpeed = playbackSpeed.coerceIn(0.5f, 3.0f),
+            playbackPitch = playbackPitch.coerceIn(0.5f, 2.5f),
+            loopStartMs = loopStartMs,
+            loopEndMs = loopEndMs,
+            updatedAtMs = System.currentTimeMillis()
+        )
+    }
+
     suspend fun deleteRecordDbOnly(record: AudioEntity) {
         dao.deleteRecord(record)
     }
 
     fun observeBookmarks(recordId: Long): Flow<List<BookmarkEntity>> = dao.getBookmarksForRecord(recordId)
+
+    val allBookmarks: Flow<List<BookmarkEntity>> = dao.getAllBookmarks()
 
     suspend fun addBookmark(recordId: Long, positionMs: Long, label: String): Long {
         val now = System.currentTimeMillis()
@@ -217,6 +236,7 @@ class AudioRepository(private val context: Context, private val dao: AudioRecord
             if (file.exists()) file.delete()
         } catch (_: Exception) {}
         CoverArtManager.deleteCoverIfInternal(context, record.albumArtUri)
+        CoverArtManager.deleteCoverHistory(context, record.id)
     }
 
     suspend fun deleteRecord(record: AudioEntity) {

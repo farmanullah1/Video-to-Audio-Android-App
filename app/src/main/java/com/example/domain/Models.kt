@@ -46,6 +46,7 @@ enum class Preset(val label: String, val description: String) {
     MUSIC("Music", "192 kbps high quality AAC/MP3 stereo"),
     VOICE("Voice", "64 kbps mono tuned for spoken clarity"),
     PODCAST("Podcast", "96 kbps mono with loudness normalization"),
+    CLEAN_PODCAST("Clean Podcast", "Noise gate, trim silence, vocal EQ & -16 LUFS leveling"),
     RINGTONE("Ringtone", "128 kbps max 30s audio for notifications"),
     ORIGINAL("Original", "Direct stream copy without re-encoding"),
     LOSSLESS("Lossless", "Uncompressed 16-bit PCM WAV master")
@@ -96,12 +97,15 @@ data class Effects(
     val noiseReduction: Boolean = false,
     val trimSilence: Boolean = false,
     val eqBands: List<Int> = emptyList(),
+    val eqQFactors: List<Float> = emptyList(),
+    val eqFilterTypes: List<com.example.dsp.EqFilterType> = emptyList(),
     val bassBoostStrength: Int = 0,
     val vocalEnhancer: Boolean = false,
     val bakeSpeed: Float = 1.0f,
     val bakePitch: Float = 1.0f,
     val compressDynamics: Boolean = false,
-    val vocalRemover: Boolean = false
+    val vocalRemover: Boolean = false,
+    val targetLufs: Double = -14.0
 ) {
     fun hasBakedEq(): Boolean =
         eqBands.any { it != 0 } || bassBoostStrength > 0 || vocalEnhancer

@@ -36,6 +36,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -63,13 +64,19 @@ import com.example.util.QrCodeEncoder
 fun WifiShareDialog(
     record: AudioEntity,
     shareUrl: String,
+    qrUrl: String = shareUrl,
+    pin: String = "",
     onDismiss: () -> Unit
 ) {
     val c = Studio.colors
     val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var copied by remember { mutableStateOf(false) }
-    val qrMatrix = remember(shareUrl) { QrCodeEncoder.encode(shareUrl) }
+    val qrMatrix = remember(qrUrl) { QrCodeEncoder.encode(qrUrl) }
+
+    DisposableEffect(Unit) {
+        onDispose { onDismiss() }
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -183,8 +190,33 @@ fun WifiShareDialog(
                         fontWeight = FontWeight.Medium,
                         textAlign = TextAlign.Center
                     )
+                    if (pin.isNotBlank()) {
+                        Row(
+                            modifier = Modifier
+                                .clip(Studio.pill)
+                                .background(c.accentSoft)
+                                .border(0.75.dp, c.accent.copy(alpha = 0.35f), Studio.pill)
+                                .padding(horizontal = 14.dp, vertical = 6.dp)
+                                .testTag("wifi_share_pin"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "PIN",
+                                style = StudioType.sectionLabel,
+                                color = c.labelSecondary
+                            )
+                            Text(
+                                text = pin,
+                                style = StudioType.mono,
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = c.accent
+                            )
+                        }
+                    }
                     Text(
-                        text = "Serves direct audio and .ZIP bundle (with lyrics & SRT) over local Wi-Fi.",
+                        text = "QR link unlocks automatically. Manual URL prompts for the 4-digit PIN (auto-closes after 5 min idle).",
                         style = StudioType.footnote,
                         color = c.labelSecondary,
                         textAlign = TextAlign.Center
@@ -200,7 +232,7 @@ fun WifiShareDialog(
                     .background(if (copied) c.success else c.accent)
                     .clickable {
                         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                        clipboard?.setPrimaryClip(ClipData.newPlainText("Share URL", shareUrl))
+                        clipboard?.setPrimaryClip(ClipData.newPlainText("Share URL", qrUrl))
                         copied = true
                     }
                     .padding(horizontal = 16.dp, vertical = 14.dp),

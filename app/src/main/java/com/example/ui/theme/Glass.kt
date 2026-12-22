@@ -25,7 +25,8 @@ fun StudioAmbientBackground(
     modifier: Modifier = Modifier
 ) {
     val c = Studio.colors
-    if (opaque) {
+    val intensity = LocalStudioCustomization.current.clampedGlassIntensity
+    if (opaque || intensity <= 0.01f) {
         Canvas(modifier = modifier.fillMaxSize()) {
             drawRect(color = c.background)
         }
@@ -35,8 +36,8 @@ fun StudioAmbientBackground(
     Canvas(modifier = modifier.fillMaxSize()) {
         drawRect(color = c.background)
 
-        val primaryAlpha = if (c.isDark) 0.16f else 0.085f
-        val secondaryAlpha = if (c.isDark) 0.11f else 0.055f
+        val primaryAlpha = (if (c.isDark) 0.18f else 0.095f) * intensity
+        val secondaryAlpha = (if (c.isDark) 0.12f else 0.06f) * intensity
         val maxDim = maxOf(size.width, size.height).coerceAtLeast(1f)
 
         drawRect(
@@ -58,18 +59,20 @@ fun StudioAmbientBackground(
 
 /**
  * Refined Liquid Glass surface styling:
- * - When [opaque] is true (reduceTransparency enabled), renders crisp solid elevated surfaces.
- * - Otherwise layers a subtle top-lit vertical translucency gradient with a specular rim stroke.
+ * - When [opaque] is true (reduceTransparency enabled) or glassIntensity == 0, renders crisp solid elevated surfaces.
+ * - Otherwise scales vertical translucency gradient and specular rim stroke by [glassIntensity].
  */
 @Composable
 fun Modifier.glass(
     shape: Shape,
     opaque: Boolean = LocalReduceTransparency.current,
     accentTint: Color? = null,
-    elevated: Boolean = false
+    elevated: Boolean = false,
+    glassIntensity: Float = LocalStudioCustomization.current.clampedGlassIntensity
 ): Modifier {
     val c = Studio.colors
-    if (opaque) {
+    val effectiveIntensity = if (opaque) 0f else glassIntensity.coerceIn(0f, 1f)
+    if (effectiveIntensity <= 0.01f) {
         val solidBase = if (elevated) c.surfaceHighlight else c.surfaceElevated
         val tintedSolid = if (accentTint != null) {
             lerp(solidBase, accentTint, if (c.isDark) 0.10f else 0.06f)
@@ -83,40 +86,45 @@ fun Modifier.glass(
     }
 
     val tintMix = if (accentTint != null) {
-        accentTint.copy(alpha = if (c.isDark) 0.14f else 0.08f)
+        accentTint.copy(alpha = (if (c.isDark) 0.14f else 0.08f) * (0.4f + 0.6f * effectiveIntensity))
     } else {
         null
     }
 
-    val fillBrush = remember(c, accentTint, elevated) {
-        val top = when {
+    val fillBrush = remember(c, accentTint, elevated, effectiveIntensity) {
+        val solidBase = if (elevated) c.surfaceHighlight else c.surfaceElevated
+        val rawTop = when {
             tintMix != null -> lerp(c.glassHighlight, tintMix, 0.55f)
             elevated -> c.glassHighlight
             else -> c.glassHighlight.copy(alpha = c.glassHighlight.alpha * 0.96f)
         }
-        val mid = when {
+        val rawMid = when {
             tintMix != null -> lerp(c.glass, tintMix, 0.42f)
             else -> lerp(c.glassHighlight, c.glass, 0.55f)
         }
-        val bottom = when {
+        val rawBottom = when {
             tintMix != null -> lerp(c.glass, tintMix, 0.30f)
             else -> c.glass
         }
+        val top = lerp(solidBase, rawTop, effectiveIntensity)
+        val mid = lerp(solidBase, rawMid, effectiveIntensity)
+        val bottom = lerp(solidBase, rawBottom, effectiveIntensity)
         Brush.verticalGradient(colors = listOf(top, mid, bottom))
     }
 
-    val rimBrush = remember(c, accentTint, elevated) {
-        val topRim = if (accentTint != null) {
+    val rimBrush = remember(c, accentTint, elevated, effectiveIntensity) {
+        val baseRim = if (accentTint != null) {
             lerp(c.glassSpecularStroke, accentTint, 0.35f)
         } else {
             c.glassSpecularStroke
         }
+        val topRim = lerp(c.separator, baseRim, effectiveIntensity)
         val bottomRim = if (accentTint != null) {
-            accentTint.copy(alpha = if (c.isDark) 0.32f else 0.24f)
+            accentTint.copy(alpha = (if (c.isDark) 0.34f else 0.25f) * effectiveIntensity)
         } else {
-            c.glassStroke
+            lerp(c.separator, c.glassStroke, effectiveIntensity)
         }
-        Brush.linearGradient(colors = listOf(topRim, c.glassStroke, bottomRim))
+        Brush.linearGradient(colors = listOf(topRim, lerp(c.separator, c.glassStroke, effectiveIntensity), bottomRim))
     }
 
     return this

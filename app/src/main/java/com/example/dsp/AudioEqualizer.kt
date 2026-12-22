@@ -6,13 +6,27 @@ import android.media.audiofx.DynamicsProcessing
 import android.media.audiofx.Equalizer
 import android.os.Build
 
+enum class EqFilterType(val label: String) {
+    PEAKING("Bell"),
+    LOW_SHELF("Low Shelf"),
+    HIGH_SHELF("High Shelf")
+}
+
 data class EqualizerState(
     val isEnabled: Boolean = false,
     val presetName: String = "Flat",
     val bandLevels: List<Int> = listOf(0, 0, 0, 0, 0), // 5 bands in dB (-12 to +12)
     val bassBoostStrength: Int = 0, // 0 to 1000
-    val vocalEnhancer: Boolean = false
-)
+    val vocalEnhancer: Boolean = false,
+    val bandQFactors: List<Float> = List(5) { DEFAULT_Q_FACTOR },
+    val bandFilterTypes: List<EqFilterType> = List(5) { EqFilterType.PEAKING }
+) {
+    companion object {
+        const val MIN_Q_FACTOR = 0.4f
+        const val MAX_Q_FACTOR = 4.0f
+        const val DEFAULT_Q_FACTOR = 1.05f
+    }
+}
 
 object AudioEqualizerHelper {
 

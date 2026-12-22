@@ -104,7 +104,7 @@ class RoomMigrationTest {
                 }
             }
 
-            // 2. Open with Room at version 8 running MIGRATION_3_4 .. MIGRATION_7_8
+            // 2. Open with Room at version 9 running MIGRATION_3_4 .. MIGRATION_8_9
             val migratedDb = Room.databaseBuilder(context, AppDatabase::class.java, dbName)
                 .allowMainThreadQueries()
                 .addMigrations(
@@ -112,7 +112,8 @@ class RoomMigrationTest {
                     AppDatabase.MIGRATION_4_5,
                     AppDatabase.MIGRATION_5_6,
                     AppDatabase.MIGRATION_6_7,
-                    AppDatabase.MIGRATION_7_8
+                    AppDatabase.MIGRATION_7_8,
+                    AppDatabase.MIGRATION_8_9
                 )
                 .build()
 
@@ -126,6 +127,10 @@ class RoomMigrationTest {
                 assertEquals("", migrated.smartTags)
                 assertEquals("", migrated.aiSummary)
                 assertEquals(1_700_000_000_000L, migrated.updatedAtMs)
+                assertEquals(1.0f, migrated.playbackSpeed, 0.001f)
+                assertEquals(1.0f, migrated.playbackPitch, 0.001f)
+                assertEquals(null, migrated.loopStartMs)
+                assertEquals(null, migrated.loopEndMs)
                 assertTrue(migrated.favorite)
 
                 // Verify naming_presets was dropped and error_logs + playlists exist

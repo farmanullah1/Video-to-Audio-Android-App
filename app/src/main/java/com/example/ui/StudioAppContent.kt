@@ -26,11 +26,15 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -40,7 +44,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -51,12 +58,14 @@ import com.example.data.AudioRepository
 import com.example.data.PlaylistWithTracks
 import com.example.dsp.ChapterMarker
 import com.example.ui.components.AlbumCoverArt
+import com.example.ui.components.AnimatedPlayingEqualizerBars
 import com.example.ui.components.GroupedCard
 import com.example.ui.components.SleepTimerChip
 import com.example.ui.components.SpectrumVisualizer
 import com.example.ui.components.StudioProgress
 import com.example.ui.components.Tab
 import com.example.ui.library.AudioDetailScreen
+import com.example.ui.library.LibraryComputedStats
 import com.example.ui.library.LibraryScreen
 import com.example.ui.theme.Studio
 import com.example.ui.theme.StudioType
@@ -127,12 +136,14 @@ internal fun StudioAudioDetailPane(
         hasActiveFx = hasActiveFx,
         spectrumBands = if (isCurrentPlaying) uiState.spectrumBands else emptyList(),
         bookmarks = uiState.activeRecordBookmarks,
+        equalizerState = uiState.equalizerState,
         masteringCompress = uiState.masteringCompress,
         masteringVocalRemover = uiState.masteringVocalRemover,
         onAddBookmark = { note -> viewModel.addBookmarkAtCurrentPosition(record, note) },
         onDeleteBookmark = { viewModel.deleteBookmark(it) },
         onMasteringCompressChange = { viewModel.setMasteringCompress(it) },
         onMasteringVocalRemoverChange = { viewModel.setMasteringVocalRemover(it) },
+        onMasterCleanPodcast = { viewModel.masterCleanPodcast(record) },
         onTogglePlay = { viewModel.togglePlayRecord(record) },
         onSeek = { viewModel.seekPlayback(it) },
         onSkip = { viewModel.skipPlayback(it) },
@@ -158,6 +169,10 @@ internal fun StudioAudioDetailPane(
         onUpdateCoverArt = { uri -> viewModel.updateCoverArt(record.id, uri) },
         onSpeedChange = { viewModel.setPlaybackSpeed(it) },
         onPitchChange = { viewModel.setPlaybackPitch(it) },
+        scrubAuditionEnabled = uiState.scrubAuditionEnabled,
+        onToggleScrubAudition = { viewModel.setScrubAuditionEnabled(it) },
+        onScrubAudition = { viewModel.scrubAudition(it) },
+        onScrubEnd = { viewModel.endScrubAudition() },
         onToggleFavorite = { viewModel.toggleFavorite(record, it) },
         onTrimAndSave = { start, end -> viewModel.trimAndSaveRecord(record, start, end) },
         onUpdateTranscript = { viewModel.updateTranscript(record.id, it) },
@@ -197,6 +212,9 @@ internal fun StudioAudioDetailPane(
         onCancelAiJob = { viewModel.cancelAiJob() },
         aiCoverBusyTrackId = uiState.aiCoverBusyTrackId,
         aiCoverErrorMessage = uiState.aiCoverErrorMessage,
+        coverHistory = uiState.activeCoverHistory,
+        onSelectCoverHistory = { entry -> viewModel.selectCoverFromHistory(record, entry) },
+        onDeleteCoverHistory = { entry -> viewModel.deleteCoverHistoryEntry(record, entry) },
         onGenerateAiCoverArt = { style, prompt, usePro, remix ->
             viewModel.generateAiCoverArt(
                 record = record,
@@ -218,11 +236,13 @@ internal fun StudioLibraryPane(
     playlists: List<PlaylistWithTracks>,
     uiState: StudioUiState,
     bottomClearance: Dp,
+    libraryStats: LibraryComputedStats? = null,
     selectedRecordId: Long? = null,
     viewModel: ExtractionViewModel,
     onSafeStartChooser: (Intent, String) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val allBookmarks by viewModel.allBookmarks.collectAsStateWithLifecycle()
     LibraryScreen(
         records = records,
         currentlyPlayingId = uiState.currentlyPlayingRecord?.id,
@@ -230,6 +250,8 @@ internal fun StudioLibraryPane(
         playbackProgress = uiState.playbackProgress,
         bottomClearance = bottomClearance,
         selectedRecordId = selectedRecordId,
+        bookmarks = allBookmarks,
+        onOpenSearchMatch = { rec, tsMs -> viewModel.openRecordAtTimestamp(rec, tsMs) },
         onSelectRecord = { viewModel.openDetailRecord(it) },
         onTogglePlay = { viewModel.togglePlayRecord(it) },
         onToggleFavorite = { record, fav -> viewModel.toggleFavorite(record, fav) },
@@ -262,12 +284,18 @@ internal fun StudioLibraryPane(
         onRemoveTrackFromPlaylist = { plId, trackId -> viewModel.removeTrackFromPlaylist(plId, trackId) },
         onMoveTrackInPlaylist = { plId, fromIdx, toIdx -> viewModel.moveTrackInPlaylist(plId, fromIdx, toIdx) },
         onPlayPlaylist = { pl -> viewModel.playPlaylist(pl) },
+        onPlayTracks = { tracks, shuffle -> viewModel.playTracks(tracks, shuffle) },
+        onBatchCleanPodcast = { ids -> viewModel.batchCleanPodcast(ids) },
+        onBatchSplit = { ids -> viewModel.openBatchSplitSheet(ids) },
+        onBatchAudiograms = { ids -> viewModel.enqueueBatchAudiograms(ids) },
+        searchFocusSignal = uiState.searchFocusSignal,
         onPlayNext = { record -> viewModel.playNext(record) },
         onAddToQueue = { record -> viewModel.addToPlaybackQueue(record) },
         aiBusyTrackId = uiState.aiBusyTrackId,
         aiQueuedTrackIds = uiState.aiQueuedTrackIds,
         aiStatusMessage = uiState.aiStatusMessage,
         onCancelAi = { viewModel.cancelAiJob() },
+        libraryStats = libraryStats,
         modifier = modifier
     )
 }
@@ -556,3 +584,247 @@ internal fun FloatingMiniPlayerPill(
         }
     }
 }
+
+@Composable
+internal fun TabletTransportBar(
+    record: AudioEntity,
+    isPlaying: Boolean,
+    progress: Float,
+    currentPositionMs: Long,
+    sleepTimerRemainingSeconds: Long?,
+    reduceTransparency: Boolean,
+    canSkipPrevious: Boolean,
+    canSkipNext: Boolean,
+    onTogglePlay: () -> Unit,
+    onSkipPrevious: () -> Unit,
+    onSkipNext: () -> Unit,
+    onOpenQueue: () -> Unit,
+    onOpenEqualizer: () -> Unit,
+    onOpenSleepTimer: () -> Unit,
+    onOpenDetail: () -> Unit,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val c = Studio.colors
+    val haptic = LocalHapticFeedback.current
+    val shape = RoundedCornerShape(24.dp)
+    val activeSleepTimerSeconds = sleepTimerRemainingSeconds?.takeIf { it > 0L }
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = Studio.screenPadding, vertical = 6.dp)
+            .shadow(
+                elevation = if (c.isDark) 14.dp else 8.dp,
+                shape = shape,
+                spotColor = c.accent.copy(alpha = if (c.isDark) 0.25f else 0.14f)
+            )
+            .glass(
+                shape = shape,
+                opaque = reduceTransparency,
+                accentTint = if (isPlaying) c.accent else null,
+                elevated = true
+            )
+            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .testTag("tablet_transport_bar"),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            // Left: Artwork & Track info (taps open/focus detail)
+            Row(
+                modifier = Modifier
+                    .weight(0.38f)
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable(role = Role.Button, onClick = onOpenDetail)
+                    .padding(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                AlbumCoverArt(
+                    albumArtUri = record.albumArtUri,
+                    title = record.title,
+                    size = 42.dp,
+                    cornerRadius = 11.dp
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        AnimatedPlayingEqualizerBars(
+                            isPlaying = isPlaying,
+                            tint = c.accent,
+                            modifier = Modifier.size(width = 12.dp, height = 12.dp)
+                        )
+                        Text(
+                            text = record.title,
+                            style = StudioType.subhead,
+                            fontWeight = FontWeight.SemiBold,
+                            color = c.label,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Text(
+                        text = "${record.format.uppercase()} • ${record.artist}",
+                        style = StudioType.caption,
+                        color = c.labelSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            // Center: Transport buttons + timecode
+            Column(
+                modifier = Modifier.weight(0.34f),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    IconButton(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onSkipPrevious()
+                        },
+                        enabled = canSkipPrevious,
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.SkipPrevious,
+                            contentDescription = "Previous Track",
+                            tint = if (canSkipPrevious) c.label else c.labelTertiary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onTogglePlay()
+                        },
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                            contentDescription = if (isPlaying) "Pause" else "Play",
+                            tint = c.accent,
+                            modifier = Modifier.size(28.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onSkipNext()
+                        },
+                        enabled = canSkipNext,
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.SkipNext,
+                            contentDescription = "Next Track",
+                            tint = if (canSkipNext) c.label else c.labelTertiary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
+                Text(
+                    text = "${AudioRepository.formatDuration(currentPositionMs)} / ${AudioRepository.formatDuration(record.durationMs)}",
+                    style = StudioType.mono,
+                    color = c.labelSecondary
+                )
+            }
+
+            // Right: EQ, Queue, Sleep Timer & Dismiss
+            Row(
+                modifier = Modifier.weight(0.28f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.End
+            ) {
+                IconButton(
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onOpenEqualizer()
+                    },
+                    modifier = Modifier.size(48.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Tune,
+                        contentDescription = "Equalizer",
+                        tint = c.accent,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                IconButton(
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onOpenQueue()
+                    },
+                    modifier = Modifier.size(48.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.QueueMusic,
+                        contentDescription = "Open Playback Queue",
+                        tint = c.labelSecondary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                if (activeSleepTimerSeconds != null) {
+                    SleepTimerChip(
+                        remainingSeconds = activeSleepTimerSeconds,
+                        onClick = onOpenSleepTimer
+                    )
+                } else {
+                    IconButton(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onOpenSleepTimer()
+                        },
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Bedtime,
+                            contentDescription = "Sleep Timer",
+                            tint = c.labelSecondary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+                IconButton(
+                    onClick = onClose,
+                    modifier = Modifier.size(48.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = "Dismiss player",
+                        tint = c.labelTertiary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+        }
+        StudioProgress(
+            fraction = progress,
+            modifier = Modifier.padding(horizontal = 4.dp)
+        )
+        val skipHintSec = com.example.ui.theme.LocalStudioCustomization.current.clampedSkipIntervalSec
+        Text(
+            text = "Space Play/Pause  ·  ←/→ ±${skipHintSec}s  ·  Shift+←/→ Track  ·  L A–B Loop  ·  M Pause  ·  Ctrl+F Search",
+            style = StudioType.caption,
+            color = c.labelTertiary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 1.dp)
+        )
+    }
+}
+

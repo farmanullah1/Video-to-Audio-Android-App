@@ -20,23 +20,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.QueueMusic
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.FastRewind
-import androidx.compose.material.icons.filled.GraphicEq
-import androidx.compose.material.icons.filled.Loop
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Repeat
-import androidx.compose.material.icons.filled.RepeatOne
-import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material3.Icon
@@ -60,23 +50,22 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.AudioEntity
 import com.example.data.AudioRepository
 import com.example.data.BookmarkEntity
+import com.example.dsp.EqualizerState
 import com.example.ui.RepeatMode
 import com.example.ui.components.AlbumCoverArt
 import com.example.ui.components.GroupedCard
+import com.example.ui.components.LiveDynamicsMeter
 import com.example.ui.components.SpectrumVisualizer
 import com.example.ui.components.WaveformScrubber
 import com.example.ui.theme.LocalReduceMotion
 import com.example.ui.theme.Studio
 import com.example.ui.theme.StudioType
-import com.example.ui.theme.glass
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -115,7 +104,13 @@ internal fun DetailPlayerSection(
     bookmarks: List<BookmarkEntity>,
     onAddBookmark: (String) -> Unit,
     onDeleteBookmark: (Long) -> Unit,
-    hasActiveFx: Boolean = false
+    hasActiveFx: Boolean = false,
+    equalizerState: EqualizerState = EqualizerState(),
+    masteringCompress: Boolean = false,
+    scrubAuditionEnabled: Boolean = false,
+    onToggleScrubAudition: (Boolean) -> Unit = {},
+    onScrubAudition: ((Float) -> Unit)? = null,
+    onScrubEnd: (() -> Unit)? = null
 ) {
     val c = Studio.colors
     val reduceMotion = LocalReduceMotion.current
@@ -201,13 +196,19 @@ internal fun DetailPlayerSection(
                     if (hasActiveFx) {
                         Box(
                             modifier = Modifier
+                                .heightIn(min = 48.dp)
                                 .clip(Studio.pill)
                                 .background(c.accent)
+                                .semantics(mergeDescendants = true) {
+                                    role = Role.Button
+                                    contentDescription = "Audio effects active, open Equalizer"
+                                }
                                 .clickable {
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     onOpenEqualizer()
                                 }
-                                .padding(horizontal = 10.dp, vertical = 4.dp)
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            contentAlignment = Alignment.Center
                         ) {
                             Text(
                                 text = "FX Active",
@@ -217,6 +218,15 @@ internal fun DetailPlayerSection(
                         }
                     }
                 }
+            }
+
+            if (hasActiveFx || masteringCompress) {
+                LiveDynamicsMeter(
+                    spectrumBands = spectrumBands,
+                    isPlaying = isPlaying,
+                    compressDynamics = masteringCompress,
+                    equalizerState = equalizerState
+                )
             }
 
             Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -238,17 +248,45 @@ internal fun DetailPlayerSection(
                     durationMs = record.durationMs,
                     onSeek = onSeek,
                     loopRangeFractions = loopRangeFractions,
-                    markerFractions = bookmarkFractions
+                    markerFractions = bookmarkFractions,
+                    enableZoom = true,
+                    onScrubAudition = if (scrubAuditionEnabled) onScrubAudition else null,
+                    onScrubEnd = if (scrubAuditionEnabled) onScrubEnd else null
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
                         text = AudioRepository.formatDuration(currentPositionMs),
                         style = StudioType.mono,
                         color = c.labelSecondary
                     )
+                    Box(
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .clip(Studio.pill)
+                            .background(if (scrubAuditionEnabled) c.accentSoft else Color.Transparent)
+                            .border(
+                                0.75.dp,
+                                if (scrubAuditionEnabled) c.accent else c.separator,
+                                Studio.pill
+                            )
+                            .clickable {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onToggleScrubAudition(!scrubAuditionEnabled)
+                            }
+                            .padding(horizontal = 12.dp)
+                            .testTag("scrub_audition_toggle"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = if (scrubAuditionEnabled) "Audition On" else "Audition Off",
+                            style = StudioType.caption,
+                            color = if (scrubAuditionEnabled) c.accent else c.labelSecondary
+                        )
+                    }
                     Text(
                         text = AudioRepository.formatDuration(record.durationMs),
                         style = StudioType.mono,
@@ -280,16 +318,19 @@ internal fun DetailPlayerSection(
                     )
                 }
 
+                val skipSec = com.example.ui.theme.LocalStudioCustomization.current.clampedSkipIntervalSec
+                val skipDeltaMs = skipSec * 1000L
+                val studioHaptics = com.example.ui.theme.rememberStudioHaptics()
                 IconButton(
                     onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onSkip(-10_000L)
+                        studioHaptics.tick()
+                        onSkip(-skipDeltaMs)
                     },
                     modifier = Modifier.size(48.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Default.FastRewind,
-                        contentDescription = "Rewind 10s",
+                        contentDescription = "Rewind ${skipSec}s",
                         tint = c.label,
                         modifier = Modifier.size(26.dp)
                     )
@@ -343,14 +384,14 @@ internal fun DetailPlayerSection(
 
                 IconButton(
                     onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onSkip(10_000L)
+                        studioHaptics.tick()
+                        onSkip(skipDeltaMs)
                     },
                     modifier = Modifier.size(48.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Default.FastForward,
-                        contentDescription = "Forward 10s",
+                        contentDescription = "Forward ${skipSec}s",
                         tint = c.label,
                         modifier = Modifier.size(26.dp)
                     )
@@ -379,362 +420,27 @@ internal fun DetailPlayerSection(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = "SPEED",
-                        style = StudioType.sectionLabel,
-                        color = c.labelSecondary,
-                        modifier = Modifier.width(44.dp)
-                    )
-                    LazyRow(
-                        modifier = Modifier.weight(1f),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        items(listOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f)) { speed ->
-                            val active = playbackSpeed == speed
-                            Box(
-                                modifier = Modifier
-                                    .heightIn(min = 48.dp)
-                                    .clip(Studio.pill)
-                                    .background(if (active) c.accent else c.surfaceElevated)
-                                    .border(0.75.dp, if (active) c.accent else c.separator, Studio.pill)
-                                    .semantics {
-                                        role = Role.RadioButton
-                                        contentDescription = "Playback speed ${speed}x"
-                                        stateDescription = if (active) "Selected" else "Not selected"
-                                    }
-                                    .clickable {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        onSpeedChange(speed)
-                                    }
-                                    .padding(horizontal = 12.dp, vertical = 12.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = "${speed}x",
-                                    style = StudioType.mono,
-                                    color = if (active) Color.White else c.label
-                                )
-                            }
-                        }
-                    }
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = "PITCH",
-                        style = StudioType.sectionLabel,
-                        color = c.labelSecondary,
-                        modifier = Modifier.width(44.dp)
-                    )
-                    LazyRow(
-                        modifier = Modifier.weight(1f),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        items(listOf(0.8f, 0.9f, 1.0f, 1.1f, 1.25f)) { pitch ->
-                            val active = playbackPitch == pitch
-                            Box(
-                                modifier = Modifier
-                                    .heightIn(min = 48.dp)
-                                    .clip(Studio.pill)
-                                    .background(if (active) c.accent else c.surfaceElevated)
-                                    .border(0.75.dp, if (active) c.accent else c.separator, Studio.pill)
-                                    .semantics {
-                                        role = Role.RadioButton
-                                        contentDescription = "Playback pitch ${pitch}x"
-                                        stateDescription = if (active) "Selected" else "Not selected"
-                                    }
-                                    .clickable {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        onPitchChange(pitch)
-                                    }
-                                    .padding(horizontal = 12.dp, vertical = 12.dp)
-                                    .testTag("pitch_chip_$pitch"),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = "${pitch}x",
-                                    style = StudioType.mono,
-                                    color = if (active) Color.White else c.label
-                                )
-                            }
-                        }
-                    }
-                }
-
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .clip(Studio.pill)
-                            .background(if (isShuffleEnabled) c.accent else c.surfaceElevated)
-                            .border(0.75.dp, if (isShuffleEnabled) c.accent else c.separator, Studio.pill)
-                            .semantics(mergeDescendants = true) {
-                                role = Role.Switch
-                                contentDescription = "Shuffle playback"
-                                stateDescription = if (isShuffleEnabled) "On" else "Off"
-                            }
-                            .clickable {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onToggleShuffle()
-                            }
-                            .padding(horizontal = 12.dp, vertical = 10.dp)
-                            .testTag("player_shuffle_button"),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Shuffle,
-                            contentDescription = null,
-                            tint = if (isShuffleEnabled) Color.White else c.labelSecondary,
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Spacer(modifier = Modifier.width(5.dp))
-                        Text(
-                            text = "Shuffle",
-                            style = StudioType.caption,
-                            color = if (isShuffleEnabled) Color.White else c.labelSecondary,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1
-                        )
-                    }
-
-                    val repeatActive = repeatMode != RepeatMode.OFF
-                    val repeatText = when (repeatMode) {
-                        RepeatMode.OFF -> "Off"
-                        RepeatMode.ALL -> "All"
-                        RepeatMode.ONE -> "One"
-                    }
-                    Row(
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .clip(Studio.pill)
-                            .background(if (repeatActive) c.accent else c.surfaceElevated)
-                            .border(0.75.dp, if (repeatActive) c.accent else c.separator, Studio.pill)
-                            .semantics(mergeDescendants = true) {
-                                role = Role.Button
-                                contentDescription = "Repeat mode"
-                                stateDescription = repeatText
-                            }
-                            .clickable {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onCycleRepeat()
-                            }
-                            .padding(horizontal = 12.dp, vertical = 10.dp)
-                            .testTag("player_repeat_button"),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center
-                    ) {
-                        Icon(
-                            imageVector = if (repeatMode == RepeatMode.ONE) Icons.Default.RepeatOne else Icons.Default.Repeat,
-                            contentDescription = null,
-                            tint = if (repeatActive) Color.White else c.labelSecondary,
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Spacer(modifier = Modifier.width(5.dp))
-                        Text(
-                            text = repeatText,
-                            style = StudioType.caption,
-                            color = if (repeatActive) Color.White else c.labelSecondary,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1
-                        )
-                    }
-
-                    Row(
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .clip(Studio.pill)
-                            .background(if (autoPlayNext) c.accent else c.surfaceElevated)
-                            .border(0.75.dp, if (autoPlayNext) c.accent else c.separator, Studio.pill)
-                            .semantics(mergeDescendants = true) {
-                                role = Role.Switch
-                                contentDescription = "Auto-play next track"
-                                stateDescription = if (autoPlayNext) "On" else "Off"
-                            }
-                            .clickable {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onToggleAutoPlayNext()
-                            }
-                            .padding(horizontal = 12.dp, vertical = 10.dp)
-                            .testTag("auto_play_next_toggle"),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center
-                    ) {
-                        Text(
-                            text = "Auto",
-                            style = StudioType.caption,
-                            color = if (autoPlayNext) Color.White else c.labelSecondary,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1
-                        )
-                    }
-
-                    Row(
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .glass(Studio.pill)
-                            .clickable { onOpenQueue() }
-                            .padding(horizontal = 14.dp, vertical = 12.dp)
-                            .testTag("player_queue_button"),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.QueueMusic,
-                            contentDescription = "Open Playback Queue",
-                            tint = c.accent,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-
-                    Row(
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .clip(Studio.pill)
-                            .background(c.accentSoft)
-                            .semantics(mergeDescendants = true) {
-                                role = Role.Button
-                                contentDescription = "Open Equalizer"
-                            }
-                            .clickable { onOpenEqualizer() }
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.GraphicEq,
-                            contentDescription = null,
-                            tint = c.accent,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Text(
-                            text = "EQ",
-                            style = StudioType.caption,
-                            color = c.accent,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
-
-                // A–B Loop Strip
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = "A–B",
-                        style = StudioType.sectionLabel,
-                        color = c.labelSecondary,
-                        modifier = Modifier
-                            .align(Alignment.CenterVertically)
-                            .padding(end = 2.dp)
-                    )
-                    Box(
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .clip(Studio.pill)
-                            .background(if (abLoopStartMs != null) c.accentSoft else c.surfaceElevated)
-                            .border(0.75.dp, if (abLoopStartMs != null) c.accent else c.separator, Studio.pill)
-                            .clickable {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onSetAbLoopStart()
-                            }
-                            .padding(horizontal = 12.dp, vertical = 8.dp)
-                            .testTag("ab_set_a"),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = abLoopStartMs?.let { "A ${AudioRepository.formatDuration(it)}" } ?: "Set A",
-                            style = StudioType.mono,
-                            color = if (abLoopStartMs != null) c.accent else c.label,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    Box(
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .clip(Studio.pill)
-                            .background(if (abLoopEndMs != null) c.accentSoft else c.surfaceElevated)
-                            .border(0.75.dp, if (abLoopEndMs != null) c.accent else c.separator, Studio.pill)
-                            .clickable {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onSetAbLoopEnd()
-                            }
-                            .padding(horizontal = 12.dp, vertical = 8.dp)
-                            .testTag("ab_set_b"),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = abLoopEndMs?.let { "B ${AudioRepository.formatDuration(it)}" } ?: "Set B",
-                            style = StudioType.mono,
-                            color = if (abLoopEndMs != null) c.accent else c.label,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    Row(
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .clip(Studio.pill)
-                            .background(if (isAbLoopEnabled) c.accent else c.surfaceElevated)
-                            .border(0.75.dp, if (isAbLoopEnabled) c.accent else c.separator, Studio.pill)
-                            .clickable {
-                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                onToggleAbLoop()
-                            }
-                            .padding(horizontal = 12.dp, vertical = 8.dp)
-                            .testTag("ab_loop_toggle"),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Loop,
-                            contentDescription = "Toggle A-B Loop",
-                            tint = if (isAbLoopEnabled) Color.White else c.labelSecondary,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Text(
-                            text = "Loop",
-                            style = StudioType.caption,
-                            color = if (isAbLoopEnabled) Color.White else c.labelSecondary,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1
-                        )
-                    }
-                    if (abLoopStartMs != null || abLoopEndMs != null) {
-                        IconButton(
-                            onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onClearAbLoop()
-                            },
-                            modifier = Modifier
-                                .size(48.dp)
-                                .testTag("ab_clear")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Close,
-                                contentDescription = "Clear A-B Loop",
-                                tint = c.labelSecondary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    }
-                }
+                DetailPlayerControlsColumn(
+                    playbackSpeed = playbackSpeed,
+                    playbackPitch = playbackPitch,
+                    isShuffleEnabled = isShuffleEnabled,
+                    repeatMode = repeatMode,
+                    autoPlayNext = autoPlayNext,
+                    abLoopStartMs = abLoopStartMs,
+                    abLoopEndMs = abLoopEndMs,
+                    isAbLoopEnabled = isAbLoopEnabled,
+                    onSpeedChange = onSpeedChange,
+                    onPitchChange = onPitchChange,
+                    onToggleShuffle = onToggleShuffle,
+                    onCycleRepeat = onCycleRepeat,
+                    onToggleAutoPlayNext = onToggleAutoPlayNext,
+                    onOpenQueue = onOpenQueue,
+                    onOpenEqualizer = onOpenEqualizer,
+                    onSetAbLoopStart = onSetAbLoopStart,
+                    onSetAbLoopEnd = onSetAbLoopEnd,
+                    onToggleAbLoop = onToggleAbLoop,
+                    onClearAbLoop = onClearAbLoop
+                )
 
                 DetailBookmarksSection(
                     durationMs = record.durationMs,

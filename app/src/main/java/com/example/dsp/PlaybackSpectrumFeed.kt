@@ -25,6 +25,14 @@ class PlaybackSpectrumFeed {
     @Volatile
     var isLiveFftActive: Boolean = false
         private set
+    @Volatile
+    private var calibration: FftCalibration = FftCalibration()
+    @Volatile
+    private var lastSmoothedBands: List<Float>? = null
+
+    fun updateCalibration(next: FftCalibration) {
+        calibration = next.clamped()
+    }
 
     fun attach(
         context: Context,
@@ -66,7 +74,10 @@ class PlaybackSpectrumFeed {
                             ) {
                                 if (isReleased || fft == null || fft.size < 4) return
                                 isLiveFftActive = true
-                                onBands(fftBytesToBands(fft, bandCount))
+                                val raw = fftBytesToBands(fft, bandCount)
+                                val calibrated = calibration.apply(raw, lastSmoothedBands)
+                                lastSmoothedBands = calibrated
+                                onBands(calibrated)
                             }
                         },
                         (Visualizer.getMaxCaptureRate() / 2).coerceIn(4000, 20000),
@@ -92,6 +103,7 @@ class PlaybackSpectrumFeed {
     private fun releaseInternal() {
         isReleased = true
         isLiveFftActive = false
+        lastSmoothedBands = null
         val viz = visualizer
         visualizer = null
         if (viz != null) {
@@ -134,7 +146,9 @@ class PlaybackSpectrumFeed {
             progress: Float,
             isPlaying: Boolean,
             phaseRad: Double,
-            bandCount: Int = DEFAULT_BAND_COUNT
+            bandCount: Int = DEFAULT_BAND_COUNT,
+            calibration: FftCalibration = FftCalibration(),
+            prevBands: List<Float>? = null
         ): List<Float> {
             if (!isPlaying) return List(bandCount) { 0.06f }
             val safeProgress = progress.coerceIn(0f, 1f)
@@ -148,15 +162,15 @@ class PlaybackSpectrumFeed {
                 0.55f
             }
 
-            return List(bandCount) { i ->
+            val raw = List(bandCount) { i ->
                 val normIdx = i.toDouble() / bandCount.coerceAtLeast(1).toDouble()
                 val contour = 1.0 - (normIdx * 0.32)
                 val w1 = (sin(phaseRad + normIdx * 5.2) + 1.0) * 0.5
                 val w2 = (sin(phaseRad * 1.65 - normIdx * 3.7) + 1.0) * 0.5
                 val harmonic = (w1 * 0.58 + w2 * 0.42).toFloat()
-                val raw = centerEnv * contour.toFloat() * (0.45f + harmonic * 0.65f)
-                raw.coerceIn(0.08f, 0.98f)
+                (centerEnv * contour.toFloat() * (0.45f + harmonic * 0.65f)).coerceIn(0.08f, 0.98f)
             }
+            return calibration.apply(raw, prevBands)
         }
     }
 }
