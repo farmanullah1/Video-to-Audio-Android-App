@@ -32,13 +32,16 @@ internal fun BatchCollectionTagDialog(
     selectedCount: Int,
     existingCollections: List<String>,
     onConfirm: (collectionName: String, artist: String, album: String, genre: String) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onConfirmVersionTag: (String) -> Unit = {}
 ) {
     val c = Studio.colors
     var collectionName by remember { mutableStateOf("") }
     var artist by remember { mutableStateOf("") }
     var album by remember { mutableStateOf("") }
     var genre by remember { mutableStateOf("") }
+    var versionTag by remember { mutableStateOf("") }
+    val versionPresets = remember { listOf("Draft", "Clean", "Master", "Final", "Alt Mix") }
     val fieldColors = studioTextFieldColors()
 
     AlertDialog(
@@ -111,11 +114,29 @@ internal fun BatchCollectionTagDialog(
                         modifier = Modifier.weight(1f)
                     )
                 }
+                Text(
+                    text = "Version Tag (optional)",
+                    style = StudioType.caption,
+                    color = c.labelSecondary
+                )
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(versionPresets, key = { it }) { preset ->
+                        StudioFilterChip(
+                            label = preset,
+                            selected = versionTag == preset,
+                            onClick = { versionTag = if (versionTag == preset) "" else preset },
+                            modifier = Modifier.testTag("batch_version_chip_${preset.lowercase().replace(" ", "_")}")
+                        )
+                    }
+                }
             }
         },
         confirmButton = {
             TextButton(
-                onClick = { onConfirm(collectionName, artist, album, genre) },
+                onClick = {
+                    onConfirm(collectionName, artist, album, genre)
+                    if (versionTag.isNotBlank()) onConfirmVersionTag(versionTag)
+                },
                 modifier = Modifier
                     .heightIn(min = 48.dp)
                     .testTag("batch_tag_apply_button")

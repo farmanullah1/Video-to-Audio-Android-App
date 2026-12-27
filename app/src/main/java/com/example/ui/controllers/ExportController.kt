@@ -9,8 +9,10 @@ import com.example.data.AudioRepository
 import com.example.data.CoverHistoryEntry
 import com.example.data.OutputRepository
 import com.example.data.SettingsRepository
+import com.example.domain.BatchCleanupPreviewItem
 import com.example.domain.OutputFormat
 import com.example.dsp.ChapterMarker
+import com.example.dsp.VoiceoverDuckingResult
 import com.example.engine.EngineRouter
 import com.example.export.AudiogramAspect
 import com.example.export.AudiogramStyleConfig
@@ -89,8 +91,11 @@ class ExportController(
     fun readCoverBytes(artUri: String?): ByteArray? = shareAndCoverDelegate.readCoverBytes(artUri)
     fun startWifiShare(record: AudioEntity) = shareAndCoverDelegate.startWifiShare(record)
     fun stopWifiShare() = shareAndCoverDelegate.stopWifiShare()
-    fun getZipBundleIntent(record: AudioEntity, onReady: (Intent) -> Unit) =
-        shareAndCoverDelegate.getZipBundleIntent(record, onReady)
+    fun getZipBundleIntent(
+        record: AudioEntity,
+        chapters: List<com.example.dsp.ChapterMarker> = emptyList(),
+        onReady: (Intent) -> Unit
+    ) = shareAndCoverDelegate.getZipBundleIntent(record, chapters, onReady)
     fun getBatchZipBundleIntent(ids: Set<Long>, onReady: (Intent) -> Unit) =
         shareAndCoverDelegate.getBatchZipBundleIntent(ids, onReady)
     fun updateMetadata(
@@ -108,6 +113,25 @@ class ExportController(
         album: String,
         genre: String
     ) = shareAndCoverDelegate.batchUpdateCollectionAndTags(ids, collectionName, artist, album, genre)
+    fun batchApplyMetadataCleanup(items: List<BatchCleanupPreviewItem>) =
+        shareAndCoverDelegate.batchApplyMetadataCleanup(items)
+    fun setMultiTrackMixerSheetVisible(visible: Boolean, preloadRecord: AudioEntity? = null) {
+        uiState.update {
+            it.copy(
+                showMultiTrackMixerSheet = visible,
+                pendingMixerPreloadRecord = if (visible) preloadRecord ?: it.pendingMixerPreloadRecord else null
+            )
+        }
+    }
+    fun saveMultiTrackMixResult(title: String, result: VoiceoverDuckingResult) =
+        transformDelegate.saveMultiTrackMixResult(title, result)
+    fun runBatchTranscode(
+        targets: List<AudioEntity>,
+        format: OutputFormat,
+        normalizeLufs: Boolean,
+        nameTemplate: String = "{title} ({format})"
+    ) = transformDelegate.runBatchTranscode(targets, format, normalizeLufs, nameTemplate)
+
     fun updateCoverArt(recordId: Long, pickedUri: Uri?) = shareAndCoverDelegate.updateCoverArt(recordId, pickedUri)
     fun selectCoverFromHistory(record: AudioEntity, entry: CoverHistoryEntry) =
         shareAndCoverDelegate.selectCoverFromHistory(record, entry)
@@ -132,6 +156,7 @@ class ExportController(
     fun generateSpeechCues(record: AudioEntity) = transformDelegate.generateSpeechCues(record)
     fun bakePlaybackEffects(record: AudioEntity) = transformDelegate.bakePlaybackEffects(record)
     fun masterCleanPodcast(record: AudioEntity) = transformDelegate.masterCleanPodcast(record)
+    fun removeDeadAirAndSave(record: AudioEntity) = transformDelegate.removeDeadAirAndSave(record)
     fun batchMasterCleanPodcast(records: List<AudioEntity>) =
         batchJobsDelegate.batchMasterCleanPodcast(records)
     fun batchSilenceSplit(records: List<AudioEntity>, thresholdDb: Double, minSilenceMs: Long) =

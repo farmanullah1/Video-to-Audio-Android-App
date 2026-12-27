@@ -123,7 +123,7 @@ internal fun AudiogramCaptionsAndBrandControls(
                             text = pos.label,
                             style = StudioType.caption,
                             fontWeight = FontWeight.SemiBold,
-                            color = if (active) Color.White else c.label,
+                            color = if (active) Studio.onAccent else c.label,
                             maxLines = 1
                         )
                     }
@@ -154,7 +154,7 @@ internal fun AudiogramCaptionsAndBrandControls(
                             text = scale.label,
                             style = StudioType.caption,
                             fontWeight = FontWeight.SemiBold,
-                            color = if (active) Color.White else c.label,
+                            color = if (active) Studio.onAccent else c.label,
                             maxLines = 1
                         )
                     }
@@ -190,7 +190,7 @@ internal fun AudiogramCaptionsAndBrandControls(
                         style = StudioType.caption,
                         fontFamily = audiogramFontFamily(font),
                         fontWeight = FontWeight.SemiBold,
-                        color = if (active) Color.White else c.label,
+                        color = if (active) Studio.onAccent else c.label,
                         maxLines = 1
                     )
                 }
@@ -270,7 +270,7 @@ internal fun AudiogramCaptionsAndBrandControls(
                             text = pos.label,
                             style = StudioType.caption,
                             fontWeight = FontWeight.SemiBold,
-                            color = if (active) Color.White else c.label,
+                            color = if (active) Studio.onAccent else c.label,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )

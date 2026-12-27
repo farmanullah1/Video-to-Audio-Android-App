@@ -31,6 +31,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -72,7 +73,15 @@ fun FloatingTabBar(
     val c = Studio.colors
     val reduceMotion = LocalReduceMotion.current
     val haptic = LocalHapticFeedback.current
-    val pillShape = RoundedCornerShape(percent = 50)
+    val pillShape = remember { RoundedCornerShape(percent = 50) }
+    val activeRimBrush = remember(c) {
+        Brush.verticalGradient(
+            listOf(
+                Color.White.copy(alpha = if (c.isDark) 0.42f else 0.92f),
+                c.accent.copy(alpha = if (c.isDark) 0.40f else 0.34f)
+            )
+        )
+    }
     val badgeLabel = if (queueBadgeCount > 99) "99+" else queueBadgeCount.toString()
 
     Box(
@@ -131,13 +140,8 @@ fun FloatingTabBar(
                         .then(
                             if (active) {
                                 Modifier.border(
-                                    width = 0.85.dp,
-                                    brush = Brush.verticalGradient(
-                                        listOf(
-                                            Color.White.copy(alpha = if (c.isDark) 0.35f else 0.80f),
-                                            c.accent.copy(alpha = 0.38f)
-                                        )
-                                    ),
+                                    width = 0.75.dp,
+                                    brush = activeRimBrush,
                                     shape = pillShape
                                 )
                             } else {
@@ -186,7 +190,7 @@ fun FloatingTabBar(
                                         style = StudioType.mono,
                                         fontSize = 8.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = Color.White
+                                        color = Studio.onAccent
                                     )
                                 }
                             }
@@ -218,7 +222,8 @@ fun StudioNavigationRail(
     val c = Studio.colors
     val reduceMotion = LocalReduceMotion.current
     val haptic = LocalHapticFeedback.current
-    val railShape = RoundedCornerShape(26.dp)
+    val railShape = remember { RoundedCornerShape(26.dp) }
+    val itemShape = remember { RoundedCornerShape(16.dp) }
     val badgeLabel = if (queueBadgeCount > 99) "99+" else queueBadgeCount.toString()
 
     Column(
@@ -273,10 +278,10 @@ fun StudioNavigationRail(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 56.dp)
-                    .clip(RoundedCornerShape(16.dp))
+                    .clip(itemShape)
                     .background(itemBg)
                     .then(
-                        if (active) Modifier.border(0.85.dp, c.accent.copy(alpha = 0.35f), RoundedCornerShape(16.dp))
+                        if (active) Modifier.border(0.75.dp, c.accent.copy(alpha = 0.32f), itemShape)
                         else Modifier
                     )
                     .clickable(role = Role.Tab) {
@@ -316,7 +321,7 @@ fun StudioNavigationRail(
                                 text = badgeLabel,
                                 style = StudioType.mono,
                                 fontSize = 8.sp,
-                                color = Color.White,
+                                color = Studio.onAccent,
                                 fontWeight = FontWeight.Bold
                             )
                         }

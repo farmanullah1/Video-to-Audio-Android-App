@@ -37,9 +37,13 @@ fun ConvertScreen(
     onMoveQueueItem: (Int, Int) -> Unit = { _, _ -> },
     onOpenRecorder: () -> Unit = {},
     onOpenVoiceoverDuck: () -> Unit = {},
+    onOpenMultiTrackMixer: () -> Unit = {},
     onApplyCleanPodcastPreset: () -> Unit = {},
     onboardingDismissed: Boolean = true,
     onDismissOnboarding: () -> Unit = {},
+    lastConvertedLoudness: com.example.dsp.LoudnessReport? = null,
+    lastConvertedTitle: String? = null,
+    onDismissLastConvertedLoudness: () -> Unit = {},
     isWideLayout: Boolean = false,
     modifier: Modifier = Modifier
 ) {
@@ -59,7 +63,11 @@ fun ConvertScreen(
             onLoadSampleVideo = onLoadSampleVideo,
             onOpenRecorder = onOpenRecorder,
             onOpenVoiceoverDuck = onOpenVoiceoverDuck,
+            onOpenMultiTrackMixer = onOpenMultiTrackMixer,
             onDismissErrorBanner = onDismissErrorBanner,
+            lastConvertedLoudness = lastConvertedLoudness,
+            lastConvertedTitle = lastConvertedTitle,
+            onDismissLastConvertedLoudness = onDismissLastConvertedLoudness,
             modifier = modifier
         )
     } else {

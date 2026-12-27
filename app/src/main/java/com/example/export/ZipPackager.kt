@@ -4,6 +4,8 @@ import android.content.Context
 import android.net.Uri
 import androidx.core.content.FileProvider
 import com.example.data.AudioEntity
+import com.example.dsp.ChapterMarker
+import com.example.text.ShowNotesBuilder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.BufferedOutputStream
@@ -17,7 +19,11 @@ import java.util.zip.ZipOutputStream
 
 object ZipPackager {
 
-    fun writeBundleToStream(record: AudioEntity, outputStream: OutputStream) {
+    fun writeBundleToStream(
+        record: AudioEntity,
+        outputStream: OutputStream,
+        chapters: List<ChapterMarker> = emptyList()
+    ) {
         val cleanName = record.title.replace(Regex("""[^\w.-]"""), "_").ifBlank { "audio_bundle" }
         val zos = ZipOutputStream(BufferedOutputStream(outputStream))
         val audioFile = File(record.filePath)
@@ -36,6 +42,20 @@ object ZipPackager {
         if (record.transcriptText.isNotBlank()) {
             zos.putNextEntry(ZipEntry("$cleanName.srt"))
             zos.write(record.transcriptText.toByteArray(Charsets.UTF_8))
+            zos.closeEntry()
+        }
+
+        if (chapters.isNotEmpty()) {
+            val ytChapters = ShowNotesBuilder.buildYouTubeTimestampChapters(chapters)
+            zos.putNextEntry(ZipEntry("${cleanName}_chapters.txt"))
+            zos.write(ytChapters.toByteArray(Charsets.UTF_8))
+            zos.closeEntry()
+        }
+
+        if (chapters.isNotEmpty() || record.aiSummary.isNotBlank() || record.transcriptText.isNotBlank()) {
+            val showNotes = ShowNotesBuilder.buildMarkdown(record = record, chapters = chapters)
+            zos.putNextEntry(ZipEntry("${cleanName}_shownotes.md"))
+            zos.write(showNotes.toByteArray(Charsets.UTF_8))
             zos.closeEntry()
         }
 
@@ -60,22 +80,30 @@ object ZipPackager {
         zos.flush()
     }
 
-    suspend fun createBundleFile(context: Context, record: AudioEntity): Result<File> = withContext(Dispatchers.IO) {
+    suspend fun createBundleFile(
+        context: Context,
+        record: AudioEntity,
+        chapters: List<ChapterMarker> = emptyList()
+    ): Result<File> = withContext(Dispatchers.IO) {
         runCatching {
             val exportDir = File(context.cacheDir, "bundles").apply { if (!exists()) mkdirs() }
             val cleanName = record.title.replace(Regex("""[^\w.-]"""), "_").ifBlank { "audio_bundle" }
             val zipFile = File(exportDir, "${cleanName}_bundle.zip")
 
             FileOutputStream(zipFile).use { fos ->
-                writeBundleToStream(record, fos)
+                writeBundleToStream(record, fos, chapters)
             }
 
             zipFile
         }
     }
 
-    suspend fun createBundle(context: Context, record: AudioEntity): Result<Uri> =
-        createBundleFile(context, record).map { zipFile ->
+    suspend fun createBundle(
+        context: Context,
+        record: AudioEntity,
+        chapters: List<ChapterMarker> = emptyList()
+    ): Result<Uri> =
+        createBundleFile(context, record, chapters).map { zipFile ->
             FileProvider.getUriForFile(context, "${context.packageName}.provider", zipFile)
         }
 

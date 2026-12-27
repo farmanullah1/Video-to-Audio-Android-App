@@ -626,7 +626,9 @@ class ExampleRobolectricTest {
 
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("settings_theme_preview").performScrollTo().assertIsDisplayed()
-        composeTestRule.onNode(hasScrollToIndexAction()).performScrollToIndex(5)
+        composeTestRule.onNode(hasScrollToIndexAction()).performScrollToIndex(4)
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("settings_expand_workflows_btn").performScrollTo().performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("naming_token_artist").performScrollTo().performClick()
         composeTestRule.waitForIdle()

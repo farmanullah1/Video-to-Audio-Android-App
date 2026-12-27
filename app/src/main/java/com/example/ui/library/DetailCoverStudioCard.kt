@@ -83,6 +83,8 @@ internal fun DetailCoverStudioCard(
     var selectedCoverStyle by remember(record.id) { mutableStateOf(CoverArtStyle.STUDIO_VINYL) }
     var customCoverPrompt by remember(record.id) { mutableStateOf("") }
     var useProCoverModel by remember(record.id) { mutableStateOf(true) }
+    var showCropEditor by remember(record.id) { mutableStateOf(false) }
+    val cropContext = androidx.compose.ui.platform.LocalContext.current
     val isCoverGenBusyForTrack = aiCoverBusyTrackId == record.id
     val isAnyCoverGenBusy = aiCoverBusyTrackId != null
 
@@ -140,6 +142,12 @@ internal fun DetailCoverStudioCard(
                             }
                         },
                         modifier = Modifier.testTag("choose_cover_photo_button")
+                    )
+                    SecondaryButton(
+                        text = "Crop & Filter",
+                        icon = Icons.Default.AutoFixHigh,
+                        onClick = { showCropEditor = true },
+                        modifier = Modifier.testTag("open_cover_crop_filter_button")
                     )
                 }
             }
@@ -217,7 +225,7 @@ internal fun DetailCoverStudioCard(
                             text = style.label,
                             style = StudioType.caption,
                             fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-                            color = if (active) Color.White else c.label,
+                            color = if (active) Studio.onAccent else c.label,
                             maxLines = 1
                         )
                     }
@@ -374,7 +382,7 @@ internal fun DetailCoverStudioCard(
                                             style = StudioType.mono,
                                             fontSize = 8.sp,
                                             fontWeight = FontWeight.Bold,
-                                            color = Color.White
+                                            color = Studio.onAccent
                                         )
                                     }
                                 } else {
@@ -417,5 +425,27 @@ internal fun DetailCoverStudioCard(
                 }
             }
         }
+    }
+
+    if (showCropEditor) {
+        CoverCropFilterSheet(
+            albumArtUri = record.albumArtUri,
+            onSaveEditedBitmap = { edited ->
+                showCropEditor = false
+                runCatching {
+                    val outDir = java.io.File(cropContext.cacheDir, "edited_covers").apply { mkdirs() }
+                    val outFile = java.io.File(outDir, "cover_${record.id}_${System.currentTimeMillis()}.jpg")
+                    java.io.FileOutputStream(outFile).use { fos ->
+                        edited.compress(android.graphics.Bitmap.CompressFormat.JPEG, 92, fos)
+                    }
+                    if (!edited.isRecycled) edited.recycle()
+                    onUpdateCoverArt(Uri.fromFile(outFile))
+                    onShowMessage("Saved cropped & graded cover")
+                }.onFailure {
+                    onShowMessage("Unable to save edited cover")
+                }
+            },
+            onDismiss = { showCropEditor = false }
+        )
     }
 }

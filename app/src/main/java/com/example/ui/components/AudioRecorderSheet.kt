@@ -25,7 +25,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FiberManualRecord
 import androidx.compose.material.icons.filled.Mic
@@ -66,13 +69,21 @@ import com.example.dsp.RecorderState
 import com.example.ui.theme.Studio
 import com.example.ui.theme.StudioType
 
-@OptIn(ExperimentalMaterial3Api::class)
+enum class RecorderPostAction(val label: String) {
+    SAVE("Save"),
+    CLEAN_PODCAST("Clean Podcast"),
+    OPEN_MIXER("Send to Mixer")
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun AudioRecorderSheet(
     recorderState: RecorderState,
     onStart: () -> Unit,
     onTogglePause: () -> Unit,
-    onStopAndSave: (title: String, format: OutputFormat) -> Unit,
+    onDropMarker: () -> Unit = {},
+    onInputGainChange: (Float) -> Unit = {},
+    onStopAndSave: (title: String, format: OutputFormat, postAction: RecorderPostAction) -> Unit,
     onCancel: () -> Unit
 ) {
     val c = Studio.colors
@@ -81,6 +92,7 @@ fun AudioRecorderSheet(
 
     var memoTitle by remember { mutableStateOf("") }
     var selectedFormat by remember { mutableStateOf(OutputFormat.M4A) }
+    var postAction by remember { mutableStateOf(RecorderPostAction.SAVE) }
 
     LaunchedEffect(Unit) {
         if (!recorderState.isRecording) {
@@ -88,16 +100,21 @@ fun AudioRecorderSheet(
         }
     }
 
-    val pulseTransition = rememberInfiniteTransition(label = "rec_pulse")
-    val pulseAlpha by pulseTransition.animateFloat(
-        initialValue = 0.35f,
-        targetValue = 1.0f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(700),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "pulse_alpha"
-    )
+    val reduceMotion = com.example.ui.theme.LocalReduceMotion.current
+    val pulseAlpha by if (reduceMotion) {
+        remember { androidx.compose.runtime.mutableFloatStateOf(1.0f) }
+    } else {
+        val pulseTransition = rememberInfiniteTransition(label = "rec_pulse")
+        pulseTransition.animateFloat(
+            initialValue = 0.35f,
+            targetValue = 1.0f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(700),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "pulse_alpha"
+        )
+    }
 
     ModalBottomSheet(
         onDismissRequest = onCancel,
@@ -217,6 +234,49 @@ fun AudioRecorderSheet(
                         }
                     }
 
+                    // Live peak dBFS & CLIP warning + Input Gain Boost slider
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Peak ${recorderState.peakDbfs.toInt()} dBFS",
+                            style = StudioType.mono,
+                            fontSize = 11.sp,
+                            color = if (recorderState.isClipping) c.danger else c.labelSecondary
+                        )
+                        if (recorderState.isClipping) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(Studio.pill)
+                                    .background(c.danger.copy(alpha = 0.16f))
+                                    .border(0.75.dp, c.danger.copy(alpha = 0.55f), Studio.pill)
+                                    .padding(horizontal = 8.dp, vertical = 2.dp)
+                                    .testTag("recorder_clip_warning")
+                            ) {
+                                Text("CLIP", style = StudioType.mono, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = c.danger)
+                            }
+                        } else {
+                            Text(
+                                text = "Mic Boost +${recorderState.inputGainDb.toInt()} dB",
+                                style = StudioType.mono,
+                                fontSize = 11.sp,
+                                color = c.accent
+                            )
+                        }
+                    }
+                    androidx.compose.material3.Slider(
+                        value = recorderState.inputGainDb,
+                        onValueChange = onInputGainChange,
+                        valueRange = 0f..12f,
+                        colors = androidx.compose.material3.SliderDefaults.colors(
+                            thumbColor = if (recorderState.isClipping) c.danger else c.accent,
+                            activeTrackColor = if (recorderState.isClipping) c.danger else c.accent
+                        ),
+                        modifier = Modifier.testTag("recorder_input_gain_slider")
+                    )
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -233,6 +293,17 @@ fun AudioRecorderSheet(
                                     .weight(1f)
                                     .testTag("recorder_pause_resume_button")
                             )
+                            SecondaryButton(
+                                text = "Mark",
+                                icon = Icons.Default.BookmarkAdd,
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onDropMarker()
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("recorder_drop_marker_btn")
+                            )
                         } else {
                             SecondaryButton(
                                 text = "Start Mic",
@@ -245,6 +316,31 @@ fun AudioRecorderSheet(
                                     .weight(1f)
                                     .testTag("recorder_start_button")
                             )
+                        }
+                    }
+
+                    if (recorderState.markersMs.isNotEmpty()) {
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            recorderState.markersMs.forEachIndexed { idx, ms ->
+                                Box(
+                                    modifier = Modifier
+                                        .clip(Studio.pill)
+                                        .background(c.accentSoft)
+                                        .border(0.75.dp, c.accent.copy(alpha = 0.35f), Studio.pill)
+                                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                                ) {
+                                    Text(
+                                        text = "M${idx + 1} · ${AudioRepository.formatDuration(ms)}",
+                                        style = StudioType.mono,
+                                        fontSize = 11.sp,
+                                        color = c.accent
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -300,12 +396,32 @@ fun AudioRecorderSheet(
                                     text = label,
                                     style = StudioType.caption,
                                     fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-                                    color = if (active) Color.White else c.label,
+                                    color = if (active) Studio.onAccent else c.label,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
                                     textAlign = TextAlign.Center
                                 )
                             }
+                        }
+                    }
+                    Text(
+                        text = "AFTER SAVING",
+                        style = StudioType.sectionLabel,
+                        color = c.labelSecondary
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        RecorderPostAction.entries.forEach { action ->
+                            StudioFilterChip(
+                                label = action.label,
+                                selected = postAction == action,
+                                onClick = { postAction = action },
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("recorder_post_action_${action.name.lowercase()}")
+                            )
                         }
                     }
                 }
@@ -333,7 +449,7 @@ fun AudioRecorderSheet(
                         enabled = recorderState.isRecording && recorderState.elapsedMs >= 300L,
                         onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            onStopAndSave(memoTitle, selectedFormat)
+                            onStopAndSave(memoTitle, selectedFormat, postAction)
                         },
                         modifier = Modifier.testTag("recorder_stop_save_button")
                     )

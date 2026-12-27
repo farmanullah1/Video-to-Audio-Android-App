@@ -27,7 +27,9 @@ import com.example.ui.theme.LocalReduceMotion
 import com.example.ui.theme.LocalStudioCustomization
 import com.example.ui.theme.Studio
 import kotlinx.coroutines.isActive
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.sin
 
 @Composable
@@ -245,6 +247,34 @@ fun SpectrumVisualizer(
                             color = c.label.copy(alpha = 0.85f),
                             radius = dotRadius * 0.68f,
                             center = Offset(cx, peakCy)
+                        )
+                    }
+                }
+            }
+            VisualizerStyle.RADIAL -> {
+                val centerPt = Offset(totalWidth / 2f, canvasHeight / 2f)
+                val innerR = (minOf(totalWidth, canvasHeight) * 0.24f).coerceAtLeast(6f)
+                val maxLen = (minOf(totalWidth, canvasHeight) * 0.24f).coerceAtLeast(8f)
+                for (i in 0 until barCount) {
+                    val angle = (i.toFloat() / barCount) * 2.0 * PI - PI / 2.0
+                    val amp = ampAt(i)
+                    val len = (amp * maxLen).coerceAtLeast(2.5f)
+                    val cosA = cos(angle).toFloat()
+                    val sinA = sin(angle).toFloat()
+                    drawLine(
+                        color = c.accent.copy(alpha = 0.42f + amp * 0.58f),
+                        start = Offset(centerPt.x + cosA * innerR, centerPt.y + sinA * innerR),
+                        end = Offset(centerPt.x + cosA * (innerR + len), centerPt.y + sinA * (innerR + len)),
+                        strokeWidth = 3f,
+                        cap = StrokeCap.Round
+                    )
+                    if (showPeakHold && !reduceMotion && isPlaying) {
+                        val peak = peakTracker.peakAt(i).coerceIn(amp, 1f)
+                        val pDist = innerR + peak * maxLen + 2.5f
+                        drawCircle(
+                            color = c.label.copy(alpha = 0.72f),
+                            radius = 1.6f,
+                            center = Offset(centerPt.x + cosA * pDist, centerPt.y + sinA * pDist)
                         )
                     }
                 }

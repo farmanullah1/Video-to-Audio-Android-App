@@ -89,6 +89,17 @@
                 android:resource="@xml/studio_widget_info" />
         </receiver>
 
+        <service
+            android:name=".service.QuickRecordTileService"
+            android:exported="true"
+            android:icon="@android:drawable/ic_btn_speak_now"
+            android:label="@string/quick_record_tile_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
     </application>
 
 </manifest>

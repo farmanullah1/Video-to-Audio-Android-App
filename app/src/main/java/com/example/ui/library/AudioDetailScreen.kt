@@ -10,12 +10,14 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -23,8 +25,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Redo
+import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
@@ -33,29 +38,39 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.clickable
 import com.example.ai.AiTrackInsights
 import com.example.ai.CoverArtStyle
 import com.example.data.AudioEntity
 import com.example.data.BookmarkEntity
 import com.example.data.CoverHistoryEntry
+import com.example.domain.EditHistoryStack
+import com.example.domain.EditSnapshot
 import com.example.domain.OutputFormat
 import com.example.dsp.ChapterMarker
+import com.example.dsp.ClarityDynamicsState
 import com.example.dsp.EqualizerState
+import com.example.dsp.GainEnvelopeConfig
 import com.example.ui.RepeatMode
 import com.example.ui.TextImportTarget
 import com.example.ui.components.AnimatedPlayingEqualizerBars
@@ -173,6 +188,26 @@ fun AudioDetailScreen(
     onToggleScrubAudition: (Boolean) -> Unit = {},
     onScrubAudition: ((Float) -> Unit)? = null,
     onScrubEnd: (() -> Unit)? = null,
+    gainEnvelope: GainEnvelopeConfig = GainEnvelopeConfig(),
+    onUpdateGainEnvelope: (GainEnvelopeConfig) -> Unit = {},
+    masteringBypassActive: Boolean = false,
+    onToggleMasteringBypass: () -> Unit = {},
+    clarityDynamics: ClarityDynamicsState = ClarityDynamicsState(),
+    onEmbedChaptersInMp3: (List<ChapterMarker>) -> Unit = {},
+    chapterTitles: Map<Long, String> = emptyMap(),
+    onRenameChapter: (markerMs: Long, title: String) -> Unit = { _, _ -> },
+    spatialReverb: com.example.dsp.SpatialReverbState = com.example.dsp.SpatialReverbState(),
+    onUpdateSpatialReverb: (com.example.dsp.SpatialReverbState) -> Unit = {},
+    onExportPodcastRss: () -> Unit = {},
+    trackNote: String = "",
+    trackVersionTag: String = "",
+    onSaveNoteAndTag: (note: String, versionTag: String) -> Unit = { _, _ -> },
+    vocalRemoverStrength: Float = 0.92f,
+    onVocalRemoverStrengthChange: (Float) -> Unit = {},
+    humNotchPreset: com.example.dsp.HumNotchPreset = com.example.dsp.HumNotchPreset.OFF,
+    onHumNotchPresetChange: (com.example.dsp.HumNotchPreset) -> Unit = {},
+    onRemoveDeadAir: () -> Unit = {},
+    onSnapLoopToBpm: ((Int) -> Unit)? = null,
     onShowMessage: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -198,142 +233,131 @@ fun AudioDetailScreen(
         label = "detail_header_bg"
     )
 
-    Column(
-        modifier = modifier.fillMaxSize()
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(headerBackdrop)
-        ) {
-            // Unified Top Bar with status-bar breathing gap
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = Studio.topHeaderSpacing, start = 8.dp, end = 8.dp, bottom = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                if (showBackButton) {
-                    IconButton(
-                        onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onBack()
-                        },
-                        modifier = Modifier
-                            .size(48.dp)
-                            .testTag("detail_back_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Back",
-                            tint = c.label
-                        )
-                    }
-                } else {
-                    Spacer(modifier = Modifier.width(12.dp))
-                }
-                Row(
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(horizontal = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = if (showBackButton) Arrangement.Center else Arrangement.Start
-                ) {
-                    if (isPlaying) {
-                        AnimatedPlayingEqualizerBars(
-                            isPlaying = true,
-                            tint = c.accent,
-                            modifier = Modifier
-                                .padding(end = 6.dp)
-                                .size(width = 14.dp, height = 14.dp)
-                                .testTag("detail_playing_bars")
-                        )
-                    }
-                    Text(
-                        text = record.title,
-                        style = StudioType.headline,
-                        color = c.label,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        textAlign = if (showBackButton) TextAlign.Center else TextAlign.Start
-                    )
-                }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    if (sleepTimerRemainingSeconds != null && sleepTimerRemainingSeconds > 0L) {
-                        SleepTimerChip(
-                            remainingSeconds = sleepTimerRemainingSeconds,
-                            onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onOpenSleepTimer()
-                            },
-                            modifier = Modifier.testTag("active_sleep_timer_chip")
-                        )
-                    } else {
-                        IconButton(
-                            onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onOpenSleepTimer()
-                            },
-                            modifier = Modifier.size(48.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Bedtime,
-                                contentDescription = "Sleep Timer",
-                                tint = c.labelSecondary
-                            )
-                        }
-                    }
-                    IconButton(
-                        onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onOpenEqualizer()
-                        },
-                        modifier = Modifier.size(48.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Tune,
-                            contentDescription = "Equalizer",
-                            tint = c.accent
-                        )
-                    }
-                    IconButton(
-                        onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onToggleFavorite(!record.favorite)
-                        },
-                        modifier = Modifier.size(48.dp)
-                    ) {
-                        Icon(
-                            imageVector = if (record.favorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                            contentDescription = if (record.favorite) "Remove from Favorites" else "Add to Favorites",
-                            tint = if (record.favorite) c.danger else c.labelSecondary
-                        )
-                    }
-                }
-            }
+    // Whole-track non-destructive Undo/Redo history across trim, envelope, chapters, tags, and text
+    val editHistory = remember(record.id) { EditHistoryStack() }
+    var historyVersion by remember(record.id) { mutableIntStateOf(0) }
+    var trimStartMs by remember(record.id, record.durationMs) { mutableLongStateOf(0L) }
+    var trimEndMs by remember(record.id, record.durationMs) { mutableLongStateOf(record.durationMs.coerceAtLeast(0L)) }
+    var lastTrimCommittedMs by remember(record.id) { mutableLongStateOf(0L) }
+    var lastTrimCommittedEndMs by remember(record.id, record.durationMs) { mutableLongStateOf(record.durationMs.coerceAtLeast(0L)) }
 
-            // Horizontally Scrollable Pill Tabs (never wrap or clip)
-            LazyRow(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 10.dp),
-                contentPadding = PaddingValues(horizontal = Studio.screenPadding),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                items(DetailTab.entries, key = { it.name }) { tab ->
-                    StudioFilterChip(
-                        label = tab.label,
-                        selected = tab == activeTab,
-                        onClick = { activeTab = tab },
-                        modifier = Modifier.testTag("detail_tab_${tab.name.lowercase()}")
-                    )
+    fun snapshotFor(
+        label: String,
+        tStart: Long = trimStartMs,
+        tEnd: Long = trimEndMs,
+        env: GainEnvelopeConfig = gainEnvelope,
+        markers: List<Long> = manualSplitMarkersMs,
+        title: String = record.title,
+        artist: String = record.artist,
+        album: String = record.album,
+        genre: String = record.genre,
+        collection: String = record.collectionName,
+        transcript: String = record.transcriptText,
+        lyrics: String = record.lyricsText
+    ) = EditSnapshot(
+        actionLabel = label,
+        trimStartMs = tStart,
+        trimEndMs = tEnd,
+        envelope = env,
+        chapterMarkersMs = markers.sorted(),
+        title = title,
+        artist = artist,
+        album = album,
+        genre = genre,
+        collection = collection,
+        transcriptText = transcript,
+        lyricsText = lyrics
+    )
+
+    LaunchedEffect(record.id) {
+        trimStartMs = 0L
+        trimEndMs = record.durationMs.coerceAtLeast(0L)
+        lastTrimCommittedMs = 0L
+        lastTrimCommittedEndMs = trimEndMs
+        editHistory.reset(snapshotFor("Initial", tStart = 0L, tEnd = trimEndMs))
+        historyVersion++
+    }
+
+    fun pushEdit(next: EditSnapshot) {
+        editHistory.push(next)
+        historyVersion++
+    }
+
+    fun applySnapshot(snap: EditSnapshot) {
+        val dur = record.durationMs.coerceAtLeast(0L)
+        trimStartMs = snap.trimStartMs.coerceIn(0L, dur)
+        trimEndMs = snap.trimEndMs.coerceIn(trimStartMs, dur)
+        lastTrimCommittedMs = trimStartMs
+        lastTrimCommittedEndMs = trimEndMs
+        if (snap.envelope != gainEnvelope) onUpdateGainEnvelope(snap.envelope)
+        if (snap.chapterMarkersMs != manualSplitMarkersMs.sorted()) {
+            onClearSplitMarkers()
+            snap.chapterMarkersMs.forEach { onAddSplitMarker(it) }
+        }
+        if (snap.title != record.title || snap.artist != record.artist ||
+            snap.album != record.album || snap.genre != record.genre ||
+            snap.collection != record.collectionName
+        ) {
+            onUpdateMetadata(snap.title, snap.artist, snap.album, snap.genre, snap.collection)
+        }
+        if (snap.transcriptText != record.transcriptText) onUpdateTranscript(snap.transcriptText)
+        if (snap.lyricsText != record.lyricsText) onUpdateLyrics(snap.lyricsText)
+    }
+
+    val effectiveChapterMarkers = remember(aiInsights?.chapters, manualSplitMarkersMs, record.durationMs, chapterTitles) {
+        val aiChaps = aiInsights?.chapters.orEmpty()
+        val base = if (aiChaps.isNotEmpty()) {
+            aiChaps
+        } else if (manualSplitMarkersMs.isNotEmpty() && record.durationMs > 0L) {
+            val pts = (listOf(0L) + manualSplitMarkersMs.filter { it in 1L until record.durationMs }.sorted() + listOf(record.durationMs)).distinct()
+            pts.zipWithNext().mapIndexed { idx, (start, end) ->
+                ChapterMarker(index = idx + 1, startMs = start, endMs = end, title = "Part ${idx + 1}")
+            }
+        } else {
+            emptyList()
+        }
+        base.map { ch ->
+            val custom = chapterTitles[ch.startMs]
+            if (!custom.isNullOrBlank()) ch.copy(title = custom) else ch
+        }
+    }
+
+    Box(modifier = modifier.fillMaxSize()) {
+        BlurredArtworkBackdrop(albumArtUri = record.albumArtUri)
+        Column(
+            modifier = Modifier.fillMaxSize()
+        ) {
+        DetailHeaderBar(
+            record = record,
+            isPlaying = isPlaying,
+            showBackButton = showBackButton,
+            sleepTimerRemainingSeconds = sleepTimerRemainingSeconds,
+            activeTab = activeTab,
+            headerBackdrop = headerBackdrop,
+            showEditBar = historyVersion >= 0 && (editHistory.canUndo || editHistory.canRedo),
+            canUndo = editHistory.canUndo,
+            undoLabel = editHistory.undoLabel,
+            canRedo = editHistory.canRedo,
+            onBack = onBack,
+            onOpenSleepTimer = onOpenSleepTimer,
+            onOpenEqualizer = onOpenEqualizer,
+            onToggleFavorite = onToggleFavorite,
+            onSelectTab = { activeTab = it },
+            onUndo = {
+                editHistory.undo()?.let { snap ->
+                    historyVersion++
+                    applySnapshot(snap)
+                    onShowMessage("Undid edit")
+                }
+            },
+            onRedo = {
+                editHistory.redo()?.let { snap ->
+                    historyVersion++
+                    applySnapshot(snap)
+                    onShowMessage("Redid edit")
                 }
             }
-        }
+        )
 
         if (isHeaderScrolled) {
             Hairline()
@@ -411,7 +435,8 @@ fun AudioDetailScreen(
                                 scrubAuditionEnabled = scrubAuditionEnabled,
                                 onToggleScrubAudition = onToggleScrubAudition,
                                 onScrubAudition = onScrubAudition,
-                                onScrubEnd = onScrubEnd
+                                onScrubEnd = onScrubEnd,
+                                onShowMessage = onShowMessage
                             )
                         }
 
@@ -443,12 +468,44 @@ fun AudioDetailScreen(
                                 onSeek = onSeek,
                                 onToggleTrimPreview = onToggleTrimPreview,
                                 onTrimAndSave = onTrimAndSave,
-                                onAddSplitMarker = onAddSplitMarker,
-                                onRemoveSplitMarker = onRemoveSplitMarker,
-                                onClearSplitMarkers = onClearSplitMarkers,
+                                onAddSplitMarker = { pos ->
+                                    pushEdit(snapshotFor("Add marker", markers = (manualSplitMarkersMs + pos).distinct().sorted()))
+                                    onAddSplitMarker(pos)
+                                },
+                                onRemoveSplitMarker = { pos ->
+                                    pushEdit(snapshotFor("Remove marker", markers = manualSplitMarkersMs.filterNot { it == pos }))
+                                    onRemoveSplitMarker(pos)
+                                },
+                                onClearSplitMarkers = {
+                                    pushEdit(snapshotFor("Clear markers", markers = emptyList()))
+                                    onClearSplitMarkers()
+                                },
                                 onSplitChapters = onSplitChapters,
                                 onExportChaptersCue = onExportChaptersCue,
-                                onExportChaptersSrt = onExportChaptersSrt
+                                onExportChaptersSrt = onExportChaptersSrt,
+                                gainEnvelope = gainEnvelope,
+                                onGainEnvelopeChange = { nextEnv ->
+                                    pushEdit(snapshotFor("Envelope", env = nextEnv))
+                                    onUpdateGainEnvelope(nextEnv)
+                                },
+                                trimStartMs = trimStartMs,
+                                trimEndMs = trimEndMs,
+                                onTrimRangeChange = { nextStart, nextEnd ->
+                                    val dur = record.durationMs.coerceAtLeast(0L)
+                                    val clampedStart = nextStart.coerceIn(0L, dur)
+                                    val clampedEnd = nextEnd.coerceIn(clampedStart, dur)
+                                    trimStartMs = clampedStart
+                                    trimEndMs = clampedEnd
+                                    val deltaStart = kotlin.math.abs(clampedStart - lastTrimCommittedMs)
+                                    val deltaEnd = kotlin.math.abs(clampedEnd - lastTrimCommittedEndMs)
+                                    if (deltaStart >= 100L || deltaEnd >= 100L) {
+                                        lastTrimCommittedMs = clampedStart
+                                        lastTrimCommittedEndMs = clampedEnd
+                                        pushEdit(snapshotFor("Trim", tStart = clampedStart, tEnd = clampedEnd))
+                                    }
+                                },
+                                chapterTitles = chapterTitles,
+                                onRenameChapter = onRenameChapter
                             )
                         }
                     }
@@ -468,8 +525,14 @@ fun AudioDetailScreen(
                                 onAnalyzeAiInsights = onAnalyzeAiInsights,
                                 onApplyAiInsights = onApplyAiInsights,
                                 onCancelAiJob = onCancelAiJob,
-                                onUpdateTranscript = onUpdateTranscript,
-                                onUpdateLyrics = onUpdateLyrics,
+                                onUpdateTranscript = { next ->
+                                    pushEdit(snapshotFor("Transcript", transcript = next))
+                                    onUpdateTranscript(next)
+                                },
+                                onUpdateLyrics = { next ->
+                                    pushEdit(snapshotFor("Lyrics", lyrics = next))
+                                    onUpdateLyrics(next)
+                                },
                                 onImportText = onImportText,
                                 onExportLyrics = onExportLyrics,
                                 onExportTranscript = onExportTranscript,
@@ -490,7 +553,10 @@ fun AudioDetailScreen(
                                 onExportClipSegment = { startMs, endMs ->
                                     onTrimAndSave(startMs, endMs)
                                 },
-                                onUpdateTranscript = onUpdateTranscript,
+                                onUpdateTranscript = { next ->
+                                    pushEdit(snapshotFor("Transcript", transcript = next))
+                                    onUpdateTranscript(next)
+                                },
                                 onExportSrtContent = onExportTranscript
                             )
                         }
@@ -515,7 +581,10 @@ fun AudioDetailScreen(
                                 onDeleteCoverHistory = onDeleteCoverHistory,
                                 onGenerateAiCoverArt = onGenerateAiCoverArt,
                                 onCancelAiCoverJob = onCancelAiCoverJob,
-                                onUpdateMetadata = onUpdateMetadata,
+                                onUpdateMetadata = { title, artist, album, genre, col ->
+                                    pushEdit(snapshotFor("Tags", title = title, artist = artist, album = album, genre = genre, collection = col))
+                                    onUpdateMetadata(title, artist, album, genre, col)
+                                },
                                 onExportAudiogram = onExportAudiogram,
                                 onSetRingtone = onSetRingtone,
                                 onTranscodeFormat = onTranscodeFormat,
@@ -525,12 +594,31 @@ fun AudioDetailScreen(
                                 onStartWifiShare = onStartWifiShare,
                                 onExportToMusic = onExportToMusic,
                                 onShare = onShare,
+                                masteringBypassActive = masteringBypassActive,
+                                onToggleMasteringBypass = onToggleMasteringBypass,
+                                clarityDynamics = clarityDynamics,
+                                hasGainEnvelope = gainEnvelope.hasActiveEnvelope,
+                                chapters = effectiveChapterMarkers,
+                                onEmbedChaptersInMp3 = onEmbedChaptersInMp3,
+                                spatialReverb = spatialReverb,
+                                onUpdateSpatialReverb = onUpdateSpatialReverb,
+                                onExportPodcastRss = onExportPodcastRss,
+                                trackNote = trackNote,
+                                trackVersionTag = trackVersionTag,
+                                onSaveNoteAndTag = onSaveNoteAndTag,
+                                vocalRemoverStrength = vocalRemoverStrength,
+                                onVocalRemoverStrengthChange = onVocalRemoverStrengthChange,
+                                humNotchPreset = humNotchPreset,
+                                onHumNotchPresetChange = onHumNotchPresetChange,
+                                onRemoveDeadAir = onRemoveDeadAir,
+                                onSnapLoopToBpm = onSnapLoopToBpm,
                                 onShowMessage = onShowMessage
                             )
                         }
                     }
                 }
             }
+        }
         }
     }
 }

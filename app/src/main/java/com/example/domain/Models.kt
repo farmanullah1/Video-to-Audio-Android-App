@@ -105,15 +105,23 @@ data class Effects(
     val bakePitch: Float = 1.0f,
     val compressDynamics: Boolean = false,
     val vocalRemover: Boolean = false,
-    val targetLufs: Double = -14.0
+    val vocalRemoverStrength: Float = 0.92f,
+    val humNotchPreset: com.example.dsp.HumNotchPreset = com.example.dsp.HumNotchPreset.OFF,
+    val targetLufs: Double = -14.0,
+    val gainEnvelope: com.example.dsp.GainEnvelopeConfig = com.example.dsp.GainEnvelopeConfig(),
+    val clarityDynamics: com.example.dsp.ClarityDynamicsState = com.example.dsp.ClarityDynamicsState(),
+    val spatialReverb: com.example.dsp.SpatialReverbState = com.example.dsp.SpatialReverbState()
 ) {
     fun hasBakedEq(): Boolean =
-        eqBands.any { it != 0 } || bassBoostStrength > 0 || vocalEnhancer
+        eqBands.any { it != 0 } || bassBoostStrength > 0 || vocalEnhancer ||
+            humNotchPreset != com.example.dsp.HumNotchPreset.OFF
 
     fun hasBakedSpeedOrPitch(): Boolean =
         kotlin.math.abs(bakeSpeed - 1.0f) > 0.01f || kotlin.math.abs(bakePitch - 1.0f) > 0.01f
 
-    fun hasMasteringFx(): Boolean = compressDynamics || vocalRemover
+    fun hasMasteringFx(): Boolean =
+        compressDynamics || vocalRemover || clarityDynamics.hasActiveProcessing ||
+            gainEnvelope.hasActiveEnvelope || spatialReverb.isActive
 
     fun any() = normalizeLoudness ||
         volumeDb != 0f ||

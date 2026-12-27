@@ -35,7 +35,11 @@ data class RecorderState(
     val isRecording: Boolean = false,
     val isPaused: Boolean = false,
     val elapsedMs: Long = 0L,
-    val amplitudeBars: List<Float> = List(32) { 0.08f }
+    val amplitudeBars: List<Float> = List(32) { 0.08f },
+    val markersMs: List<Long> = emptyList(),
+    val inputGainDb: Float = 0f,
+    val isClipping: Boolean = false,
+    val peakDbfs: Float = -60f
 )
 
 data class RecorderFinalizeResult(
@@ -46,7 +50,8 @@ data class RecorderFinalizeResult(
     val channels: Int,
     val bitrateKbps: Int,
     val durationMs: Long,
-    val waveformPoints: String
+    val waveformPoints: String,
+    val markersMs: List<Long> = emptyList()
 )
 
 class AudioRecorderController {
@@ -59,6 +64,8 @@ class AudioRecorderController {
     private var rawPcmFile: File? = null
     @Volatile
     private var isPausedFlag = false
+    @Volatile
+    private var inputGainLinear = 1.0f
     private var totalPcmBytesWritten = 0L
 
     @SuppressLint("MissingPermission")
@@ -126,25 +133,39 @@ class AudioRecorderController {
                     val count = recorder.read(readShorts, 0, readShorts.size)
                     if (count > 0 && !isPausedFlag) {
                         var sumSq = 0.0
+                        var chunkPeak = 0
+                        var clipped = false
+                        val gain = inputGainLinear
                         for (i in 0 until count) {
-                            val s = readShorts[i]
+                            val raw = readShorts[i].toInt()
+                            val boosted = if (gain > 1.001f) {
+                                (raw * gain).toInt()
+                            } else raw
+                            if (abs(boosted) >= 32700) clipped = true
+                            val s = boosted.coerceIn(-32768, 32767)
+                            val absS = abs(s)
+                            if (absS > chunkPeak) chunkPeak = absS
                             val norm = s.toDouble() / 32768.0
                             sumSq += norm * norm
-                            byteBuf[i * 2] = (s.toInt() and 0xFF).toByte()
-                            byteBuf[i * 2 + 1] = ((s.toInt() shr 8) and 0xFF).toByte()
+                            byteBuf[i * 2] = (s and 0xFF).toByte()
+                            byteBuf[i * 2 + 1] = ((s shr 8) and 0xFF).toByte()
                         }
                         out.write(byteBuf, 0, count * 2)
                         totalPcmBytesWritten += (count * 2L)
 
                         val rms = sqrt(sumSq / count).toFloat()
                         val bar = (rms * 3.8f).coerceIn(0.08f, 1.0f)
+                        val peakNorm = (chunkPeak / 32768.0).coerceAtLeast(1e-4)
+                        val peakDbfs = (20.0 * kotlin.math.log10(peakNorm)).toFloat().coerceIn(-60f, 0f)
                         val elapsed = (totalPcmBytesWritten * 1000L) / (sampleRate * 2L)
 
                         _state.update { prev ->
                             val shifted = (prev.amplitudeBars.drop(1) + bar)
                             prev.copy(
                                 elapsedMs = elapsed,
-                                amplitudeBars = shifted
+                                amplitudeBars = shifted,
+                                isClipping = clipped,
+                                peakDbfs = peakDbfs
                             )
                         }
                     } else if (count < 0) {
@@ -178,6 +199,20 @@ class AudioRecorderController {
         _state.update { it.copy(isPaused = next) }
     }
 
+    fun setInputGainDb(db: Float) {
+        val clamped = db.coerceIn(0f, 12f)
+        inputGainLinear = Math.pow(10.0, clamped / 20.0).toFloat()
+        _state.update { it.copy(inputGainDb = clamped) }
+    }
+
+    fun addMarker() {
+        val current = _state.value
+        if (!current.isRecording) return
+        val ts = current.elapsedMs.coerceAtLeast(0L)
+        if (current.markersMs.any { abs(it - ts) < 500L }) return
+        _state.update { it.copy(markersMs = (it.markersMs + ts).sorted()) }
+    }
+
     suspend fun cancel() {
         _state.update { it.copy(isRecording = false, isPaused = false) }
         captureJob?.join()
@@ -209,6 +244,7 @@ class AudioRecorderController {
             val durationMs = ((pcmLength * 1000L) / (sampleRate * channels * 2L)).coerceAtLeast(100L)
             val waveform = computeWaveformFromPcm(pcmFile)
 
+            val capturedMarkers = _state.value.markersMs
             try {
                 if (targetFormat == OutputFormat.WAV) {
                     FileOutputStream(outFile).use { fos ->
@@ -231,7 +267,8 @@ class AudioRecorderController {
                         channels = channels,
                         bitrateKbps = 705,
                         durationMs = durationMs,
-                        waveformPoints = waveform
+                        waveformPoints = waveform,
+                        markersMs = capturedMarkers
                     )
                 } else {
                     val bitrateKbps = 128
@@ -244,7 +281,8 @@ class AudioRecorderController {
                         channels = channels,
                         bitrateKbps = bitrateKbps,
                         durationMs = durationMs,
-                        waveformPoints = waveform
+                        waveformPoints = waveform,
+                        markersMs = capturedMarkers
                     )
                 }
             } finally {

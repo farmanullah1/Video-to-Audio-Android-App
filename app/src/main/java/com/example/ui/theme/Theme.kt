@@ -100,7 +100,7 @@ object Studio {
 @Composable
 fun StudioTheme(
     mode: AppearanceMode = AppearanceMode.SYSTEM,
-    accentPalette: StudioAccentPalette = StudioAccentPalette.AZURE,
+    accentPalette: StudioAccentPalette = StudioAccentPalette.AMBER,
     dynamicArtworkAccent: Color? = null,
     reduceTransparency: Boolean = false,
     reduceMotion: Boolean = reduceTransparency,

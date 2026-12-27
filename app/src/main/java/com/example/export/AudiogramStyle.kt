@@ -116,7 +116,10 @@ data class AudiogramStyleConfig(
     val backgroundMode: AudiogramBackgroundMode = AudiogramBackgroundMode.THEME,
     val backgroundImagePath: String? = null,
     val backgroundBlurRadius: Float = DEFAULT_BLUR_RADIUS,
-    val backgroundDimAlpha: Float = DEFAULT_DIM_ALPHA
+    val backgroundDimAlpha: Float = DEFAULT_DIM_ALPHA,
+    val showParticles: Boolean = true,
+    val showRadialGlow: Boolean = true,
+    val showVignette: Boolean = true
 ) {
     val sanitizedWatermark: String
         get() = watermarkText.trim().take(MAX_WATERMARK_LENGTH)
@@ -148,7 +151,10 @@ data class AudiogramStyleConfig(
             backgroundModeName: String? = null,
             backgroundImagePath: String? = null,
             backgroundBlurRadius: Float = DEFAULT_BLUR_RADIUS,
-            backgroundDimAlpha: Float = DEFAULT_DIM_ALPHA
+            backgroundDimAlpha: Float = DEFAULT_DIM_ALPHA,
+            showParticles: Boolean = true,
+            showRadialGlow: Boolean = true,
+            showVignette: Boolean = true
         ): AudiogramStyleConfig = AudiogramStyleConfig(
             theme = themeName?.let { runCatching { AudiogramTheme.valueOf(it) }.getOrNull() }
                 ?: AudiogramTheme.MIDNIGHT_GLASS,
@@ -168,7 +174,10 @@ data class AudiogramStyleConfig(
                 ?: AudiogramBackgroundMode.THEME,
             backgroundImagePath = backgroundImagePath?.takeIf { it.isNotBlank() },
             backgroundBlurRadius = backgroundBlurRadius.coerceIn(MIN_BLUR_RADIUS, MAX_BLUR_RADIUS),
-            backgroundDimAlpha = backgroundDimAlpha.coerceIn(MIN_DIM_ALPHA, MAX_DIM_ALPHA)
+            backgroundDimAlpha = backgroundDimAlpha.coerceIn(MIN_DIM_ALPHA, MAX_DIM_ALPHA),
+            showParticles = showParticles,
+            showRadialGlow = showRadialGlow,
+            showVignette = showVignette
         )
     }
 }

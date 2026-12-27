@@ -21,43 +21,8 @@ object PcmDspProcessor {
 
     private val EQ_CENTER_FREQUENCIES = floatArrayOf(60f, 230f, 910f, 3600f, 14000f)
 
-    private class BiquadStage(
-        private val b0: Double,
-        private val b1: Double,
-        private val b2: Double,
-        private val a1: Double,
-        private val a2: Double
-    ) {
-        private var x1L = 0.0
-        private var x2L = 0.0
-        private var y1L = 0.0
-        private var y2L = 0.0
-        private var x1R = 0.0
-        private var x2R = 0.0
-        private var y1R = 0.0
-        private var y2R = 0.0
-
-        fun processSample(x: Double, channel: Int): Double {
-            return if (channel == 0) {
-                val y = b0 * x + b1 * x1L + b2 * x2L - a1 * y1L - a2 * y2L
-                x2L = x1L
-                x1L = x
-                y2L = y1L
-                y1L = y
-                y
-            } else {
-                val y = b0 * x + b1 * x1R + b2 * x2R - a1 * y1R - a2 * y2R
-                x2R = x1R
-                x1R = x
-                y2R = y1R
-                y1R = y
-                y
-            }
-        }
-    }
-
     /**
-     * Pure-Kotlin 5-band RBJ parametric EQ (peaking/low-shelf/high-shelf) + bass boost & vocal stages.
+     * Pure-Kotlin 5-band RBJ parametric EQ (peaking/low-shelf/high-shelf) + bass boost, hum notch & vocal stages.
      */
     class BiquadEqFilterChain(
         sampleRate: Int,
@@ -65,13 +30,15 @@ object PcmDspProcessor {
         bassBoostStrength: Int = 0,
         vocalEnhancer: Boolean = false,
         qFactors: List<Float> = emptyList(),
-        filterTypes: List<EqFilterType> = emptyList()
+        filterTypes: List<EqFilterType> = emptyList(),
+        humNotchPreset: HumNotchPreset = HumNotchPreset.OFF
     ) {
         private val stages: List<BiquadStage>
 
         init {
             val fs = sampleRate.coerceIn(8000, 192000).toDouble()
             val built = mutableListOf<BiquadStage>()
+            built.addAll(BiquadFilterMath.buildHumNotchStages(sampleRate, humNotchPreset))
             val bassBonusDb0 = (bassBoostStrength.coerceIn(0, 1000) / 1000.0) * 6.0
             val bassBonusDb1 = (bassBoostStrength.coerceIn(0, 1000) / 1000.0) * 3.0
 
@@ -87,15 +54,15 @@ object PcmDspProcessor {
                         .toDouble()
                     val fType = filterTypes.getOrElse(idx) { EqFilterType.PEAKING }
                     val stage = when (fType) {
-                        EqFilterType.PEAKING -> createPeakingBiquad(fs, freq.toDouble(), q, db)
-                        EqFilterType.LOW_SHELF -> createLowShelfBiquad(fs, freq.toDouble(), q, db)
-                        EqFilterType.HIGH_SHELF -> createHighShelfBiquad(fs, freq.toDouble(), q, db)
+                        EqFilterType.PEAKING -> BiquadFilterMath.createPeakingBiquad(fs, freq.toDouble(), q, db)
+                        EqFilterType.LOW_SHELF -> BiquadFilterMath.createLowShelfBiquad(fs, freq.toDouble(), q, db)
+                        EqFilterType.HIGH_SHELF -> BiquadFilterMath.createHighShelfBiquad(fs, freq.toDouble(), q, db)
                     }
                     built.add(stage)
                 }
             }
             if (vocalEnhancer && 2800.0 < fs * 0.45) {
-                built.add(createPeakingBiquad(fs, 2800.0, q = 1.2, gainDb = 2.5))
+                built.add(BiquadFilterMath.createPeakingBiquad(fs, 2800.0, q = 1.2, gainDb = 2.5))
             }
             stages = built
         }
@@ -121,64 +88,6 @@ object PcmDspProcessor {
                 outBuf.put(LoudnessNormalizer.softLimit(v.toFloat()))
             }
             return pcmBytes
-        }
-
-        private fun createPeakingBiquad(fs: Double, f0: Double, q: Double, gainDb: Double): BiquadStage {
-            val a = 10.0.pow(gainDb / 40.0)
-            val w0 = 2.0 * PI * f0 / fs
-            val cosW0 = cos(w0)
-            val alpha = sin(w0) / (2.0 * q)
-
-            val b0 = 1.0 + alpha * a
-            val b1 = -2.0 * cosW0
-            val b2 = 1.0 - alpha * a
-            val a0 = 1.0 + alpha / a
-            val a1 = -2.0 * cosW0
-            val a2 = 1.0 - alpha / a
-
-            return BiquadStage(b0 / a0, b1 / a0, b2 / a0, a1 / a0, a2 / a0)
-        }
-
-        private fun createLowShelfBiquad(fs: Double, f0: Double, q: Double, gainDb: Double): BiquadStage {
-            val a = 10.0.pow(gainDb / 40.0)
-            val w0 = 2.0 * PI * f0 / fs
-            val cosW0 = cos(w0)
-            val sinW0 = sin(w0)
-            val slope = q.coerceIn(0.4, 2.5)
-            val alpha = sinW0 / 2.0 * kotlin.math.sqrt((a + 1.0 / a) * (1.0 / slope - 1.0) + 2.0).let {
-                if (it.isFinite()) it else sinW0 / (2.0 * 0.707)
-            }
-            val twoSqrtAAlpha = 2.0 * kotlin.math.sqrt(a) * alpha
-
-            val b0 = a * ((a + 1.0) - (a - 1.0) * cosW0 + twoSqrtAAlpha)
-            val b1 = 2.0 * a * ((a - 1.0) - (a + 1.0) * cosW0)
-            val b2 = a * ((a + 1.0) - (a - 1.0) * cosW0 - twoSqrtAAlpha)
-            val a0 = (a + 1.0) + (a - 1.0) * cosW0 + twoSqrtAAlpha
-            val a1 = -2.0 * ((a - 1.0) + (a + 1.0) * cosW0)
-            val a2 = (a + 1.0) + (a - 1.0) * cosW0 - twoSqrtAAlpha
-
-            return BiquadStage(b0 / a0, b1 / a0, b2 / a0, a1 / a0, a2 / a0)
-        }
-
-        private fun createHighShelfBiquad(fs: Double, f0: Double, q: Double, gainDb: Double): BiquadStage {
-            val a = 10.0.pow(gainDb / 40.0)
-            val w0 = 2.0 * PI * f0 / fs
-            val cosW0 = cos(w0)
-            val sinW0 = sin(w0)
-            val slope = q.coerceIn(0.4, 2.5)
-            val alpha = sinW0 / 2.0 * kotlin.math.sqrt((a + 1.0 / a) * (1.0 / slope - 1.0) + 2.0).let {
-                if (it.isFinite()) it else sinW0 / (2.0 * 0.707)
-            }
-            val twoSqrtAAlpha = 2.0 * kotlin.math.sqrt(a) * alpha
-
-            val b0 = a * ((a + 1.0) + (a - 1.0) * cosW0 + twoSqrtAAlpha)
-            val b1 = -2.0 * a * ((a - 1.0) + (a + 1.0) * cosW0)
-            val b2 = a * ((a + 1.0) + (a - 1.0) * cosW0 - twoSqrtAAlpha)
-            val a0 = (a + 1.0) - (a - 1.0) * cosW0 + twoSqrtAAlpha
-            val a1 = 2.0 * ((a - 1.0) - (a + 1.0) * cosW0)
-            val a2 = (a + 1.0) - (a - 1.0) * cosW0 - twoSqrtAAlpha
-
-            return BiquadStage(b0 / a0, b1 / a0, b2 / a0, a1 / a0, a2 / a0)
         }
     }
 

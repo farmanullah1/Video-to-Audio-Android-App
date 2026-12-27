@@ -3,12 +3,17 @@ package com.example.ui.library
 import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.EditNote
+import androidx.compose.material.icons.filled.Insights
+import androidx.compose.material.icons.filled.SurroundSound
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.unit.dp
 import com.example.ai.CoverArtStyle
 import com.example.data.AudioEntity
 import com.example.data.CoverHistoryEntry
 import com.example.domain.OutputFormat
+import com.example.ui.components.StudioCollapsibleCard
 
 @Composable
 internal fun DetailInfoExportSection(
@@ -39,6 +44,24 @@ internal fun DetailInfoExportSection(
     onStartWifiShare: () -> Unit,
     onExportToMusic: () -> Unit,
     onShare: () -> Unit,
+    masteringBypassActive: Boolean = false,
+    onToggleMasteringBypass: () -> Unit = {},
+    clarityDynamics: com.example.dsp.ClarityDynamicsState = com.example.dsp.ClarityDynamicsState(),
+    hasGainEnvelope: Boolean = false,
+    chapters: List<com.example.dsp.ChapterMarker> = emptyList(),
+    onEmbedChaptersInMp3: (List<com.example.dsp.ChapterMarker>) -> Unit = {},
+    spatialReverb: com.example.dsp.SpatialReverbState = com.example.dsp.SpatialReverbState(),
+    onUpdateSpatialReverb: (com.example.dsp.SpatialReverbState) -> Unit = {},
+    onExportPodcastRss: () -> Unit = {},
+    trackNote: String = "",
+    trackVersionTag: String = "",
+    onSaveNoteAndTag: (note: String, versionTag: String) -> Unit = { _, _ -> },
+    vocalRemoverStrength: Float = 0.92f,
+    onVocalRemoverStrengthChange: (Float) -> Unit = {},
+    humNotchPreset: com.example.dsp.HumNotchPreset = com.example.dsp.HumNotchPreset.OFF,
+    onHumNotchPresetChange: (com.example.dsp.HumNotchPreset) -> Unit = {},
+    onRemoveDeadAir: () -> Unit = {},
+    onSnapLoopToBpm: ((Int) -> Unit)? = null,
     onShowMessage: (String) -> Unit = {}
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -61,6 +84,69 @@ internal fun DetailInfoExportSection(
             onUpdateMetadata = onUpdateMetadata
         )
 
+        StudioCollapsibleCard(
+            title = "Audio Insights & Diagnostics",
+            subtitle = "Loudness, BPM/key & spectrogram",
+            icon = Icons.Default.Insights,
+            testTag = "detail_expand_insights_btn"
+        ) {
+            LoudnessReportCard(
+                waveform = record.waveformList,
+                filePath = record.filePath
+            )
+            AudioAnalysisCard(
+                filePath = record.filePath,
+                waveform = record.waveformList,
+                playbackPitch = playbackPitch,
+                onSnapLoopToBpm = onSnapLoopToBpm
+            )
+            SpectrogramCard(
+                filePath = record.filePath,
+                waveform = record.waveformList
+            )
+        }
+
+        StudioCollapsibleCard(
+            title = "Notes & Spec Report",
+            subtitle = if (trackVersionTag.isNotBlank() || trackNote.isNotBlank()) {
+                listOfNotNull(
+                    trackVersionTag.takeIf { it.isNotBlank() },
+                    if (trackNote.isNotBlank()) "Note saved" else null
+                ).joinToString(" · ")
+            } else {
+                "Private notes, version tags & exports"
+            },
+            icon = Icons.Default.EditNote,
+            testTag = "detail_expand_notes_btn"
+        ) {
+            AudioNotesCard(
+                trackId = record.id,
+                initialNote = trackNote,
+                initialVersionTag = trackVersionTag,
+                onSave = onSaveNoteAndTag
+            )
+            SpecReportExportCard(
+                record = record,
+                chapters = chapters,
+                versionTag = trackVersionTag,
+                note = trackNote,
+                onResultMessage = onShowMessage
+            )
+        }
+
+        StudioCollapsibleCard(
+            title = "Spatial Audio & Reverb",
+            subtitle = if (spatialReverb.isActive) "Active DSP shaping" else "Stereo width, balance & room",
+            icon = Icons.Default.SurroundSound,
+            testTag = "detail_expand_reverb_btn"
+        ) {
+            SpatialReverbCard(
+                state = spatialReverb,
+                isStereo = record.channels >= 2,
+                onStateChange = onUpdateSpatialReverb
+            )
+        }
+
         DetailMasteringExportCard(
             record = record,
             isBusy = isBusy,
@@ -73,7 +159,19 @@ internal fun DetailInfoExportSection(
             onMasteringVocalRemoverChange = onMasteringVocalRemoverChange,
             onTranscodeFormat = onTranscodeFormat,
             onBakePlaybackEffects = onBakePlaybackEffects,
-            onMasterCleanPodcast = onMasterCleanPodcast
+            onMasterCleanPodcast = onMasterCleanPodcast,
+            masteringBypassActive = masteringBypassActive,
+            onToggleMasteringBypass = onToggleMasteringBypass,
+            clarityDynamics = clarityDynamics,
+            hasGainEnvelope = hasGainEnvelope,
+            chapters = chapters,
+            onEmbedChaptersInMp3 = onEmbedChaptersInMp3,
+            vocalRemoverStrength = vocalRemoverStrength,
+            onVocalRemoverStrengthChange = onVocalRemoverStrengthChange,
+            humNotchPreset = humNotchPreset,
+            onHumNotchPresetChange = onHumNotchPresetChange,
+            onRemoveDeadAir = onRemoveDeadAir,
+            onShowMessage = onShowMessage
         )
 
         if (record.aiSummary.isNotBlank() || record.smartTagList.isNotEmpty()) {
@@ -87,7 +185,8 @@ internal fun DetailInfoExportSection(
             onShareZipBundle = onShareZipBundle,
             onStartWifiShare = onStartWifiShare,
             onExportToMusic = onExportToMusic,
-            onShare = onShare
+            onShare = onShare,
+            onExportPodcastRss = onExportPodcastRss
         )
     }
 }

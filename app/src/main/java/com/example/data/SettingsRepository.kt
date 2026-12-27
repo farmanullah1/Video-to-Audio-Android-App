@@ -17,6 +17,7 @@ import com.example.domain.HapticIntensity
 import com.example.domain.LibraryDensity
 import com.example.domain.LibrarySwipeAction
 import com.example.domain.OutputFormat
+import com.example.domain.PlayerArtworkStyle
 import com.example.domain.PresetBundleCodec
 import com.example.domain.StartupTabMode
 import com.example.domain.StudioCornerStyle
@@ -97,6 +98,10 @@ class SettingsRepository(private val context: Context) {
         val STARTUP_TAB_MODE = stringPreferencesKey("startup_tab_mode")
         val LAST_ACTIVE_TAB = stringPreferencesKey("last_active_tab")
         val HAPTIC_INTENSITY = stringPreferencesKey("haptic_intensity")
+        val TRACK_POSITIONS_JSON = stringPreferencesKey("track_positions_json")
+        val CHAPTER_TITLES_JSON = stringPreferencesKey("chapter_titles_json")
+        val TRACK_NOTES_JSON = stringPreferencesKey("track_notes_json")
+        val TRACK_VERSION_TAGS_JSON = stringPreferencesKey("track_version_tags_json")
         val VISUALIZER_STYLE = stringPreferencesKey("visualizer_style")
         val VISUALIZER_PEAK_HOLD = booleanPreferencesKey("visualizer_peak_hold")
         val WAVEFORM_STYLE = stringPreferencesKey("waveform_style")
@@ -108,6 +113,17 @@ class SettingsRepository(private val context: Context) {
         val SHOW_NOTES_TEMPLATE = stringPreferencesKey("show_notes_template")
         val AUDIOGRAM_TEMPLATES_JSON = stringPreferencesKey("audiogram_templates_json")
         val CUSTOM_EQ_PRESETS_JSON = stringPreferencesKey("custom_eq_presets_json")
+        // v6 Graphics & Visual Polish
+        val AURORA_AMBIENT_ENABLED = booleanPreferencesKey("aurora_ambient_enabled")
+        val PLAYER_ARTWORK_STYLE = stringPreferencesKey("player_artwork_style")
+        val SHOW_STEREO_VU_METER = booleanPreferencesKey("show_stereo_vu_meter")
+        val GLASS_SHIMMER_ENABLED = booleanPreferencesKey("glass_shimmer_enabled")
+        // v8 Persistent Mastering & Gain Envelopes
+        val CLARITY_DYNAMICS_JSON = stringPreferencesKey("clarity_dynamics_json")
+        val GAIN_ENVELOPES_JSON = stringPreferencesKey("gain_envelopes_json")
+        // v10 Spatial DSP & Custom Smart Playlists
+        val SPATIAL_REVERB_JSON = stringPreferencesKey("spatial_reverb_json")
+        val CUSTOM_SMART_RULES_JSON = stringPreferencesKey("custom_smart_rules_json")
     }
 
     val appearance: Flow<AppearanceMode> = context.dataStore.data.map { prefs ->
@@ -125,8 +141,8 @@ class SettingsRepository(private val context: Context) {
     }
 
     val accentPalette: Flow<StudioAccentPalette> = context.dataStore.data.map { prefs ->
-        val raw = prefs[Keys.ACCENT_PALETTE] ?: StudioAccentPalette.AZURE.name
-        StudioAccentPalette.entries.firstOrNull { it.name == raw } ?: StudioAccentPalette.AZURE
+        val raw = prefs[Keys.ACCENT_PALETTE] ?: StudioAccentPalette.AMBER.name
+        StudioAccentPalette.entries.firstOrNull { it.name == raw } ?: StudioAccentPalette.AMBER
     }
 
     val dynamicArtworkTint: Flow<Boolean> = context.dataStore.data.map { prefs ->
@@ -254,7 +270,7 @@ class SettingsRepository(private val context: Context) {
         val customHex = if (hasCustom) prefs[Keys.CUSTOM_ACCENT_HEX] else null
         StudioCustomizationConfig(
             customAccentHex = customHex,
-            pureOledBlack = prefs[Keys.PURE_OLED_BLACK] ?: false,
+            pureOledBlack = prefs[Keys.PURE_OLED_BLACK] ?: true,
             fontPairing = StudioFontPairing.entries.firstOrNull { it.name == prefs[Keys.FONT_PAIRING] }
                 ?: StudioFontPairing.GROTESK,
             textScaleMultiplier = (prefs[Keys.TEXT_SCALE] ?: StudioCustomizationConfig.DEFAULT_TEXT_SCALE)
@@ -289,7 +305,12 @@ class SettingsRepository(private val context: Context) {
                 ?: StudioCustomizationConfig.DEFAULT_MUSIC_FOLDER,
             exportMoviesFolderTemplate = prefs[Keys.EXPORT_MOVIES_FOLDER]
                 ?: StudioCustomizationConfig.DEFAULT_MOVIES_FOLDER,
-            showNotesTemplate = prefs[Keys.SHOW_NOTES_TEMPLATE] ?: ""
+            showNotesTemplate = prefs[Keys.SHOW_NOTES_TEMPLATE] ?: "",
+            auroraAmbientEnabled = prefs[Keys.AURORA_AMBIENT_ENABLED] ?: true,
+            playerArtworkStyle = PlayerArtworkStyle.entries.firstOrNull { it.name == prefs[Keys.PLAYER_ARTWORK_STYLE] }
+                ?: PlayerArtworkStyle.VINYL_DISC,
+            showStereoVuMeter = prefs[Keys.SHOW_STEREO_VU_METER] ?: true,
+            glassShimmerEnabled = prefs[Keys.GLASS_SHIMMER_ENABLED] ?: true
         )
     }
 
@@ -443,7 +464,7 @@ class SettingsRepository(private val context: Context) {
             val hasCustom = prefs[Keys.HAS_CUSTOM_ACCENT] ?: false
             val current = StudioCustomizationConfig(
                 customAccentHex = if (hasCustom) prefs[Keys.CUSTOM_ACCENT_HEX] else null,
-                pureOledBlack = prefs[Keys.PURE_OLED_BLACK] ?: false,
+                pureOledBlack = prefs[Keys.PURE_OLED_BLACK] ?: true,
                 fontPairing = StudioFontPairing.entries.firstOrNull { it.name == prefs[Keys.FONT_PAIRING] }
                     ?: StudioFontPairing.GROTESK,
                 textScaleMultiplier = prefs[Keys.TEXT_SCALE] ?: StudioCustomizationConfig.DEFAULT_TEXT_SCALE,
@@ -475,7 +496,12 @@ class SettingsRepository(private val context: Context) {
                     ?: StudioCustomizationConfig.DEFAULT_MUSIC_FOLDER,
                 exportMoviesFolderTemplate = prefs[Keys.EXPORT_MOVIES_FOLDER]
                     ?: StudioCustomizationConfig.DEFAULT_MOVIES_FOLDER,
-                showNotesTemplate = prefs[Keys.SHOW_NOTES_TEMPLATE] ?: ""
+                showNotesTemplate = prefs[Keys.SHOW_NOTES_TEMPLATE] ?: "",
+                auroraAmbientEnabled = prefs[Keys.AURORA_AMBIENT_ENABLED] ?: true,
+                playerArtworkStyle = PlayerArtworkStyle.entries.firstOrNull { it.name == prefs[Keys.PLAYER_ARTWORK_STYLE] }
+                    ?: PlayerArtworkStyle.VINYL_DISC,
+                showStereoVuMeter = prefs[Keys.SHOW_STEREO_VU_METER] ?: true,
+                glassShimmerEnabled = prefs[Keys.GLASS_SHIMMER_ENABLED] ?: true
             )
             val next = transform(current)
             if (next.customAccentHex == null) {
@@ -506,6 +532,10 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.EXPORT_MUSIC_FOLDER] = next.exportMusicFolderTemplate
             prefs[Keys.EXPORT_MOVIES_FOLDER] = next.exportMoviesFolderTemplate
             prefs[Keys.SHOW_NOTES_TEMPLATE] = next.showNotesTemplate
+            prefs[Keys.AURORA_AMBIENT_ENABLED] = next.auroraAmbientEnabled
+            prefs[Keys.PLAYER_ARTWORK_STYLE] = next.playerArtworkStyle.name
+            prefs[Keys.SHOW_STEREO_VU_METER] = next.showStereoVuMeter
+            prefs[Keys.GLASS_SHIMMER_ENABLED] = next.glassShimmerEnabled
         }
     }
 
@@ -522,6 +552,111 @@ class SettingsRepository(private val context: Context) {
     suspend fun setCustomEqPresets(presets: List<CustomEqPreset>) {
         context.dataStore.edit {
             it[Keys.CUSTOM_EQ_PRESETS_JSON] = CustomEqPresetCodec.encode(presets)
+        }
+    }
+
+    val clarityDynamics: Flow<com.example.dsp.ClarityDynamicsState> = context.dataStore.data.map { prefs ->
+        com.example.dsp.ClarityDynamicsCodec.decode(prefs[Keys.CLARITY_DYNAMICS_JSON].orEmpty())
+    }
+
+    suspend fun setClarityDynamics(state: com.example.dsp.ClarityDynamicsState) {
+        context.dataStore.edit {
+            it[Keys.CLARITY_DYNAMICS_JSON] = com.example.dsp.ClarityDynamicsCodec.encode(state)
+        }
+    }
+
+    val gainEnvelopes: Flow<Map<Long, com.example.dsp.GainEnvelopeConfig>> = context.dataStore.data.map { prefs ->
+        com.example.dsp.GainEnvelopeCodec.decodeMap(prefs[Keys.GAIN_ENVELOPES_JSON].orEmpty())
+    }
+
+    suspend fun setGainEnvelopeForTrack(recordId: Long, config: com.example.dsp.GainEnvelopeConfig) {
+        context.dataStore.edit { prefs ->
+            val current = com.example.dsp.GainEnvelopeCodec.decodeMap(prefs[Keys.GAIN_ENVELOPES_JSON].orEmpty()).toMutableMap()
+            if (config.hasActiveEnvelope) {
+                current[recordId] = config
+            } else {
+                current.remove(recordId)
+            }
+            prefs[Keys.GAIN_ENVELOPES_JSON] = com.example.dsp.GainEnvelopeCodec.encodeMap(current)
+        }
+    }
+
+    val trackPositionsMs: Flow<Map<Long, Long>> = context.dataStore.data.map { prefs ->
+        TrackStateCodecs.decodeLongMap(prefs[Keys.TRACK_POSITIONS_JSON].orEmpty())
+    }
+
+    suspend fun setTrackPositionMs(recordId: Long, positionMs: Long) {
+        context.dataStore.edit { prefs ->
+            val current = TrackStateCodecs.decodeLongMap(prefs[Keys.TRACK_POSITIONS_JSON].orEmpty()).toMutableMap()
+            if (positionMs > 0L) {
+                current[recordId] = positionMs
+            } else {
+                current.remove(recordId)
+            }
+            prefs[Keys.TRACK_POSITIONS_JSON] = TrackStateCodecs.encodeLongMap(current)
+        }
+    }
+
+    val chapterTitlesByTrack: Flow<Map<Long, Map<Long, String>>> = context.dataStore.data.map { prefs ->
+        TrackStateCodecs.decodeNestedStringMap(prefs[Keys.CHAPTER_TITLES_JSON].orEmpty())
+    }
+
+    suspend fun setChapterTitleForTrack(recordId: Long, markerMs: Long, title: String) {
+        context.dataStore.edit { prefs ->
+            val all = TrackStateCodecs.decodeNestedStringMap(prefs[Keys.CHAPTER_TITLES_JSON].orEmpty())
+                .mapValues { it.value.toMutableMap() }
+                .toMutableMap()
+            val inner = all.getOrPut(recordId) { mutableMapOf() }
+            val clean = title.trim()
+            if (clean.isEmpty()) inner.remove(markerMs) else inner[markerMs] = clean
+            if (inner.isEmpty()) all.remove(recordId)
+            prefs[Keys.CHAPTER_TITLES_JSON] = TrackStateCodecs.encodeNestedStringMap(all)
+        }
+    }
+
+    val spatialReverb: Flow<com.example.dsp.SpatialReverbState> = context.dataStore.data.map { prefs ->
+        com.example.dsp.SpatialReverbCodec.decode(prefs[Keys.SPATIAL_REVERB_JSON].orEmpty())
+    }
+
+    suspend fun setSpatialReverb(state: com.example.dsp.SpatialReverbState) {
+        context.dataStore.edit {
+            it[Keys.SPATIAL_REVERB_JSON] = com.example.dsp.SpatialReverbCodec.encode(state)
+        }
+    }
+
+    val customSmartRules: Flow<List<CustomSmartRule>> = context.dataStore.data.map { prefs ->
+        CustomSmartRuleCodec.decode(prefs[Keys.CUSTOM_SMART_RULES_JSON].orEmpty())
+    }
+
+    suspend fun setCustomSmartRules(rules: List<CustomSmartRule>) {
+        context.dataStore.edit {
+            it[Keys.CUSTOM_SMART_RULES_JSON] = CustomSmartRuleCodec.encode(rules)
+        }
+    }
+
+    val trackNotes: Flow<Map<Long, String>> = context.dataStore.data.map { prefs ->
+        TrackStateCodecs.decodeStringMap(prefs[Keys.TRACK_NOTES_JSON].orEmpty())
+    }
+
+    suspend fun setTrackNote(recordId: Long, note: String) {
+        context.dataStore.edit { prefs ->
+            val current = TrackStateCodecs.decodeStringMap(prefs[Keys.TRACK_NOTES_JSON].orEmpty()).toMutableMap()
+            val clean = note.trim()
+            if (clean.isEmpty()) current.remove(recordId) else current[recordId] = clean
+            prefs[Keys.TRACK_NOTES_JSON] = TrackStateCodecs.encodeStringMap(current)
+        }
+    }
+
+    val trackVersionTags: Flow<Map<Long, String>> = context.dataStore.data.map { prefs ->
+        TrackStateCodecs.decodeStringMap(prefs[Keys.TRACK_VERSION_TAGS_JSON].orEmpty())
+    }
+
+    suspend fun setTrackVersionTag(recordId: Long, tag: String) {
+        context.dataStore.edit { prefs ->
+            val current = TrackStateCodecs.decodeStringMap(prefs[Keys.TRACK_VERSION_TAGS_JSON].orEmpty()).toMutableMap()
+            val clean = tag.trim()
+            if (clean.isEmpty()) current.remove(recordId) else current[recordId] = clean
+            prefs[Keys.TRACK_VERSION_TAGS_JSON] = TrackStateCodecs.encodeStringMap(current)
         }
     }
 }

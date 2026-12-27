@@ -47,6 +47,7 @@ import com.example.data.BookmarkEntity
 import com.example.ui.components.studioTextFieldColors
 import com.example.ui.theme.Studio
 import com.example.ui.theme.StudioType
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -56,10 +57,48 @@ internal fun DetailBookmarksSection(
     bookmarks: List<BookmarkEntity>,
     onSeekFraction: (Float) -> Unit,
     onAddBookmark: (String) -> Unit,
-    onDeleteBookmark: (Long) -> Unit
+    onDeleteBookmark: (Long) -> Unit,
+    trackTitle: String = "",
+    onExportMessage: (String) -> Unit = {}
 ) {
     val c = Studio.colors
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    val safeTrackName = remember(trackTitle) {
+        trackTitle.replace(Regex("""[^\w.-]"""), "_").ifBlank { "bookmarks" }
+    }
+    val saveCsvLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        contract = androidx.activity.result.contract.ActivityResultContracts.CreateDocument("text/csv")
+    ) { uri ->
+        if (uri != null) {
+            val content = com.example.export.BookmarkExporter.toCsv(trackTitle.ifBlank { "Track" }, bookmarks)
+            scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                val ok = runCatching {
+                    context.contentResolver.openOutputStream(uri)?.use { it.write(content.toByteArray(Charsets.UTF_8)) } != null
+                }.getOrDefault(false)
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                    onExportMessage(if (ok) "Saved ${bookmarks.size} bookmarks to CSV file." else "Could not save CSV file.")
+                }
+            }
+        }
+    }
+    val saveMdLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        contract = androidx.activity.result.contract.ActivityResultContracts.CreateDocument("text/markdown")
+    ) { uri ->
+        if (uri != null) {
+            val content = com.example.export.BookmarkExporter.toMarkdown(trackTitle.ifBlank { "Track" }, bookmarks)
+            scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                val ok = runCatching {
+                    context.contentResolver.openOutputStream(uri)?.use { it.write(content.toByteArray(Charsets.UTF_8)) } != null
+                }.getOrDefault(false)
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                    onExportMessage(if (ok) "Saved ${bookmarks.size} bookmarks to Markdown file." else "Could not save Markdown file.")
+                }
+            }
+        }
+    }
     var showBookmarkNoteDialog by remember { mutableStateOf(false) }
     var bookmarkNoteInput by remember { mutableStateOf("") }
 
@@ -206,6 +245,91 @@ internal fun DetailBookmarksSection(
                             )
                         }
                     }
+                }
+            }
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .clip(Studio.pill)
+                        .background(c.surfaceElevated)
+                        .border(0.75.dp, c.separator, Studio.pill)
+                        .clickable {
+                            val csv = com.example.export.BookmarkExporter.toCsv(trackTitle.ifBlank { "Track" }, bookmarks)
+                            clipboard.setText(androidx.compose.ui.text.AnnotatedString(csv))
+                            onExportMessage("Copied ${bookmarks.size} bookmarks as CSV.")
+                        }
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                        .testTag("export_bookmarks_csv_btn"),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Copy CSV",
+                        style = StudioType.caption,
+                        color = c.accent,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+                Row(
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .clip(Studio.pill)
+                        .background(c.surfaceElevated)
+                        .border(0.75.dp, c.separator, Studio.pill)
+                        .clickable {
+                            val md = com.example.export.BookmarkExporter.toMarkdown(trackTitle.ifBlank { "Track" }, bookmarks)
+                            clipboard.setText(androidx.compose.ui.text.AnnotatedString(md))
+                            onExportMessage("Copied ${bookmarks.size} bookmarks as Markdown.")
+                        }
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                        .testTag("export_bookmarks_md_btn"),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Copy MD",
+                        style = StudioType.caption,
+                        color = c.accent,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+                Row(
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .clip(Studio.pill)
+                        .background(c.accentSoft)
+                        .border(0.75.dp, c.accent.copy(alpha = 0.25f), Studio.pill)
+                        .clickable { saveCsvLauncher.launch("${safeTrackName}_bookmarks.csv") }
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                        .testTag("save_bookmarks_csv_btn"),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Save .CSV",
+                        style = StudioType.caption,
+                        color = c.accent,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+                Row(
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .clip(Studio.pill)
+                        .background(c.accentSoft)
+                        .border(0.75.dp, c.accent.copy(alpha = 0.25f), Studio.pill)
+                        .clickable { saveMdLauncher.launch("${safeTrackName}_bookmarks.md") }
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                        .testTag("save_bookmarks_md_btn"),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Save .MD",
+                        style = StudioType.caption,
+                        color = c.accent,
+                        fontWeight = FontWeight.SemiBold
+                    )
                 }
             }
         }

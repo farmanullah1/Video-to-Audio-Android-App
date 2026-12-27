@@ -35,6 +35,14 @@ class StudioWidgetProvider : AppWidgetProvider() {
                     launchMainApp(context, openRecorder = false, widgetAction = WIDGET_ACTION_PLAY_PAUSE)
                 }
             }
+            ACTION_WIDGET_PREV -> {
+                val callback = PlaybackBridge.onPrevious
+                if (callback != null) {
+                    callback.invoke()
+                } else {
+                    launchMainApp(context, openRecorder = false, widgetAction = WIDGET_ACTION_PREV)
+                }
+            }
             ACTION_WIDGET_NEXT -> {
                 val callback = PlaybackBridge.onNext
                 if (callback != null) {
@@ -67,8 +75,10 @@ class StudioWidgetProvider : AppWidgetProvider() {
         const val EXTRA_OPEN_RECORDER = "com.example.widget.EXTRA_OPEN_RECORDER"
         const val EXTRA_WIDGET_ACTION = "com.example.widget.EXTRA_WIDGET_ACTION"
         const val WIDGET_ACTION_PLAY_PAUSE = "play_pause"
+        const val WIDGET_ACTION_PREV = "previous"
         const val WIDGET_ACTION_NEXT = "next"
         private const val ACTION_WIDGET_PLAY_PAUSE = "com.example.widget.ACTION_PLAY_PAUSE"
+        private const val ACTION_WIDGET_PREV = "com.example.widget.ACTION_PREV"
         private const val ACTION_WIDGET_NEXT = "com.example.widget.ACTION_NEXT"
 
         private const val PREFS_NAME = "studio_widget_prefs"
@@ -76,13 +86,17 @@ class StudioWidgetProvider : AppWidgetProvider() {
         private const val KEY_SUBTITLE = "subtitle"
         private const val KEY_IS_PLAYING = "is_playing"
         private const val KEY_TRACK_COUNT = "track_count"
+        private const val KEY_PROGRESS_PCT = "progress_pct"
+        private const val KEY_COVER_URI = "cover_uri"
 
         fun updateWidgetState(
             context: Context,
             title: String?,
             subtitle: String?,
             isPlaying: Boolean,
-            trackCount: Int
+            trackCount: Int,
+            progressPercent: Int = 0,
+            coverArtUri: String? = null
         ) {
             val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             prefs.edit {
@@ -94,6 +108,12 @@ class StudioWidgetProvider : AppWidgetProvider() {
                 )
                 putBoolean(KEY_IS_PLAYING, isPlaying)
                 putInt(KEY_TRACK_COUNT, trackCount)
+                putInt(KEY_PROGRESS_PCT, progressPercent.coerceIn(0, 100))
+                if (coverArtUri != null) {
+                    putString(KEY_COVER_URI, coverArtUri)
+                } else {
+                    remove(KEY_COVER_URI)
+                }
             }
 
             refreshAllWidgets(context)
@@ -125,9 +145,20 @@ class StudioWidgetProvider : AppWidgetProvider() {
             val subtitle = prefs.getString(KEY_SUBTITLE, null) ?: defaultSub
             val isPlaying = prefs.getBoolean(KEY_IS_PLAYING, false)
 
+            val progressPct = prefs.getInt(KEY_PROGRESS_PCT, 0).coerceIn(0, 100)
+            val coverUri = prefs.getString(KEY_COVER_URI, null)
             val views = RemoteViews(context.packageName, R.layout.widget_studio_player)
             views.setTextViewText(R.id.widget_title, title)
             views.setTextViewText(R.id.widget_subtitle, subtitle)
+            views.setProgressBar(R.id.widget_progress, 100, progressPct, false)
+            val coverBmp = runCatching {
+                com.example.data.CoverArtManager.loadBitmapForSession(context, coverUri)
+            }.getOrNull()
+            if (coverBmp != null && !coverBmp.isRecycled) {
+                views.setImageViewBitmap(R.id.widget_cover, coverBmp)
+            } else {
+                views.setImageViewResource(R.id.widget_cover, R.drawable.img_studio_cover)
+            }
             views.setImageViewResource(
                 R.id.widget_play_pause_btn,
                 if (isPlaying) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play
@@ -152,6 +183,14 @@ class StudioWidgetProvider : AppWidgetProvider() {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
             views.setOnClickPendingIntent(R.id.widget_play_pause_btn, playPausePending)
+
+            val prevPending = PendingIntent.getBroadcast(
+                context,
+                405,
+                Intent(context, StudioWidgetProvider::class.java).apply { action = ACTION_WIDGET_PREV },
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            views.setOnClickPendingIntent(R.id.widget_prev_btn, prevPending)
 
             val nextPending = PendingIntent.getBroadcast(
                 context,

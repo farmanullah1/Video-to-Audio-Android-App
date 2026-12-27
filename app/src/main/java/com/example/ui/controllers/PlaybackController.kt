@@ -11,6 +11,7 @@ import com.example.diagnostics.ErrorLogManager
 import com.example.diagnostics.ErrorSeverity
 import com.example.dsp.AudioEqualizerHelper
 import com.example.dsp.EqualizerState
+import com.example.dsp.HumNotchPreset
 import com.example.dsp.PlaybackSpectrumFeed
 import com.example.service.AudioPlaybackService
 import com.example.ui.PlaybackQueueHelper
@@ -52,9 +53,6 @@ class PlaybackController(
     private var playbackTickerJob: Job? = null
     private var crossfadeJob: Job? = null
     private var crossfadeTriggeredForGen: Long = -1L
-    private var scrubAuditionPauseJob: Job? = null
-    private var lastScrubAuditionAtMs: Long = 0L
-    private var scrubWasPlayingBeforeDrag: Boolean? = null
     private var tickerPhaseRad = 0.0
 
     private val mediaSessionDelegate = PlaybackMediaSessionDelegate(
@@ -79,6 +77,17 @@ class PlaybackController(
         onSetPlayerVolume = { vol -> runCatching { mediaPlayer?.setVolume(vol, vol) } }
     )
 
+    private val effectsDelegate = PlaybackEffectsDelegate(
+        scope = scope,
+        uiState = uiState,
+        settingsRepository = settingsRepository,
+        spectrumFeed = spectrumFeed,
+        getMediaPlayer = { mediaPlayer },
+        isPrepared = { isPlayerPrepared },
+        emitToast = emitToast,
+        persistActiveTrackPrefs = { queueTimerDelegate.persistActiveTrackPrefs() }
+    )
+
     fun bindPlaybackBridge() = mediaSessionDelegate.bindPlaybackBridge(
         onTogglePlay = ::togglePlayRecord,
         onSkipNext = ::skipToNext,
@@ -93,57 +102,27 @@ class PlaybackController(
         mediaSessionDelegate.onLibraryRecordsChanged(records) { startPlayRecord(it) }
     fun requestWidgetPlaybackAction(advanceNext: Boolean) =
         mediaSessionDelegate.requestWidgetPlaybackAction(advanceNext) { startPlayRecord(it) }
+    fun requestWidgetPreviousAction() =
+        mediaSessionDelegate.requestWidgetPreviousAction { startPlayRecord(it) }
     fun refreshDynamicArtworkAccent() = mediaSessionDelegate.refreshDynamicArtworkAccent()
     fun resolveIsDarkTheme(mode: AppearanceMode): Boolean = mediaSessionDelegate.resolveIsDarkTheme(mode)
     fun syncPlaybackNotification() = mediaSessionDelegate.syncPlaybackNotification()
     fun unbindPlaybackBridge() = mediaSessionDelegate.unbindPlaybackBridge()
 
-    fun onEqualizerStateCollected(eq: EqualizerState) {
-        uiState.update { it.copy(equalizerState = eq) }
-        val player = mediaPlayer
-        if (player != null && isPlayerPrepared) {
-            runCatching { AudioEqualizerHelper.attach(player, eq, uiState.value.masteringCompress) }
-        }
-    }
-
-    fun onFftCalibrationCollected(calibration: com.example.dsp.FftCalibration) {
-        val clamped = calibration.clamped()
-        uiState.update { it.copy(fftCalibration = clamped) }
-        spectrumFeed.updateCalibration(clamped)
-    }
-
-    fun updateFftCalibration(calibration: com.example.dsp.FftCalibration) {
-        val clamped = calibration.clamped()
-        uiState.update { it.copy(fftCalibration = clamped) }
-        spectrumFeed.updateCalibration(clamped)
-        scope.launch { settingsRepository.setFftCalibration(clamped) }
-    }
-
-    fun setMasteringCompress(enabled: Boolean) {
-        uiState.update { it.copy(masteringCompress = enabled) }
-        val eq = uiState.value.equalizerState
-        val player = mediaPlayer
-        if (player != null && isPlayerPrepared) {
-            runCatching { AudioEqualizerHelper.attach(player, eq, enabled) }
-        }
-    }
-
-    fun setMasteringVocalRemover(enabled: Boolean) {
-        uiState.update { it.copy(masteringVocalRemover = enabled) }
-    }
-
-    fun setEqualizerSheetVisible(visible: Boolean) {
-        uiState.update { it.copy(showEqualizerSheet = visible) }
-    }
-
-    fun updateEqualizerState(state: EqualizerState) {
-        uiState.update { it.copy(equalizerState = state) }
-        val player = mediaPlayer
-        if (player != null && isPlayerPrepared) {
-            runCatching { AudioEqualizerHelper.attach(player, state, uiState.value.masteringCompress) }
-        }
-        scope.launch { settingsRepository.setEqualizerState(state) }
-    }
+    fun onEqualizerStateCollected(eq: EqualizerState) = effectsDelegate.onEqualizerStateCollected(eq)
+    fun onFftCalibrationCollected(calibration: com.example.dsp.FftCalibration) =
+        effectsDelegate.onFftCalibrationCollected(calibration)
+    fun updateFftCalibration(calibration: com.example.dsp.FftCalibration) =
+        effectsDelegate.updateFftCalibration(calibration)
+    fun setMasteringCompress(enabled: Boolean) = effectsDelegate.setMasteringCompress(enabled)
+    fun setMasteringVocalRemover(enabled: Boolean) = effectsDelegate.setMasteringVocalRemover(enabled)
+    fun setMasteringVocalRemoverStrength(strength: Float) =
+        effectsDelegate.setMasteringVocalRemoverStrength(strength)
+    fun setHumNotchPreset(preset: HumNotchPreset) = effectsDelegate.setHumNotchPreset(preset)
+    fun toggleMasteringBypass() = effectsDelegate.toggleMasteringBypass()
+    fun snapAbLoopToBpm(bpm: Int) = effectsDelegate.snapAbLoopToBpm(bpm)
+    fun setEqualizerSheetVisible(visible: Boolean) = effectsDelegate.setEqualizerSheetVisible(visible)
+    fun updateEqualizerState(state: EqualizerState) = effectsDelegate.updateEqualizerState(state)
 
     fun togglePlayRecord(record: AudioEntity) {
         if (uiState.value.currentlyPlayingRecord?.id == record.id) {
@@ -256,7 +235,13 @@ class PlaybackController(
             baseQueue
         }
 
-        val clampedInitial = initialPositionMs.coerceIn(0L, record.durationMs.coerceAtLeast(0L))
+        val savedResumeMs = if (initialPositionMs == 0L && !keepTrimPreview && isSwitchingTrack && record.durationMs > 10_000L) {
+            val saved = stateBefore.trackPositionsMs[record.id] ?: 0L
+            if (saved in 5_000L until (record.durationMs * 0.95).toLong()) saved else 0L
+        } else {
+            initialPositionMs
+        }
+        val clampedInitial = savedResumeMs.coerceIn(0L, record.durationMs.coerceAtLeast(0L))
         val initialProgress = if (record.durationMs > 0L) {
             (clampedInitial.toFloat() / record.durationMs.toFloat()).coerceIn(0f, 1f)
         } else 0f
@@ -314,7 +299,7 @@ class PlaybackController(
                     runCatching { mp.release() }
                     return@setOnPreparedListener
                 }
-                onPlayerPrepared(mp, record, initialPositionMs, gen, oldPlayerToFade, fadeDurationSec)
+                onPlayerPrepared(mp, record, clampedInitial, gen, oldPlayerToFade, fadeDurationSec)
             }
             player.prepareAsync()
         } catch (e: Exception) {
@@ -349,6 +334,7 @@ class PlaybackController(
             syncPlaybackNotification()
             return
         }
+        persistResumePosition(record, 0L)
         val queue = currentState.playbackQueueIds
         val currentIdx = queue.indexOf(record.id)
         val nextId = if (currentState.autoPlayNext) {
@@ -389,7 +375,11 @@ class PlaybackController(
             if (latest.playbackSpeed != 1.0f || latest.playbackPitch != 1.0f) {
                 applySpeedAndPitch(mp, latest.playbackSpeed, latest.playbackPitch)
             }
-            runCatching { AudioEqualizerHelper.attach(mp, latest.equalizerState, latest.masteringCompress) }
+            val effectiveEq = if (latest.masteringBypassActive) {
+                latest.equalizerState.copy(isEnabled = false, bassBoostStrength = 0, vocalEnhancer = false)
+            } else latest.equalizerState
+            val effectiveComp = if (latest.masteringBypassActive) false else latest.masteringCompress
+            runCatching { AudioEqualizerHelper.attach(mp, effectiveEq, effectiveComp) }
             spectrumFeed.attach(application, mp.audioSessionId) { bands ->
                 if (gen == playbackGeneration) uiState.update { it.copy(spectrumBands = bands) }
             }
@@ -457,7 +447,21 @@ class PlaybackController(
         }
     }
 
+    private fun persistResumePosition(record: AudioEntity?, posMs: Long) {
+        if (record == null || record.durationMs <= 10_000L) return
+        val normalized = if (posMs in 5_000L until (record.durationMs * 0.95).toLong()) posMs else 0L
+        scope.launch { settingsRepository.setTrackPositionMs(record.id, normalized) }
+    }
+
     fun pausePlayback() {
+        val currentRec = uiState.value.currentlyPlayingRecord
+        val currentPos = if (isPlayerPrepared) {
+            runCatching { mediaPlayer?.currentPosition?.toLong() ?: uiState.value.currentPositionMs }
+                .getOrDefault(uiState.value.currentPositionMs)
+        } else {
+            uiState.value.currentPositionMs
+        }
+        persistResumePosition(currentRec, currentPos)
         if (isPlayerPrepared) {
             runCatching { if (mediaPlayer?.isPlaying == true) mediaPlayer?.pause() }
         }
@@ -525,50 +529,8 @@ class PlaybackController(
         seekPlayback(fraction)
     }
 
-    fun scrubAudition(fraction: Float) {
-        val clamped = fraction.coerceIn(0f, 1f)
-        val record = uiState.value.currentlyPlayingRecord ?: return
-        val player = mediaPlayer ?: return
-        if (!isPlayerPrepared) return
-        val targetPosMs = (record.durationMs * clamped).toLong()
-        uiState.update { it.copy(playbackProgress = clamped, currentPositionMs = targetPosMs) }
-
-        val now = android.os.SystemClock.elapsedRealtime()
-        if (now - lastScrubAuditionAtMs < 130L) return
-        lastScrubAuditionAtMs = now
-
-        if (scrubWasPlayingBeforeDrag == null) {
-            scrubWasPlayingBeforeDrag = runCatching { player.isPlaying }.getOrDefault(false)
-        }
-        runCatching {
-            player.seekTo(targetPosMs.toInt())
-            if (!player.isPlaying) player.start()
-        }
-        scrubAuditionPauseJob?.cancel()
-        scrubAuditionPauseJob = scope.launch {
-            delay(140L)
-            if (scrubWasPlayingBeforeDrag == false && isPlayerPrepared) {
-                runCatching { if (mediaPlayer?.isPlaying == true) mediaPlayer?.pause() }
-            }
-        }
-    }
-
-    fun endScrubAudition() {
-        scrubAuditionPauseJob?.cancel()
-        scrubAuditionPauseJob = null
-        val wasPlaying = scrubWasPlayingBeforeDrag
-        scrubWasPlayingBeforeDrag = null
-        if (wasPlaying != null && isPlayerPrepared) {
-            runCatching {
-                val player = mediaPlayer ?: return@runCatching
-                if (wasPlaying && !player.isPlaying) {
-                    player.start()
-                } else if (!wasPlaying && player.isPlaying) {
-                    player.pause()
-                }
-            }
-        }
-    }
+    fun scrubAudition(fraction: Float) = effectsDelegate.scrubAudition(fraction)
+    fun endScrubAudition() = effectsDelegate.endScrubAudition()
 
     fun skipPlayback(deltaMs: Long) {
         val player = mediaPlayer ?: return
@@ -609,14 +571,18 @@ class PlaybackController(
     }
 
     fun stopPlayback(clearTrimPreview: Boolean = true) {
+        val activeRec = uiState.value.currentlyPlayingRecord
+        if (activeRec != null && isPlayerPrepared && !uiState.value.trimPreviewActive) {
+            val pos = runCatching { mediaPlayer?.currentPosition?.toLong() ?: uiState.value.currentPositionMs }
+                .getOrDefault(uiState.value.currentPositionMs)
+            persistResumePosition(activeRec, pos)
+        }
         playbackGeneration++
         isPlayerPrepared = false
         playbackTickerJob?.cancel()
         playbackTickerJob = null
         releaseFadingPlayer()
-        scrubAuditionPauseJob?.cancel()
-        scrubAuditionPauseJob = null
-        scrubWasPlayingBeforeDrag = null
+        effectsDelegate.cancelScrub()
         spectrumFeed.release()
         runCatching { AudioEqualizerHelper.release() }
         val player = mediaPlayer

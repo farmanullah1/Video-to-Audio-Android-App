@@ -11,7 +11,7 @@ enum class StudioAccentPalette(
     AZURE("Electric Azure", 0xFF007AFF, 0xFF0A84FF),
     CRIMSON("Studio Crimson", 0xFFE11D48, 0xFFFF375F),
     EMERALD("Emerald Synth", 0xFF059669, 0xFF30D158),
-    AMBER("Amber Tape", 0xFFD97706, 0xFFFF9F0A),
+    AMBER("Warm Amber Gold", 0xFFC67F00, 0xFFFFBE1A),
     VIOLET("Neon Violet", 0xFF7C3AED, 0xFFBF5AF2);
 
     fun resolveColor(isDark: Boolean): Color = Color(if (isDark) darkHex else lightHex)
@@ -42,24 +42,24 @@ data class StudioColors(
 
 val LightColors = StudioColors(
     isDark = false,
-    background = Color(0xFFF6F7FB),
-    surface = Color(0xCCFFFFFF),
+    background = Color(0xFFFFFFFF),
+    surface = Color(0xE0F9FAFC),
     surfaceElevated = Color(0xFFFFFFFF),
-    surfaceHighlight = Color(0xFFE9ECF4),
-    glass = Color(0xDDFDFEFF),
-    glassHighlight = Color(0xF5FFFFFF),
-    glassStroke = Color(0x1E0B1220),
-    glassSpecularStroke = Color(0xE6FFFFFF),
+    surfaceHighlight = Color(0xFFF2F2F7),
+    glass = Color(0xDCFBFBFD),
+    glassHighlight = Color(0xF6FFFFFF),
+    glassStroke = Color(0x18000000),
+    glassSpecularStroke = Color(0xFFFFFFFF),
     label = Color(0xFF0B0B0F),
     labelSecondary = Color(0xFF52525B),
     labelTertiary = Color(0xFF71717A),
-    separator = Color(0xFFE0E2EC),
-    accent = Color(0xFF007AFF),
-    accentSoft = Color(0x1A007AFF),
+    separator = Color(0xFFE5E5EA),
+    accent = Color(0xFFC67F00),
+    accentSoft = Color(0x1FC67F00),
     success = Color(0xFF28CD41),
-    warning = Color(0xFFD97706),
+    warning = Color(0xFFC67F00),
     danger = Color(0xFFFF3B30),
-    thirdParty = Color(0xFF9333EA),
+    thirdParty = Color(0xFFD99B26),
 )
 
 val DarkColors = StudioColors(
@@ -68,20 +68,20 @@ val DarkColors = StudioColors(
     surface = Color(0xCC121218),
     surfaceElevated = Color(0xE81B1B24),
     surfaceHighlight = Color(0xFF252530),
-    glass = Color(0xD814141D),
-    glassHighlight = Color(0xEE22222E),
-    glassStroke = Color(0x2BFFFFFF),
-    glassSpecularStroke = Color(0x58FFFFFF),
+    glass = Color(0xD4121214),
+    glassHighlight = Color(0xEA1E1E22),
+    glassStroke = Color(0x28FFFFFF),
+    glassSpecularStroke = Color(0x5CFFFFFF),
     label = Color(0xFFFFFFFF),
     labelSecondary = Color(0xFFB8B8C4),
     labelTertiary = Color(0xFF8C8C9A),
     separator = Color(0xFF2A2A35),
-    accent = Color(0xFF0A84FF),
-    accentSoft = Color(0x280A84FF),
+    accent = Color(0xFFFFBE1A),
+    accentSoft = Color(0x2AFFBE1A),
     success = Color(0xFF30D158),
-    warning = Color(0xFFFF9F0A),
+    warning = Color(0xFFFFBE1A),
     danger = Color(0xFFFF453A),
-    thirdParty = Color(0xFFBF5AF2),
+    thirdParty = Color(0xFFF5B700),
 )
 
 val OledDarkColors = DarkColors.copy(
@@ -89,10 +89,10 @@ val OledDarkColors = DarkColors.copy(
     surface = Color(0xE0060609),
     surfaceElevated = Color(0xF50B0B10),
     surfaceHighlight = Color(0xFF14141B),
-    glass = Color(0xDC050508),
-    glassHighlight = Color(0xF00D0D13),
+    glass = Color(0xDC08080A),
+    glassHighlight = Color(0xF0141418),
     glassStroke = Color(0x30FFFFFF),
     glassSpecularStroke = Color(0x66FFFFFF),
-    separator = Color(0xFF1E1E28),
+    separator = Color(0xFF1E1E24),
 )
 

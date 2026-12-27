@@ -22,9 +22,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -61,8 +63,10 @@ import com.example.export.AudiogramWatermarkPosition
 import com.example.export.AudiogramWaveStyle
 import com.example.text.SrtCodec
 import com.example.ui.components.AlbumCoverArt
+import com.example.ui.theme.LocalReduceMotion
 import com.example.ui.theme.StudioType
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import kotlin.math.PI
 import kotlin.math.cos
@@ -123,6 +127,24 @@ internal fun AudiogramPreviewCard(
         }
     }
 
+    val reduceMotion = LocalReduceMotion.current
+    var previewTimeSec by remember { mutableFloatStateOf(1.6f) }
+    val shouldAnimateAtmosphere = !reduceMotion && (styleConfig.showParticles || styleConfig.showRadialGlow)
+    LaunchedEffect(shouldAnimateAtmosphere) {
+        if (!shouldAnimateAtmosphere) {
+            previewTimeSec = 1.6f
+            return@LaunchedEffect
+        }
+        var lastMs = 0L
+        while (isActive) {
+            withFrameMillis { nowMs ->
+                val dt = if (lastMs == 0L) 0.016f else ((nowMs - lastMs).coerceIn(1L, 64L) / 1000f)
+                lastMs = nowMs
+                previewTimeSec = (previewTimeSec + dt) % 60f
+            }
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -160,6 +182,53 @@ internal fun AudiogramPreviewCard(
                             .fillMaxSize()
                             .background(Color.Black.copy(alpha = styleConfig.clampedDimAlpha))
                     )
+                }
+            }
+            if (styleConfig.showVignette || styleConfig.showParticles || styleConfig.showRadialGlow) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    if (styleConfig.showVignette) {
+                        drawRect(
+                            brush = Brush.radialGradient(
+                                0.45f to Color.Transparent,
+                                1.0f to Color.Black.copy(alpha = if (theme.isLightSurface) 0.14f else 0.44f),
+                                center = center,
+                                radius = size.maxDimension * 0.72f
+                            )
+                        )
+                    }
+                    if (styleConfig.showParticles) {
+                        val energy = 0.45f + 0.25f * sin(previewTimeSec * 2.2f)
+                        val particles = com.example.domain.AudiogramParticleMath.computeParticles(
+                            count = 18,
+                            timeSec = previewTimeSec,
+                            audioEnergy = energy
+                        )
+                        val minD = size.minDimension
+                        particles.forEachIndexed { idx, p ->
+                            val pColor = if (idx % 3 == 0) accentColor else Color(theme.titleArgb)
+                            drawCircle(
+                                color = pColor.copy(alpha = (p.alpha * 0.9f).coerceIn(0.08f, 0.65f)),
+                                radius = p.radiusFraction * minD,
+                                center = Offset(p.xFraction * size.width, p.yFraction * size.height)
+                            )
+                        }
+                    }
+                    if (styleConfig.showRadialGlow) {
+                        val glowPulse = 0.92f + 0.14f * sin(previewTimeSec * 2.2f)
+                        val glowR = size.minDimension * 0.40f * glowPulse
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(
+                                    accentColor.copy(alpha = if (theme == AudiogramTheme.NEON_PULSE) 0.34f else if (theme.isLightSurface) 0.12f else 0.24f),
+                                    Color.Transparent
+                                ),
+                                center = Offset(size.width * 0.5f, size.height * 0.34f),
+                                radius = glowR
+                            ),
+                            radius = glowR,
+                            center = Offset(size.width * 0.5f, size.height * 0.34f)
+                        )
+                    }
                 }
             }
             Box(

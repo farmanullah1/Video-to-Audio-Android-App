@@ -105,6 +105,9 @@ fun AudiogramExportSheet(
     var bgImagePath by remember { mutableStateOf<String?>(null) }
     var bgBlurRadius by remember { mutableFloatStateOf(AudiogramStyleConfig.DEFAULT_BLUR_RADIUS) }
     var bgDimAlpha by remember { mutableFloatStateOf(AudiogramStyleConfig.DEFAULT_DIM_ALPHA) }
+    var showParticles by remember { mutableStateOf(true) }
+    var showRadialGlow by remember { mutableStateOf(true) }
+    var showVignette by remember { mutableStateOf(true) }
 
     val styleConfig = remember(
         selectedTheme,
@@ -118,7 +121,10 @@ fun AudiogramExportSheet(
         selectedBgMode,
         bgImagePath,
         bgBlurRadius,
-        bgDimAlpha
+        bgDimAlpha,
+        showParticles,
+        showRadialGlow,
+        showVignette
     ) {
         AudiogramStyleConfig(
             theme = selectedTheme,
@@ -132,7 +138,10 @@ fun AudiogramExportSheet(
             backgroundMode = selectedBgMode,
             backgroundImagePath = bgImagePath,
             backgroundBlurRadius = bgBlurRadius,
-            backgroundDimAlpha = bgDimAlpha
+            backgroundDimAlpha = bgDimAlpha,
+            showParticles = showParticles,
+            showRadialGlow = showRadialGlow,
+            showVignette = showVignette
         )
     }
 
@@ -215,10 +224,61 @@ fun AudiogramExportSheet(
                                 selectedBgMode = tpl.styleConfig.backgroundMode
                                 bgBlurRadius = tpl.styleConfig.clampedBlurRadius
                                 bgDimAlpha = tpl.styleConfig.clampedDimAlpha
+                                showParticles = tpl.styleConfig.showParticles
+                                showRadialGlow = tpl.styleConfig.showRadialGlow
+                                showVignette = tpl.styleConfig.showVignette
                             }
                         },
                         onDelete = onDeleteBrandTemplate
                     )
+
+                    Hairline()
+
+                    // One-tap peak highlight clip preview (30s / 60s)
+                    var peakClipWindowMs by remember(record.id) { mutableStateOf(30_000L) }
+                    val peakWindow = remember(record.waveformList, record.durationMs, peakClipWindowMs) {
+                        com.example.dsp.AudioInsightsMath.findPeakWindowFromWaveform(
+                            waveform = record.waveformList,
+                            durationMs = record.durationMs,
+                            windowMs = peakClipWindowMs
+                        )
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(text = "SUGGESTED HIGHLIGHT CLIP", style = StudioType.sectionLabel, color = c.labelSecondary)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            listOf(30_000L to "Peak 30s", 60_000L to "Peak 60s").forEach { (winMs, label) ->
+                                val active = peakClipWindowMs == winMs
+                                Box(
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .clip(Studio.pill)
+                                        .background(if (active) c.accentSoft else c.surfaceElevated)
+                                        .border(0.75.dp, if (active) c.accent else c.separator, Studio.pill)
+                                        .clickable { peakClipWindowMs = winMs }
+                                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                                        .testTag("audiogram_peak_${winMs / 1000}s_btn"),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = label,
+                                        style = StudioType.caption,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (active) c.accent else c.label
+                                    )
+                                }
+                            }
+                            Text(
+                                text = "${com.example.data.AudioRepository.formatDuration(peakWindow.startMs)} – ${com.example.data.AudioRepository.formatDuration(peakWindow.endMs)}",
+                                style = StudioType.mono,
+                                color = c.labelSecondary,
+                                modifier = Modifier.testTag("audiogram_peak_range_text")
+                            )
+                        }
+                    }
 
                     Hairline()
 
@@ -248,7 +308,7 @@ fun AudiogramExportSheet(
                                     text = aspect.label,
                                     style = StudioType.caption,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = if (active) Color.White else c.label,
+                                    color = if (active) Studio.onAccent else c.label,
                                     maxLines = 2,
                                     textAlign = TextAlign.Center,
                                     overflow = TextOverflow.Ellipsis
@@ -292,7 +352,7 @@ fun AudiogramExportSheet(
                                     text = theme.label,
                                     style = StudioType.caption,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = if (active) Color.White else c.label
+                                    color = if (active) Studio.onAccent else c.label
                                 )
                             }
                         }
@@ -340,7 +400,46 @@ fun AudiogramExportSheet(
                                     text = wave.label,
                                     style = StudioType.caption,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = if (active) Color.White else c.label,
+                                    color = if (active) Studio.onAccent else c.label,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+
+                    Hairline()
+
+                    Text(text = "ATMOSPHERIC EFFECTS", style = StudioType.sectionLabel, color = c.labelSecondary)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf(
+                            Triple("Particles", showParticles) { showParticles = !showParticles },
+                            Triple("Glow", showRadialGlow) { showRadialGlow = !showRadialGlow },
+                            Triple("Vignette", showVignette) { showVignette = !showVignette }
+                        ).forEach { (label, active, toggle) ->
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .clip(Studio.pill)
+                                    .background(if (active) c.accent else c.surfaceElevated)
+                                    .border(0.75.dp, if (active) c.accent else c.separator, Studio.pill)
+                                    .clickable(enabled = !isRendering) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        toggle()
+                                    }
+                                    .padding(horizontal = 8.dp)
+                                    .testTag("audiogram_fx_${label.lowercase()}"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = StudioType.caption,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (active) Studio.onAccent else c.label,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )

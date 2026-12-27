@@ -10,50 +10,51 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Archive
+import androidx.compose.material.icons.automirrored.filled.CompareArrows
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.AutoFixHigh
-import androidx.compose.material.icons.filled.Movie
-import androidx.compose.material.icons.filled.MusicNote
-import androidx.compose.material.icons.filled.RingVolume
-import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.BookmarkAdd
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.Transform
-import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.Icon
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.AudioEntity
 import com.example.domain.OutputFormat
 import com.example.dsp.AudioEqualizerHelper
+import com.example.dsp.ChapterMarker
+import com.example.dsp.ClarityDynamicsState
+import com.example.dsp.DeadAirRemover
+import com.example.dsp.HumNotchPreset
 import com.example.engine.CapabilityProber
+import com.example.text.ShowNotesBuilder
 import com.example.ui.components.GroupedCard
 import com.example.ui.components.Hairline
-import com.example.ui.components.PrimaryButton
 import com.example.ui.components.SecondaryButton
+import com.example.ui.components.StudioFilterChip
 import com.example.ui.components.StudioSwitch
 import com.example.ui.theme.Studio
 import com.example.ui.theme.StudioType
-import com.example.ui.theme.glass
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -69,10 +70,23 @@ internal fun DetailMasteringExportCard(
     onMasteringVocalRemoverChange: (Boolean) -> Unit,
     onTranscodeFormat: (OutputFormat) -> Unit,
     onBakePlaybackEffects: () -> Unit,
-    onMasterCleanPodcast: () -> Unit
+    onMasterCleanPodcast: () -> Unit,
+    masteringBypassActive: Boolean = false,
+    onToggleMasteringBypass: () -> Unit = {},
+    clarityDynamics: ClarityDynamicsState = ClarityDynamicsState(),
+    hasGainEnvelope: Boolean = false,
+    chapters: List<ChapterMarker> = emptyList(),
+    onEmbedChaptersInMp3: (List<ChapterMarker>) -> Unit = {},
+    vocalRemoverStrength: Float = 0.92f,
+    onVocalRemoverStrengthChange: (Float) -> Unit = {},
+    humNotchPreset: HumNotchPreset = HumNotchPreset.OFF,
+    onHumNotchPresetChange: (HumNotchPreset) -> Unit = {},
+    onRemoveDeadAir: () -> Unit = {},
+    onShowMessage: (String) -> Unit = {}
 ) {
     val c = Studio.colors
     val haptic = LocalHapticFeedback.current
+    val clipboard = LocalClipboardManager.current
     GroupedCard {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(
@@ -206,6 +220,112 @@ internal fun DetailMasteringExportCard(
                 )
             }
 
+            if (supportsStereoVocalRemover && masteringVocalRemover) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Vocal Isolation Strength",
+                            style = StudioType.caption,
+                            color = c.labelSecondary
+                        )
+                        Text(
+                            text = "${(vocalRemoverStrength * 100f).toInt()}%",
+                            style = StudioType.mono,
+                            color = c.accent
+                        )
+                    }
+                    Slider(
+                        value = vocalRemoverStrength.coerceIn(0.2f, 1.0f),
+                        onValueChange = onVocalRemoverStrengthChange,
+                        valueRange = 0.2f..1.0f,
+                        colors = SliderDefaults.colors(
+                            thumbColor = c.accent,
+                            activeTrackColor = c.accent,
+                            inactiveTrackColor = c.separator
+                        ),
+                        modifier = Modifier.testTag("detail_vocal_strength_slider")
+                    )
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = "HUM & RUMBLE NOTCH",
+                    style = StudioType.caption,
+                    fontWeight = FontWeight.SemiBold,
+                    color = c.labelSecondary
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    HumNotchPreset.entries.forEach { preset ->
+                        StudioFilterChip(
+                            label = preset.label,
+                            selected = preset == humNotchPreset,
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onHumNotchPresetChange(preset)
+                            },
+                            modifier = Modifier.testTag("detail_hum_notch_${preset.name.lowercase()}")
+                        )
+                    }
+                }
+                if (humNotchPreset != HumNotchPreset.OFF) {
+                    Text(
+                        text = humNotchPreset.summary,
+                        style = StudioType.caption,
+                        color = c.labelSecondary
+                    )
+                }
+            }
+
+            // Compact 1-tap A/B Mastering Compare toggle
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(if (masteringBypassActive) c.warning.copy(alpha = 0.14f) else c.accentSoft)
+                    .border(
+                        0.75.dp,
+                        if (masteringBypassActive) c.warning.copy(alpha = 0.45f) else c.accent.copy(alpha = 0.35f),
+                        RoundedCornerShape(12.dp)
+                    )
+                    .clickable {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onToggleMasteringBypass()
+                    }
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                    .testTag("detail_ab_compare_btn"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.CompareArrows,
+                    contentDescription = "Toggle A/B mastering comparison",
+                    tint = if (masteringBypassActive) c.warning else c.accent,
+                    modifier = Modifier.size(18.dp)
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (masteringBypassActive) "A/B Compare: Original (Bypassed)" else "A/B Compare: Mastered (Active FX)",
+                        style = StudioType.footnote,
+                        fontWeight = FontWeight.SemiBold,
+                        color = c.label
+                    )
+                    Text(
+                        text = if (masteringBypassActive) "Tap to hear EQ & Compressor applied" else "Tap to audition raw unmastered audio",
+                        style = StudioType.caption,
+                        color = c.labelSecondary
+                    )
+                }
+            }
+
             SecondaryButton(
                 text = if (isBusy) "Rendering FX Copy..." else "Render with Mastering & FX",
                 icon = Icons.Default.AutoFixHigh,
@@ -218,11 +338,19 @@ internal fun DetailMasteringExportCard(
             )
             Text(
                 text = if (hasActiveFx) {
-                    "Active FX ready to bake: Speed ${playbackSpeed}x • Pitch ${playbackPitch}x" +
-                        (if (masteringCompress) " • Compressor" else "") +
-                        (if (supportsStereoVocalRemover && masteringVocalRemover) " • Vocal Remover" else "")
+                    buildList {
+                        add("Speed ${playbackSpeed}x")
+                        add("Pitch ${playbackPitch}x")
+                        if (masteringCompress) add("Compressor")
+                        if (supportsStereoVocalRemover && masteringVocalRemover) add("Vocal Remover ${(vocalRemoverStrength * 100f).toInt()}%")
+                        if (humNotchPreset != HumNotchPreset.OFF) add(humNotchPreset.label)
+                        if (clarityDynamics.noiseGate.enabled) add("Noise Gate")
+                        if (clarityDynamics.deEsser.enabled) add("De-Esser")
+                        if (clarityDynamics.vocalClarity.enabled) add("Vocal Clarity")
+                        if (hasGainEnvelope) add("Gain Envelope")
+                    }.joinToString(prefix = "Active FX ready to bake: ", separator = " • ")
                 } else {
-                    "Adjust Speed, Pitch, Equalizer, or toggle Mastering DSP above to render an FX copy."
+                    "Adjust Speed, Pitch, Equalizer, Hum Notch, Clarity DSP, or Gain Envelope to render an FX copy."
                 },
                 style = StudioType.caption,
                 color = c.labelSecondary
@@ -245,169 +373,65 @@ internal fun DetailMasteringExportCard(
                 style = StudioType.caption,
                 color = c.labelSecondary
             )
-        }
-    }
-}
 
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-internal fun DetailAiSummaryTagsCard(record: AudioEntity) {
-    val c = Studio.colors
-    GroupedCard {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Default.AutoAwesome,
-                    contentDescription = null,
-                    tint = c.accent,
-                    modifier = Modifier.size(16.dp)
-                )
-                Text(text = "AI SUMMARY & TAGS", style = StudioType.sectionLabel, color = c.labelSecondary)
+            val deadAirEst = remember(record.waveformList, record.durationMs) {
+                DeadAirRemover.estimateSavingsFromWaveform(record.waveformList, record.durationMs)
             }
-            if (record.aiSummary.isNotBlank()) {
-                Text(text = record.aiSummary, style = StudioType.footnote, color = c.label)
-            }
-            if (record.smartTagList.isNotEmpty()) {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    record.smartTagList.forEach { tag ->
-                        Box(
-                            modifier = Modifier
-                                .clip(Studio.pill)
-                                .background(c.accentSoft)
-                                .padding(horizontal = 10.dp, vertical = 4.dp)
-                        ) {
-                            Text(
-                                text = "#$tag",
-                                style = StudioType.caption,
-                                color = c.accent,
-                                fontWeight = FontWeight.Medium
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-internal fun DetailExportShareCard(
-    record: AudioEntity,
-    onExportAudiogram: () -> Unit,
-    onSetRingtone: () -> Unit,
-    onShareZipBundle: () -> Unit,
-    onStartWifiShare: () -> Unit,
-    onExportToMusic: () -> Unit,
-    onShare: () -> Unit
-) {
-    val c = Studio.colors
-    GroupedCard {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Text(text = "EXPORT & SHARING", style = StudioType.sectionLabel, color = c.labelSecondary)
-
-            ExportActionTile(
-                icon = Icons.Default.Movie,
-                title = "Export Audiogram Video (MP4)",
-                subtitle = "Hardware H.264 video with artwork & live waveform",
-                onClick = onExportAudiogram,
-                modifier = Modifier.testTag("export_audiogram_button")
-            )
-            ExportActionTile(
-                icon = Icons.Default.RingVolume,
-                title = "Set as Ringtone / Alert",
-                subtitle = "Register with Android RingtoneManager",
-                onClick = onSetRingtone
-            )
-            ExportActionTile(
-                icon = Icons.Default.Archive,
-                title = "Export ZIP Bundle",
-                subtitle = "Includes audio + lyrics + SRT transcript",
-                onClick = onShareZipBundle
-            )
-            ExportActionTile(
-                icon = Icons.Default.Wifi,
-                title = "Wi-Fi Direct Transfer",
-                subtitle = "Download from browser on local network",
-                onClick = onStartWifiShare
-            )
-            ExportActionTile(
-                icon = Icons.Default.MusicNote,
-                title = "Save to Music Folder",
-                subtitle = "Music/VideoToAudio/${record.artist.ifBlank { "General" }}/",
-                onClick = onExportToMusic
-            )
-
-            Spacer(modifier = Modifier.height(4.dp))
-
-            PrimaryButton(
-                text = "Share Audio File",
-                icon = Icons.Default.Share,
-                onClick = onShare
-            )
-        }
-    }
-}
-
-@Composable
-private fun ExportActionTile(
-    icon: ImageVector,
-    title: String,
-    subtitle: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val c = Studio.colors
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .heightIn(min = 56.dp)
-            .glass(RoundedCornerShape(16.dp))
-            .clickable { onClick() }
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Box(
-            modifier = Modifier
-                .size(36.dp)
-                .clip(CircleShape)
-                .background(c.accentSoft),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(imageVector = icon, contentDescription = null, tint = c.accent, modifier = Modifier.size(18.dp))
-        }
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = title,
-                style = StudioType.subhead,
-                fontWeight = FontWeight.SemiBold,
-                color = c.label,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
+            SecondaryButton(
+                text = if (deadAirEst.pauseCount > 0) {
+                    val estSec = String.format(java.util.Locale.US, "%.1f", deadAirEst.estimatedRemovedMs / 1000f)
+                    "Remove Dead Air (~${estSec}s)"
+                } else {
+                    "Remove Dead Air Pauses"
+                },
+                icon = Icons.Default.ContentCut,
+                enabled = !isBusy,
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onRemoveDeadAir()
+                },
+                modifier = Modifier.testTag("detail_remove_dead_air_btn")
             )
             Text(
-                text = subtitle,
+                text = if (deadAirEst.pauseCount > 0) {
+                    "Detects ~${deadAirEst.pauseCount} long silence gap(s). Compacts pauses to 220 ms naturally."
+                } else {
+                    "Scans waveform and compacts pauses longer than 700 ms into a clean WAV copy."
+                },
                 style = StudioType.caption,
-                color = c.labelSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                color = c.labelSecondary
             )
+
+            Hairline()
+
+            Text(text = "CREATOR PUBLISHING", style = StudioType.sectionLabel, color = c.labelSecondary)
+
+            SecondaryButton(
+                text = "Copy YouTube Chapters",
+                icon = Icons.Default.ContentCopy,
+                enabled = !isBusy,
+                onClick = {
+                    val text = ShowNotesBuilder.buildYouTubeTimestampChapters(chapters)
+                    clipboard.setText(AnnotatedString(text))
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onShowMessage("Copied YouTube timestamp chapters")
+                },
+                modifier = Modifier.testTag("copy_youtube_chapters_btn")
+            )
+
+            val fmtUpper = record.format.uppercase()
+            if (fmtUpper == "MP3" || fmtUpper == "M4A" || fmtUpper == "MP4") {
+                SecondaryButton(
+                    text = if (chapters.isEmpty()) "Add Chapters to Embed ($fmtUpper)" else "Embed ${chapters.size} Chapters in $fmtUpper",
+                    icon = Icons.Default.BookmarkAdd,
+                    enabled = !isBusy && chapters.isNotEmpty(),
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onEmbedChaptersInMp3(chapters)
+                    },
+                    modifier = Modifier.testTag("embed_chapters_btn")
+                )
+            }
         }
     }
 }

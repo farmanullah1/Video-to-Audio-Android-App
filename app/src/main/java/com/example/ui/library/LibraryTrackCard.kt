@@ -98,7 +98,8 @@ internal fun LibraryTrackCard(
     onAddToQueue: () -> Unit,
     onShare: () -> Unit,
     onExportToMusic: () -> Unit,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    versionTag: String = ""
 ) {
     val c = Studio.colors
     val custom = LocalStudioCustomization.current
@@ -143,12 +144,13 @@ internal fun LibraryTrackCard(
                         )
                     )
                 } else {
-                    val artSize = if (compact) 40.dp else 48.dp
-                    val artCorner = if (compact) 10.dp else 14.dp
+                    val artSize = if (compact) 42.dp else 48.dp
+                    val artCorner = if (compact) 11.dp else 14.dp
+                    val artShape = remember(artCorner) { RoundedCornerShape(artCorner) }
                     Box(
                         modifier = Modifier
                             .size(48.dp)
-                            .clip(RoundedCornerShape(artCorner))
+                            .clip(artShape)
                             .clickable(onClick = onTogglePlay)
                             .testTag("library_play_${record.id}"),
                         contentAlignment = Alignment.Center
@@ -163,15 +165,15 @@ internal fun LibraryTrackCard(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .background(
-                                    if (isThisPlaying) c.accent.copy(alpha = 0.72f)
-                                    else Color.Black.copy(alpha = 0.36f)
+                                    if (isThisPlaying) c.accent.copy(alpha = 0.68f)
+                                    else Color.Black.copy(alpha = 0.24f)
                                 ),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = if (isThisPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
                                 contentDescription = if (isThisPlaying) "Pause" else "Play",
-                                tint = Color.White,
+                                tint = if (isThisPlaying) Studio.onAccent else Color.White,
                                 modifier = Modifier.size(22.dp)
                             )
                         }
@@ -215,19 +217,44 @@ internal fun LibraryTrackCard(
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             if (showFormat) {
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .background(c.accentSoft)
-                                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                                val badgeShape = remember { RoundedCornerShape(6.dp) }
+                                val rateLabel = when {
+                                    record.sampleRateHz <= 0 -> null
+                                    record.sampleRateHz % 1000 == 0 -> "${record.sampleRateHz / 1000} kHz"
+                                    else -> String.format(java.util.Locale.US, "%.1f kHz", record.sampleRateHz / 1000f)
+                                }
+                                val channelLabel = when {
+                                    record.channels >= 2 -> "Stereo"
+                                    record.channels == 1 -> "Mono"
+                                    else -> null
+                                }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                                 ) {
-                                    Text(
-                                        text = record.format.uppercase(),
-                                        style = StudioType.mono,
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        color = c.accent
-                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(badgeShape)
+                                            .background(c.accentSoft)
+                                            .border(0.6.dp, c.accent.copy(alpha = 0.26f), badgeShape)
+                                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                                    ) {
+                                        Text(
+                                            text = record.format.uppercase(),
+                                            style = StudioType.mono,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = c.accent
+                                        )
+                                    }
+                                    if (!compact && (rateLabel != null || channelLabel != null)) {
+                                        Text(
+                                            text = listOfNotNull(rateLabel, channelLabel).joinToString(" · "),
+                                            style = StudioType.mono,
+                                            fontSize = 10.sp,
+                                            color = c.labelTertiary
+                                        )
+                                    }
                                 }
                             }
                             if (showDuration) {
@@ -272,7 +299,8 @@ internal fun LibraryTrackCard(
                     val hasSrt = showTextDots && record.transcriptText.isNotBlank()
                     val hasLrc = showTextDots && record.lyricsText.isNotBlank()
                     val hasAiSummary = showTags && (record.aiSummary.isNotBlank() || record.smartTagList.isNotEmpty())
-                    if (isAiBusy || isAiQueued || hasSrt || hasLrc || hasAiSummary) {
+                    val hasVersion = versionTag.isNotBlank()
+                    if (isAiBusy || isAiQueued || hasSrt || hasLrc || hasAiSummary || hasVersion) {
                         FlowRow(
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -369,6 +397,24 @@ internal fun LibraryTrackCard(
                                         style = StudioType.mono,
                                         fontSize = 10.sp,
                                         fontWeight = FontWeight.Medium,
+                                        color = c.accent
+                                    )
+                                }
+                            }
+                            if (hasVersion) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(c.accentSoft)
+                                        .border(0.75.dp, c.accent.copy(alpha = 0.35f), RoundedCornerShape(6.dp))
+                                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                                        .testTag("track_version_badge_${record.id}")
+                                ) {
+                                    Text(
+                                        text = versionTag.trim(),
+                                        style = StudioType.mono,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.SemiBold,
                                         color = c.accent
                                     )
                                 }
@@ -494,13 +540,27 @@ internal fun LibraryEmptyState(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(164.dp)
+                            .height(176.dp)
                             .clip(RoundedCornerShape(16.dp))
                             .border(0.75.dp, c.glassStroke, RoundedCornerShape(16.dp))
                     ) {
-                        Image(
-                            painter = painterResource(id = R.drawable.img_empty_library_vinyl),
-                            contentDescription = "Empty audio library vinyl illustration",
+                        val context = androidx.compose.ui.platform.LocalContext.current
+                        val previewPainter = if (androidx.compose.ui.platform.LocalInspectionMode.current) {
+                            painterResource(id = R.drawable.img_empty_library_vinyl)
+                        } else {
+                            null
+                        }
+                        val req = remember(context) {
+                            coil.request.ImageRequest.Builder(context)
+                                .data(R.drawable.img_empty_library_vinyl)
+                                .crossfade(180)
+                                .build()
+                        }
+                        coil.compose.AsyncImage(
+                            model = req,
+                            contentDescription = "Minimal smoked-glass vinyl record artwork",
+                            placeholder = previewPainter,
+                            error = previewPainter,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize()
                         )
@@ -511,7 +571,7 @@ internal fun LibraryEmptyState(
                                     Brush.verticalGradient(
                                         colors = listOf(
                                             Color.Transparent,
-                                            c.background.copy(alpha = if (c.isDark) 0.40f else 0.10f)
+                                            c.background.copy(alpha = if (c.isDark) 0.36f else 0.08f)
                                         )
                                     )
                                 )

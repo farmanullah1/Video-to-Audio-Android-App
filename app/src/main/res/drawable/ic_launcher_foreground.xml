@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/ic_aura_logo_1793981655731"
+        android:drawable="@drawable/ic_bright_gold_emblem_1798367971996"
         android:gravity="center" />
 </layer-list>

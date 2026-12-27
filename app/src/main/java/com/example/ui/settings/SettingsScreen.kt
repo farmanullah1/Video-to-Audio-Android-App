@@ -7,6 +7,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CloudSync
+import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -31,6 +36,7 @@ import com.example.domain.Preset
 import com.example.domain.StorageStats
 import com.example.domain.StudioCustomizationConfig
 import com.example.naming.NamingEngine
+import com.example.ui.components.StudioCollapsibleCard
 import com.example.ui.components.StudioScreenHeader
 import com.example.ui.theme.AppearanceMode
 import com.example.ui.theme.Studio
@@ -40,7 +46,7 @@ import com.example.ui.theme.StudioType
 @Composable
 fun SettingsScreen(
     appearanceMode: AppearanceMode,
-    accentPalette: StudioAccentPalette = StudioAccentPalette.AZURE,
+    accentPalette: StudioAccentPalette = StudioAccentPalette.AMBER,
     dynamicArtworkTint: Boolean = true,
     lastCloudSyncMs: Long = 0L,
     backupProgress: Float? = null,
@@ -141,23 +147,6 @@ fun SettingsScreen(
         }
 
         item {
-            SettingsVisualCustomCard(
-                config = customizationConfig,
-                reduceTransparency = reduceTransparency,
-                onUpdateCustomization = onUpdateCustomization,
-                onSetCustomAccentHex = onSetCustomAccentHex
-            )
-        }
-
-        item {
-            SettingsLayoutAndPlayerCard(
-                config = customizationConfig,
-                onUpdateCustomization = onUpdateCustomization,
-                onSaveExportFolders = onSaveExportFolders
-            )
-        }
-
-        item {
             SettingsDefaultsCard(
                 defaultPreset = defaultPreset,
                 defaultFormat = defaultFormat,
@@ -168,69 +157,107 @@ fun SettingsScreen(
         }
 
         item {
-            SettingsNamingCard(
-                templateField = templateField,
-                defaultFormat = defaultFormat,
-                namingPreview = namingPreview,
-                haptic = haptic,
-                onTemplateFieldChange = { templateField = it },
-                onNamingTemplateChange = onNamingTemplateChange
-            )
-        }
-
-        item {
-            SettingsWorkflowCard(
-                captureWorkflowMode = captureWorkflowMode,
-                shareWorkflowMode = shareWorkflowMode,
-                haptic = haptic,
-                onCaptureWorkflowChange = onCaptureWorkflowChange,
-                onShareWorkflowChange = onShareWorkflowChange
-            )
-        }
-
-        item {
-            SettingsStorageCard(
-                storageStats = storageStats,
-                onClearTempCache = onClearTempCache
-            )
-        }
-
-        item {
-            SettingsBackupCard(
-                backupProgress = backupProgress,
-                onExportFullBackup = onExportFullBackup,
-                onRestoreFullBackup = onRestoreFullBackup
-            )
-        }
-
-        if (audioRepository != null && settingsRepository != null) {
-            item {
-                CloudSyncCard(
-                    audioRepository = audioRepository,
-                    settingsRepository = settingsRepository,
-                    accentPalette = accentPalette,
-                    dynamicArtworkTint = dynamicArtworkTint,
-                    defaultFormat = defaultFormat,
-                    defaultPreset = defaultPreset,
-                    lastCloudSyncMs = lastCloudSyncMs,
-                    onToastMessage = onToastMessage
+            StudioCollapsibleCard(
+                title = "Visuals, Glass & Layout",
+                subtitle = "Typography, blur, glow, badges & player art",
+                icon = Icons.Default.Palette,
+                testTag = "settings_expand_visuals_btn"
+            ) {
+                SettingsVisualCustomCard(
+                    config = customizationConfig,
+                    reduceTransparency = reduceTransparency,
+                    onUpdateCustomization = onUpdateCustomization,
+                    onSetCustomAccentHex = onSetCustomAccentHex
+                )
+                SettingsGraphicsEffectsCard(
+                    config = customizationConfig,
+                    onUpdateCustomization = onUpdateCustomization
+                )
+                SettingsLayoutAndPlayerCard(
+                    config = customizationConfig,
+                    onUpdateCustomization = onUpdateCustomization,
+                    onSaveExportFolders = onSaveExportFolders
                 )
             }
         }
 
         item {
-            DiagnosticsCard(
-                openErrorCount = openErrorCount,
-                totalErrorCount = totalErrorCount,
-                nonFatalCaptureEnabled = diagnosticsNonFatalEnabled,
-                onNonFatalCaptureChange = onDiagnosticsNonFatalChange,
-                onOpenErrorLog = onOpenErrorLog
-            )
+            StudioCollapsibleCard(
+                title = "Naming & Workflows",
+                subtitle = "Filename template, capture & share behavior",
+                icon = Icons.Default.Tune,
+                testTag = "settings_expand_workflows_btn"
+            ) {
+                SettingsNamingCard(
+                    templateField = templateField,
+                    defaultFormat = defaultFormat,
+                    namingPreview = namingPreview,
+                    haptic = haptic,
+                    onTemplateFieldChange = { templateField = it },
+                    onNamingTemplateChange = onNamingTemplateChange
+                )
+                SettingsWorkflowCard(
+                    captureWorkflowMode = captureWorkflowMode,
+                    shareWorkflowMode = shareWorkflowMode,
+                    haptic = haptic,
+                    onCaptureWorkflowChange = onCaptureWorkflowChange,
+                    onShareWorkflowChange = onShareWorkflowChange
+                )
+            }
         }
 
-        item { SettingsCodecsCard() }
+        item {
+            StudioCollapsibleCard(
+                title = "Storage, Backup & Sync",
+                subtitle = "Space breakdown, cache, ZIP backup & cloud",
+                icon = Icons.Default.CloudSync,
+                testTag = "settings_expand_storage_btn"
+            ) {
+                SettingsStorageDashboardCard(
+                    onToastMessage = onToastMessage
+                )
+                SettingsStorageCard(
+                    storageStats = storageStats,
+                    onClearTempCache = onClearTempCache
+                )
+                SettingsBackupCard(
+                    backupProgress = backupProgress,
+                    onExportFullBackup = onExportFullBackup,
+                    onRestoreFullBackup = onRestoreFullBackup
+                )
+                if (audioRepository != null && settingsRepository != null) {
+                    CloudSyncCard(
+                        audioRepository = audioRepository,
+                        settingsRepository = settingsRepository,
+                        accentPalette = accentPalette,
+                        dynamicArtworkTint = dynamicArtworkTint,
+                        defaultFormat = defaultFormat,
+                        defaultPreset = defaultPreset,
+                        lastCloudSyncMs = lastCloudSyncMs,
+                        onToastMessage = onToastMessage
+                    )
+                }
+            }
+        }
 
-        item { SettingsPrivacyCard() }
+        item {
+            StudioCollapsibleCard(
+                title = "Diagnostics, Codecs & Privacy",
+                subtitle = if (openErrorCount > 0) "$openErrorCount open issue${if (openErrorCount == 1) "" else "s"} · codecs & offline info" else "Error logs, encoders & privacy",
+                icon = Icons.Default.Shield,
+                testTag = "settings_expand_system_btn"
+            ) {
+                DiagnosticsCard(
+                    openErrorCount = openErrorCount,
+                    totalErrorCount = totalErrorCount,
+                    nonFatalCaptureEnabled = diagnosticsNonFatalEnabled,
+                    onNonFatalCaptureChange = onDiagnosticsNonFatalChange,
+                    onOpenErrorLog = onOpenErrorLog
+                )
+                SettingsCodecsCard()
+                SettingsPrivacyCard()
+            }
+        }
 
         item {
             Column(

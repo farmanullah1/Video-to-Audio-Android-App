@@ -13,6 +13,7 @@ import com.example.data.AudioRepository
 import com.example.data.CoverHistoryEntry
 import com.example.diagnostics.ErrorLogManager
 import com.example.diagnostics.ErrorSeverity
+import com.example.domain.BatchCleanupPreviewItem
 import com.example.export.AudioTagger
 import com.example.export.LocalWifiServer
 import com.example.export.RingtoneAssigner
@@ -122,9 +123,13 @@ internal class ExportShareAndCoverDelegate(
         }
     }
 
-    fun getZipBundleIntent(record: AudioEntity, onReady: (Intent) -> Unit) {
+    fun getZipBundleIntent(
+        record: AudioEntity,
+        chapters: List<com.example.dsp.ChapterMarker> = emptyList(),
+        onReady: (Intent) -> Unit
+    ) {
         scope.launch {
-            val result = ZipPackager.createBundle(application, record)
+            val result = ZipPackager.createBundle(application, record, chapters)
             result.onSuccess { uri ->
                 val intent = Intent(Intent.ACTION_SEND).apply {
                     type = "application/zip"
@@ -284,6 +289,64 @@ internal class ExportShareAndCoverDelegate(
                 }
             }
             emitToast("Updated ${targets.size} track${if (targets.size == 1) "" else "s"}.", false)
+        }
+    }
+
+    fun batchApplyMetadataCleanup(items: List<BatchCleanupPreviewItem>) {
+        val changed = items.filter { it.hasChanged }
+        if (changed.isEmpty()) return
+        scope.launch {
+            var updatedCount = 0
+            val byId = changed.associateBy { it.recordId }
+            val targets = libraryRecords.value.filter { it.id in byId.keys }
+            val updatedMap = mutableMapOf<Long, AudioEntity>()
+            withContext(Dispatchers.IO) {
+                targets.forEach { record ->
+                    val item = byId[record.id] ?: return@forEach
+                    val cleanTitle = item.newTitle.trim().ifEmpty { record.title }
+                    val cleanArtist = item.newArtist.trim().ifEmpty { record.artist }
+                    val cleanAlbum = item.newAlbum.trim()
+                    val cleanGenre = item.newGenre.trim().ifEmpty { record.genre }
+                    val cleanCollection = item.newCollection.trim()
+                    val coverBytes = readCoverBytes(record.albumArtUri)
+                    val file = File(record.filePath)
+                    if (file.exists()) {
+                        AudioTagger.writeTags(
+                            file = file,
+                            formatExt = record.format,
+                            title = cleanTitle,
+                            artist = cleanArtist,
+                            album = cleanAlbum,
+                            genre = cleanGenre,
+                            year = record.year,
+                            coverBytes = coverBytes
+                        )
+                    }
+                    val updated = record.copy(
+                        title = cleanTitle,
+                        artist = cleanArtist,
+                        album = cleanAlbum,
+                        genre = cleanGenre,
+                        collectionName = cleanCollection,
+                        fileSizeBytes = if (file.exists()) file.length() else record.fileSizeBytes
+                    )
+                    audioRepository.updateRecord(updated)
+                    updatedMap[record.id] = updated
+                    updatedCount++
+                }
+            }
+            if (updatedMap.isNotEmpty()) {
+                uiState.update { state ->
+                    state.copy(
+                        selectedDetailRecord = state.selectedDetailRecord?.let { updatedMap[it.id] ?: it },
+                        currentlyPlayingRecord = state.currentlyPlayingRecord?.let { updatedMap[it.id] ?: it }
+                    )
+                }
+                if (uiState.value.currentlyPlayingRecord?.id in updatedMap.keys) {
+                    syncPlaybackNotification()
+                }
+            }
+            emitToast("Cleaned tags on $updatedCount track${if (updatedCount == 1) "" else "s"}.", false)
         }
     }
 

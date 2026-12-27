@@ -68,6 +68,7 @@ import com.example.data.AudioEntity
 import com.example.data.ErrorLogEntity
 import com.example.diagnostics.ErrorExportFormat
 import com.example.diagnostics.ErrorLogExporter
+import com.example.domain.AudioEnergyMeter
 import com.example.dsp.SilenceDetector
 import com.example.ui.components.FloatingTabBar
 import com.example.ui.components.StudioNavigationRail
@@ -359,60 +360,17 @@ fun StudioApp(
                 .focusRequester(rootFocusRequester)
                 .focusable()
                 .onPreviewKeyEvent { event ->
-                    if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                    val isTextInputFocused = localView.findFocus()?.onCheckIsTextEditor() == true
-                    val hasPrimaryMod = event.isCtrlPressed || event.isMetaPressed
-                    if (hasPrimaryMod && event.key == Key.F) {
-                        viewModel.bumpLibrarySearchFocus()
-                        return@onPreviewKeyEvent true
-                    }
-                    if (isTextInputFocused || hasPrimaryMod) return@onPreviewKeyEvent false
-
-                    val activeTrack = uiState.currentlyPlayingRecord ?: uiState.selectedDetailRecord
-                    when (event.key) {
-                        Key.Spacebar -> {
-                            val target = activeTrack ?: libraryRecords.firstOrNull()
-                            if (target != null) {
-                                viewModel.togglePlayRecord(target)
-                                true
-                            } else false
-                        }
-                        Key.DirectionLeft -> {
-                            if (event.isShiftPressed) {
-                                viewModel.skipToPrevious()
-                                true
-                            } else if (uiState.currentlyPlayingRecord != null) {
-                                viewModel.skipPlayback(-uiState.customizationConfig.clampedSkipIntervalSec * 1000L)
-                                true
-                            } else false
-                        }
-                        Key.DirectionRight -> {
-                            if (event.isShiftPressed) {
-                                viewModel.skipToNext()
-                                true
-                            } else if (uiState.currentlyPlayingRecord != null) {
-                                viewModel.skipPlayback(uiState.customizationConfig.clampedSkipIntervalSec * 1000L)
-                                true
-                            } else false
-                        }
-                        Key.L -> {
-                            if (activeTrack != null) {
-                                viewModel.toggleAbLoop()
-                                true
-                            } else false
-                        }
-                        Key.M -> {
-                            val playing = uiState.currentlyPlayingRecord
-                            if (playing != null) {
-                                viewModel.togglePlayRecord(playing)
-                                true
-                            } else false
-                        }
-                        else -> false
-                    }
+                    handleStudioKeyboardShortcut(event, localView, uiState, libraryRecords, viewModel)
                 }
         ) {
-            StudioAmbientBackground(opaque = uiState.reduceTransparency)
+            val ambientEnergy = remember(uiState.spectrumBands, uiState.isPlaying) {
+                AudioEnergyMeter.computeEnergy(uiState.spectrumBands, uiState.isPlaying)
+            }
+            StudioAmbientBackground(
+                opaque = uiState.reduceTransparency,
+                isPlaying = uiState.isPlaying,
+                audioEnergy = ambientEnergy
+            )
 
             val isMediumOrExpanded = maxWidth >= 600.dp
             val isExpandedTwoPane = maxWidth >= 840.dp
@@ -640,11 +598,15 @@ fun StudioApp(
                                         onMoveQueueItem = { from, to -> viewModel.moveConvertQueueItem(from, to) },
                                         onOpenRecorder = { openRecorderWithPermissionCheck() },
                                         onOpenVoiceoverDuck = { viewModel.setVoiceoverDuckSheetVisible(true) },
+                                        onOpenMultiTrackMixer = { viewModel.setMultiTrackMixerSheetVisible(true) },
                                         onApplyCleanPodcastPreset = { viewModel.applyCleanPodcastPreset() },
                                         onStartConversion = { viewModel.setReviewSheetVisible(true) },
                                         onRetryFailed = { startConversionWithPermissionCheck(true) },
                                         onCancelConversion = { viewModel.cancelConversion() },
-                                        onDismissErrorBanner = { viewModel.dismissErrorBanner() }
+                                        onDismissErrorBanner = { viewModel.dismissErrorBanner() },
+                                        lastConvertedLoudness = uiState.lastConvertedLoudness,
+                                        lastConvertedTitle = uiState.lastConvertedTitle,
+                                        onDismissLastConvertedLoudness = { viewModel.dismissLastConvertedLoudness() }
                                     )
                                 }
 

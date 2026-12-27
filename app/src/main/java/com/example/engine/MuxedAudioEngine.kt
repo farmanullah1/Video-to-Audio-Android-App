@@ -233,8 +233,19 @@ class MuxedAudioEngine(
                     bassBoostStrength = spec.effects.bassBoostStrength,
                     vocalEnhancer = spec.effects.vocalEnhancer,
                     qFactors = spec.effects.eqQFactors,
-                    filterTypes = spec.effects.eqFilterTypes
+                    filterTypes = spec.effects.eqFilterTypes,
+                    humNotchPreset = spec.effects.humNotchPreset
                 )
+            } else null
+            val clarityCfg = spec.effects.clarityDynamics
+            var noiseGateProc: com.example.dsp.NoiseGateProcessor? = if (clarityCfg.noiseGate.enabled) {
+                com.example.dsp.NoiseGateProcessor(outSampleRate, clarityCfg.noiseGate)
+            } else null
+            var deEsserProc: com.example.dsp.DeEsserProcessor? = if (clarityCfg.deEsser.enabled) {
+                com.example.dsp.DeEsserProcessor(outSampleRate, clarityCfg.deEsser)
+            } else null
+            var vocalClarityProc: com.example.dsp.VocalClarityProcessor? = if (clarityCfg.vocalClarity.enabled) {
+                com.example.dsp.VocalClarityProcessor(outSampleRate, clarityCfg.vocalClarity)
             } else null
             var timeStretchState: PcmDspProcessor.TimeStretchState? = if (kotlin.math.abs(timeStretchRatio - 1.0f) >= 0.01f) {
                 PcmDspProcessor.TimeStretchState(outSampleRate, outChannels, timeStretchRatio)
@@ -314,6 +325,33 @@ class MuxedAudioEngine(
                         gain = effectiveGain,
                         fadeInMs = spec.effects.fadeInMs,
                         fadeOutMs = spec.effects.fadeOutMs
+                    )
+                }
+                if (noiseGateProc != null || deEsserProc != null || vocalClarityProc != null) {
+                    com.example.dsp.ClarityDynamicsPipeline.processPcmInPlace(
+                        pcmBytes = chunkBytes,
+                        channels = outChannels,
+                        gate = noiseGateProc,
+                        deEsser = deEsserProc,
+                        clarity = vocalClarityProc
+                    )
+                }
+                if (spec.effects.spatialReverb.isActive) {
+                    com.example.dsp.SpatialReverbDsp.processPcmInPlace(
+                        pcmBytes = chunkBytes,
+                        channels = outChannels,
+                        sampleRateHz = outSampleRate,
+                        state = spec.effects.spatialReverb
+                    )
+                }
+                if (spec.effects.gainEnvelope.hasActiveEnvelope) {
+                    com.example.dsp.GainEnvelopeMath.applyInPlace(
+                        pcmBytes = chunkBytes,
+                        channels = outChannels,
+                        startFrame = processedSamples / outChannels.coerceAtLeast(1),
+                        totalFrames = (totalExpectedSamples / outChannels.coerceAtLeast(1)).coerceAtLeast(1L),
+                        sampleRate = outSampleRate,
+                        config = spec.effects.gainEnvelope
                     )
                 }
                 processedSamples += (chunkBytes.size / 2)
@@ -430,8 +468,18 @@ class MuxedAudioEngine(
                                 bassBoostStrength = spec.effects.bassBoostStrength,
                                 vocalEnhancer = spec.effects.vocalEnhancer,
                                 qFactors = spec.effects.eqQFactors,
-                                filterTypes = spec.effects.eqFilterTypes
+                                filterTypes = spec.effects.eqFilterTypes,
+                                humNotchPreset = spec.effects.humNotchPreset
                             )
+                        }
+                        if (clarityCfg.noiseGate.enabled) {
+                            noiseGateProc = com.example.dsp.NoiseGateProcessor(outSampleRate, clarityCfg.noiseGate)
+                        }
+                        if (clarityCfg.deEsser.enabled) {
+                            deEsserProc = com.example.dsp.DeEsserProcessor(outSampleRate, clarityCfg.deEsser)
+                        }
+                        if (clarityCfg.vocalClarity.enabled) {
+                            vocalClarityProc = com.example.dsp.VocalClarityProcessor(outSampleRate, clarityCfg.vocalClarity)
                         }
                         if (kotlin.math.abs(timeStretchRatio - 1.0f) >= 0.01f) {
                             timeStretchState = PcmDspProcessor.TimeStretchState(outSampleRate, outChannels, timeStretchRatio)
@@ -475,7 +523,8 @@ class MuxedAudioEngine(
                                     pcmBytes = chunk,
                                     sampleRate = outSampleRate,
                                     channels = outChannels,
-                                    state = vocalRemoverState
+                                    state = vocalRemoverState,
+                                    strength = spec.effects.vocalRemoverStrength
                                 )
                             }
                             if (spec.effects.compressDynamics) {

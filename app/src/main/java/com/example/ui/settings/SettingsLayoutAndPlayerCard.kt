@@ -278,16 +278,15 @@ internal fun SettingsLayoutAndPlayerCard(
                 }
 
                 Text("Visualizer Style", style = StudioType.body, color = c.label)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     VisualizerStyle.entries.forEach { style ->
                         ChoiceChip(
                             label = style.label,
                             selected = config.visualizerStyle == style,
                             testTag = "visualizer_style_${style.name.lowercase()}",
-                            modifier = Modifier.weight(1f),
                             onClick = {
                                 haptics.tick()
                                 onUpdateCustomization { it.copy(visualizerStyle = style) }

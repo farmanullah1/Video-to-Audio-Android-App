@@ -122,14 +122,14 @@ fun PlaybackQueueSheet(
                     Icon(
                         imageVector = Icons.Default.Shuffle,
                         contentDescription = "Shuffle",
-                        tint = if (isShuffleEnabled) Color.White else c.label,
+                        tint = if (isShuffleEnabled) Studio.onAccent else c.label,
                         modifier = Modifier.size(16.dp)
                     )
                     Text(
                         text = if (isShuffleEnabled) "  Shuffle On" else "  Shuffle Off",
                         style = StudioType.caption,
                         fontWeight = FontWeight.SemiBold,
-                        color = if (isShuffleEnabled) Color.White else c.label,
+                        color = if (isShuffleEnabled) Studio.onAccent else c.label,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -157,14 +157,14 @@ fun PlaybackQueueSheet(
                     Icon(
                         imageVector = if (repeatMode == RepeatMode.ONE) Icons.Default.RepeatOne else Icons.Default.Repeat,
                         contentDescription = "Repeat Mode",
-                        tint = if (repeatActive) Color.White else c.label,
+                        tint = if (repeatActive) Studio.onAccent else c.label,
                         modifier = Modifier.size(16.dp)
                     )
                     Text(
                         text = repeatLabel,
                         style = StudioType.caption,
                         fontWeight = FontWeight.SemiBold,
-                        color = if (repeatActive) Color.White else c.label,
+                        color = if (repeatActive) Studio.onAccent else c.label,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )

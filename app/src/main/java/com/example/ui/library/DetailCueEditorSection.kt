@@ -41,9 +41,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.platform.LocalContext
 import com.example.data.AudioEntity
 import com.example.data.BookmarkEntity
 import com.example.dsp.ChapterMarker
+import com.example.export.CaptionAndCueExporter
+import com.example.text.CueTimingMath
 import com.example.text.ShowNotesBuilder
 import com.example.text.SrtCodec
 import com.example.text.TranscriptSegment
@@ -76,6 +81,37 @@ internal fun DetailCueEditorSection(
     var includeOriginalInExport by remember { mutableStateOf(true) }
     val translations = remember(record.id) { mutableStateMapOf<Int, String>() }
     var showShowNotesSheet by remember { mutableStateOf(false) }
+
+    val context = LocalContext.current
+    val vttLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/vtt")
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(CaptionAndCueExporter.toWebVtt(segments).toByteArray(Charsets.UTF_8))
+                }
+            }
+        }
+    }
+    val cueLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/x-cue")
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.openOutputStream(uri)?.use { out ->
+                    val cue = CaptionAndCueExporter.toCueSheet(
+                        title = record.title,
+                        artist = record.artist,
+                        fileName = record.outputFileName,
+                        format = record.format,
+                        chapters = chapters
+                    )
+                    out.write(cue.toByteArray(Charsets.UTF_8))
+                }
+            }
+        }
+    }
 
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
         // Offline Local Show Notes Card
@@ -121,6 +157,38 @@ internal fun DetailCueEditorSection(
                     fontWeight = FontWeight.SemiBold,
                     color = c.accent
                 )
+            }
+        }
+
+        if (segments.isNotEmpty() || chapters.isNotEmpty()) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (segments.isNotEmpty()) {
+                    DetailToolPillButton(
+                        icon = Icons.Default.Download,
+                        label = "Save .VTT",
+                        enabled = true,
+                        onClick = {
+                            val safe = CueTimingMath.sanitizeExportFileName(record.title, "captions")
+                            vttLauncher.launch("$safe.vtt")
+                        },
+                        modifier = Modifier.weight(1f).testTag("export_vtt_btn")
+                    )
+                }
+                if (chapters.isNotEmpty()) {
+                    DetailToolPillButton(
+                        icon = Icons.Default.Download,
+                        label = "Save .CUE",
+                        enabled = true,
+                        onClick = {
+                            val safe = CueTimingMath.sanitizeExportFileName(record.title, "chapters")
+                            cueLauncher.launch("$safe.cue")
+                        },
+                        modifier = Modifier.weight(1f).testTag("export_cue_btn")
+                    )
+                }
             }
         }
 
@@ -181,6 +249,52 @@ internal fun DetailCueEditorSection(
                                 )
                             }
                         }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        DetailToolPillButton(
+                            icon = Icons.AutoMirrored.Filled.Undo,
+                            label = "−0.5s All",
+                            enabled = !isBusy,
+                            onClick = {
+                                undoSnapshot = record.transcriptText
+                                val maxDur = record.durationMs.takeIf { it > 0L } ?: Long.MAX_VALUE
+                                val shifted = CueTimingMath.shiftSegments(segments, -500L, maxDur)
+                                segments = shifted
+                                onUpdateTranscript(SrtCodec.formatSrt(shifted).trim())
+                            },
+                            modifier = Modifier.weight(1f).testTag("cue_shift_minus_btn")
+                        )
+                        DetailToolPillButton(
+                            icon = Icons.Default.PlayArrow,
+                            label = "+0.5s All",
+                            enabled = !isBusy,
+                            onClick = {
+                                undoSnapshot = record.transcriptText
+                                val maxDur = record.durationMs.takeIf { it > 0L } ?: Long.MAX_VALUE
+                                val shifted = CueTimingMath.shiftSegments(segments, 500L, maxDur)
+                                segments = shifted
+                                onUpdateTranscript(SrtCodec.formatSrt(shifted).trim())
+                            },
+                            modifier = Modifier.weight(1f).testTag("cue_shift_plus_btn")
+                        )
+                        DetailToolPillButton(
+                            icon = Icons.Default.ContentCut,
+                            label = "Merge Short",
+                            enabled = !isBusy && segments.size > 1,
+                            onClick = {
+                                val merged = CueTimingMath.mergeShortCues(segments)
+                                if (merged.size != segments.size) {
+                                    undoSnapshot = record.transcriptText
+                                    segments = merged
+                                    onUpdateTranscript(SrtCodec.formatSrt(merged).trim())
+                                }
+                            },
+                            modifier = Modifier.weight(1f).testTag("cue_merge_short_btn")
+                        )
                     }
 
                     if (showTranslationDraft) {

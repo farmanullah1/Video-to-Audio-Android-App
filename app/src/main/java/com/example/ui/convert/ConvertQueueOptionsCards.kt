@@ -43,6 +43,7 @@ import androidx.compose.ui.unit.dp
 import com.example.domain.OutputFormat
 import com.example.engine.EngineRouter
 import com.example.ui.components.GroupedCard
+import com.example.ui.components.LiquidWaveProgressRing
 import com.example.ui.components.StudioFilterChip
 import com.example.ui.components.StudioProgress
 import com.example.ui.components.StudioScreenHeader
@@ -327,28 +328,28 @@ internal fun ActiveConversionProgressCard(
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = currentStage ?: "Processing audio...",
-                    style = StudioType.subhead,
-                    color = c.label,
-                    modifier = Modifier.weight(1f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                LiquidWaveProgressRing(
+                    progress = progressFraction,
+                    size = 72.dp
                 )
-                if (progressFraction != null) {
-                    Spacer(modifier = Modifier.width(8.dp))
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
                     Text(
-                        text = "${(progressFraction * 100).toInt()}%",
-                        style = StudioType.mono,
-                        color = c.accent
+                        text = currentStage ?: "Processing audio...",
+                        style = StudioType.subhead,
+                        fontWeight = FontWeight.SemiBold,
+                        color = c.label,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
                     )
+                    StudioProgress(fraction = progressFraction)
                 }
             }
-
-            StudioProgress(fraction = progressFraction)
 
             Row(
                 modifier = Modifier.fillMaxWidth(),

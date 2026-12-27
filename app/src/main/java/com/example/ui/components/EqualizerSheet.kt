@@ -72,10 +72,14 @@ fun EqualizerSheet(
     spectrumBands: List<Float> = emptyList(),
     compressDynamics: Boolean = false,
     initialFftCalibration: FftCalibration = FftCalibration(),
+    initialClarityState: com.example.dsp.ClarityDynamicsState = com.example.dsp.ClarityDynamicsState(),
+    masteringBypassActive: Boolean = false,
+    onToggleMasteringBypass: () -> Unit = {},
     customEqPresets: List<CustomEqPreset> = emptyList(),
     onSaveCustomEqPreset: (name: String, state: EqualizerState) -> Unit = { _, _ -> },
     onDeleteCustomEqPreset: (String) -> Unit = {},
     onSaveFftCalibration: (FftCalibration) -> Unit = {},
+    onSaveClarityState: (com.example.dsp.ClarityDynamicsState) -> Unit = {},
     onSaveState: (EqualizerState) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -95,6 +99,7 @@ fun EqualizerSheet(
     var fftGain by remember { mutableFloatStateOf(initialFftCalibration.gain) }
     var fftNoiseFloor by remember { mutableFloatStateOf(initialFftCalibration.noiseFloor) }
     var fftSmoothing by remember { mutableFloatStateOf(initialFftCalibration.smoothing) }
+    var clarityState by remember(initialClarityState) { mutableStateOf(initialClarityState) }
 
     val bandFrequencies = listOf("60 Hz", "230 Hz", "910 Hz", "3.6 kHz", "14 kHz")
 
@@ -131,6 +136,11 @@ fun EqualizerSheet(
                     Icon(imageVector = Icons.Default.Close, contentDescription = "Close", tint = c.labelSecondary)
                 }
             }
+
+            EqualizerAbCompareBar(
+                isBypassed = masteringBypassActive,
+                onToggleBypass = onToggleMasteringBypass
+            )
 
             GroupedCard {
                 Row(
@@ -191,7 +201,7 @@ fun EqualizerSheet(
                                     text = pName,
                                     style = StudioType.caption,
                                     fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-                                    color = if (active) Color.White else c.label,
+                                    color = if (active) Studio.onAccent else c.label,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -315,7 +325,7 @@ fun EqualizerSheet(
                                     Text(
                                         text = ft.label,
                                         style = StudioType.caption,
-                                        color = if (isSel) Color.White else c.label
+                                        color = if (isSel) Studio.onAccent else c.label
                                     )
                                 }
                             }
@@ -552,10 +562,21 @@ fun EqualizerSheet(
                 }
             }
 
+            EqualizerTooltipBar()
+
+            ClarityDynamicsCard(
+                state = clarityState,
+                onStateChange = {
+                    clarityState = it
+                    onSaveClarityState(it)
+                }
+            )
+
             PrimaryButton(
                 text = "Apply Equalizer Settings",
                 onClick = {
                     onSaveFftCalibration(FftCalibration(fftGain, fftNoiseFloor, fftSmoothing))
+                    onSaveClarityState(clarityState)
                     onSaveState(
                         EqualizerState(
                             isEnabled = enabled,
@@ -571,35 +592,5 @@ fun EqualizerSheet(
                 }
             )
         }
-    }
-}
-
-@Composable
-private fun CalibrationSliderRow(
-    label: String,
-    valueText: String,
-    value: Float,
-    range: ClosedFloatingPointRange<Float>,
-    onChange: (Float) -> Unit
-) {
-    val c = Studio.colors
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Text(text = label, style = StudioType.caption, color = c.label)
-            Text(text = valueText, style = StudioType.mono, fontSize = 11.sp, color = c.accent)
-        }
-        Slider(
-            value = value,
-            onValueChange = onChange,
-            valueRange = range,
-            colors = SliderDefaults.colors(
-                thumbColor = c.accent,
-                activeTrackColor = c.accent,
-                inactiveTrackColor = c.separator
-            )
-        )
     }
 }

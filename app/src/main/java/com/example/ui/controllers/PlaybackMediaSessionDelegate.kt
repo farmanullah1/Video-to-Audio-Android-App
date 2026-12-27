@@ -29,7 +29,7 @@ internal class PlaybackMediaSessionDelegate(
     private val settingsRepository: SettingsRepository
 ) {
     private var dynamicTintJob: Job? = null
-    private var pendingWidgetPlaybackAction: Boolean? = null
+    private var pendingWidgetPlaybackStep: Int? = null
     var lastPlayedTrackId: Long = -1L
 
     fun bindPlaybackBridge(
@@ -87,18 +87,25 @@ internal class PlaybackMediaSessionDelegate(
         val widgetTrack = playing
             ?: records.firstOrNull { it.id == lastPlayedTrackId }
             ?: records.firstOrNull()
+        val progressPct = if (playing != null && playing.durationMs > 0L) {
+            ((uiState.value.currentPositionMs.toDouble() / playing.durationMs.toDouble()) * 100.0).toInt().coerceIn(0, 100)
+        } else {
+            0
+        }
         StudioWidgetProvider.updateWidgetState(
             context = application,
             title = widgetTrack?.title,
             subtitle = widgetTrack?.let { "${it.format.uppercase()} • ${it.artist}" },
             isPlaying = uiState.value.isPlaying && playing != null,
-            trackCount = records.size
+            trackCount = records.size,
+            progressPercent = progressPct,
+            coverArtUri = widgetTrack?.albumArtUri
         )
-        val pendingAction = pendingWidgetPlaybackAction
-        if (pendingAction != null && records.isNotEmpty()) {
-            pendingWidgetPlaybackAction = null
+        val pendingStep = pendingWidgetPlaybackStep
+        if (pendingStep != null && records.isNotEmpty()) {
+            pendingWidgetPlaybackStep = null
             scope.launch {
-                fulfillWidgetPlaybackAction(advanceNext = pendingAction, records = records, onStartPlayRecord = onStartPlayRecord)
+                fulfillWidgetPlaybackAction(step = pendingStep, records = records, onStartPlayRecord = onStartPlayRecord)
             }
         }
     }
@@ -107,19 +114,38 @@ internal class PlaybackMediaSessionDelegate(
         advanceNext: Boolean,
         onStartPlayRecord: (AudioEntity) -> Unit
     ) {
+        requestWidgetStepAction(step = if (advanceNext) 1 else 0, onStartPlayRecord = onStartPlayRecord)
+    }
+
+    fun requestWidgetPreviousAction(
+        onStartPlayRecord: (AudioEntity) -> Unit
+    ) {
+        requestWidgetStepAction(step = -1, onStartPlayRecord = onStartPlayRecord)
+    }
+
+    private fun requestWidgetStepAction(
+        step: Int,
+        onStartPlayRecord: (AudioEntity) -> Unit
+    ) {
         val records = libraryRecords.value
         if (records.isNotEmpty()) {
             scope.launch {
-                fulfillWidgetPlaybackAction(advanceNext = advanceNext, records = records, onStartPlayRecord = onStartPlayRecord)
+                fulfillWidgetPlaybackAction(step = step, records = records, onStartPlayRecord = onStartPlayRecord)
             }
         } else {
-            pendingWidgetPlaybackAction = advanceNext
+            pendingWidgetPlaybackStep = step
             uiState.update { it.copy(activeTab = Tab.LIBRARY) }
         }
     }
 
     private suspend fun fulfillWidgetPlaybackAction(
         advanceNext: Boolean,
+        records: List<AudioEntity>,
+        onStartPlayRecord: (AudioEntity) -> Unit
+    ) = fulfillWidgetPlaybackAction(step = if (advanceNext) 1 else 0, records = records, onStartPlayRecord = onStartPlayRecord)
+
+    private suspend fun fulfillWidgetPlaybackAction(
+        step: Int,
         records: List<AudioEntity>,
         onStartPlayRecord: (AudioEntity) -> Unit
     ) {
@@ -130,15 +156,25 @@ internal class PlaybackMediaSessionDelegate(
             settingsRepository.lastPlayedTrackId.first().also { lastPlayedTrackId = it }
         }
         val lastTrack = records.firstOrNull { it.id == resolvedLastId }
-        val target = if (advanceNext) {
-            if (lastTrack != null) {
-                val idx = records.indexOfFirst { it.id == lastTrack.id }
-                records.getOrNull((idx + 1) % records.size) ?: records.first()
-            } else {
-                records.first()
+        val target = when {
+            step > 0 -> {
+                if (lastTrack != null) {
+                    val idx = records.indexOfFirst { it.id == lastTrack.id }
+                    records.getOrNull((idx + 1) % records.size) ?: records.first()
+                } else {
+                    records.first()
+                }
             }
-        } else {
-            lastTrack ?: records.first()
+            step < 0 -> {
+                if (lastTrack != null) {
+                    val idx = records.indexOfFirst { it.id == lastTrack.id }
+                    val prevIdx = if (idx <= 0) records.lastIndex else idx - 1
+                    records.getOrNull(prevIdx) ?: records.first()
+                } else {
+                    records.last()
+                }
+            }
+            else -> lastTrack ?: records.first()
         }
         uiState.update {
             it.copy(
@@ -164,7 +200,9 @@ internal class PlaybackMediaSessionDelegate(
             title = lastTrack?.title,
             subtitle = lastTrack?.let { "${it.format.uppercase()} • ${it.artist}" },
             isPlaying = false,
-            trackCount = records.size
+            trackCount = records.size,
+            progressPercent = 0,
+            coverArtUri = lastTrack?.albumArtUri
         )
     }
 
@@ -194,12 +232,19 @@ internal class PlaybackMediaSessionDelegate(
             canNext = canNext,
             playbackSpeed = state.playbackSpeed
         )
+        val progressPct = if (record.durationMs > 0L) {
+            ((state.currentPositionMs.toDouble() / record.durationMs.toDouble()) * 100.0).toInt().coerceIn(0, 100)
+        } else {
+            0
+        }
         StudioWidgetProvider.updateWidgetState(
             context = application,
             title = record.title,
             subtitle = "${record.format.uppercase()} • ${record.artist}",
             isPlaying = state.isPlaying,
-            trackCount = libraryRecords.value.size
+            trackCount = libraryRecords.value.size,
+            progressPercent = progressPct,
+            coverArtUri = record.albumArtUri
         )
         refreshDynamicArtworkAccent()
     }

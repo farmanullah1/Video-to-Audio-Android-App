@@ -18,6 +18,8 @@ import com.example.domain.OutputFormat
 import com.example.domain.Preset
 import com.example.domain.Trim
 import com.example.dsp.LoudnessNormalizer
+import com.example.dsp.LoudnessReport
+import com.example.dsp.LoudnessReportAnalyzer
 import com.example.engine.EngineRouter
 import com.example.export.AudioTagger
 import com.example.naming.NamingEngine
@@ -185,6 +187,8 @@ class ConversionController(
             val succeededUris = mutableSetOf<String>()
             val failedErrors = mutableMapOf<String, String>()
             val pendingBatchAi = mutableListOf<Triple<AudioEntity, Boolean, Boolean>>()
+            var lastLoudnessReport: LoudnessReport? = null
+            var lastLoudnessTitle: String? = null
             val total = probesToConvert.size
 
             try {
@@ -341,6 +345,8 @@ class ConversionController(
                                         lyricsText = if (hasEmbeddedSubs) SubtitleExtractor.segmentsToLrc(extractedSubs) else ""
                                     )
                                     val insertedId = audioRepository.insertRecord(record)
+                                    lastLoudnessReport = LoudnessReportAnalyzer.estimateFromWaveform(record.waveformList)
+                                    lastLoudnessTitle = title
                                     val needAiTranscript = !hasEmbeddedSubs && jobSpec.transcribe
                                     val needAiLyrics = !hasEmbeddedSubs && jobSpec.lyrics
                                     if (needAiTranscript || needAiLyrics) {
@@ -398,6 +404,8 @@ class ConversionController(
                         customSettings = remainingCustom,
                         conversionErrors = mergedErrors,
                         errorBanner = banner,
+                        lastConvertedLoudness = lastLoudnessReport ?: state.lastConvertedLoudness,
+                        lastConvertedTitle = lastLoudnessTitle ?: state.lastConvertedTitle,
                         activeTab = if (mergedErrors.isEmpty() && completedCount > 0) Tab.LIBRARY else state.activeTab,
                         toastMessage = if (mergedErrors.isEmpty() && completedCount > 0) {
                             "Saved $completedCount audio track${if (completedCount == 1) "" else "s"} to Library."

@@ -50,6 +50,9 @@ object AudiogramTemplateCodec {
                     put("backgroundMode", s.backgroundMode.name)
                     put("backgroundBlurRadius", s.clampedBlurRadius.toDouble())
                     put("backgroundDimAlpha", s.clampedDimAlpha.toDouble())
+                    put("showParticles", s.showParticles)
+                    put("showRadialGlow", s.showRadialGlow)
+                    put("showVignette", s.showVignette)
                     put("createdAtMs", tpl.createdAtMs.coerceAtLeast(0L))
                 }
             )
@@ -92,7 +95,10 @@ object AudiogramTemplateCodec {
                         backgroundModeName = safeBg,
                         backgroundImagePath = null,
                         backgroundBlurRadius = obj.optDouble("backgroundBlurRadius", AudiogramStyleConfig.DEFAULT_BLUR_RADIUS.toDouble()).toFloat(),
-                        backgroundDimAlpha = obj.optDouble("backgroundDimAlpha", AudiogramStyleConfig.DEFAULT_DIM_ALPHA.toDouble()).toFloat()
+                        backgroundDimAlpha = obj.optDouble("backgroundDimAlpha", AudiogramStyleConfig.DEFAULT_DIM_ALPHA.toDouble()).toFloat(),
+                        showParticles = obj.optBoolean("showParticles", true),
+                        showRadialGlow = obj.optBoolean("showRadialGlow", true),
+                        showVignette = obj.optBoolean("showVignette", true)
                     )
                     add(
                         AudiogramBrandTemplate(

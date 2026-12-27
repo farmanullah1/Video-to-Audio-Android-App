@@ -17,15 +17,19 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.CallMerge
+import androidx.compose.material.icons.automirrored.filled.CompareArrows
 import androidx.compose.material.icons.automirrored.filled.DriveFileMove
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.filled.Archive
+import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.MovieCreation
+import androidx.compose.material.icons.filled.RssFeed
+import androidx.compose.material.icons.filled.Transform
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -59,7 +63,11 @@ internal fun LibraryFilterChipsRow(
     formatCounts: Map<String, Int>,
     onSelectFilter: (LibraryFilter) -> Unit,
     onToggleCollection: (String) -> Unit,
-    onToggleFormat: (String) -> Unit
+    onToggleFormat: (String) -> Unit,
+    availableVersionTags: List<String> = emptyList(),
+    versionTagCounts: Map<String, Int> = emptyMap(),
+    selectedVersionFilter: String? = null,
+    onToggleVersionFilter: (String) -> Unit = {}
 ) {
     LazyRow(
         modifier = Modifier.fillMaxWidth(),
@@ -96,6 +104,17 @@ internal fun LibraryFilterChipsRow(
                 )
             }
         }
+        if (availableVersionTags.isNotEmpty()) {
+            items(availableVersionTags, key = { "ver_$it" }) { tag ->
+                StudioFilterChip(
+                    label = tag,
+                    count = versionTagCounts[tag] ?: 0,
+                    selected = selectedVersionFilter == tag,
+                    onClick = { onToggleVersionFilter(tag) },
+                    modifier = Modifier.testTag("filter_version_${tag.lowercase().replace(" ", "_")}")
+                )
+            }
+        }
     }
 }
 
@@ -110,11 +129,15 @@ internal fun LibrarySelectionToolbar(
     onBatchMerge: () -> Unit,
     onOpenBatchPlaylist: () -> Unit,
     onOpenBatchTag: () -> Unit,
+    onOpenBatchCleanup: () -> Unit = {},
     onBatchShareZip: () -> Unit,
     onBatchExportToMusic: () -> Unit,
     onBatchDelete: () -> Unit,
     onBatchSplit: () -> Unit = {},
-    onBatchAudiograms: () -> Unit = {}
+    onBatchAudiograms: () -> Unit = {},
+    onBatchTranscode: () -> Unit = {},
+    onBatchCompare: () -> Unit = {},
+    onBatchExportRss: () -> Unit = {}
 ) {
     val c = Studio.colors
     AnimatedVisibility(visible = visible) {
@@ -210,6 +233,45 @@ internal fun LibrarySelectionToolbar(
                         )
                     }
                     IconButton(
+                        onClick = onBatchTranscode,
+                        enabled = selectedIds.isNotEmpty(),
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("batch_transcode_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Transform,
+                            contentDescription = "Batch convert and normalize selected tracks",
+                            tint = if (selectedIds.isNotEmpty()) c.accent else c.labelTertiary
+                        )
+                    }
+                    IconButton(
+                        onClick = onBatchCompare,
+                        enabled = selectedIds.size == 2,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("batch_compare_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.CompareArrows,
+                            contentDescription = "Compare two selected tracks side by side",
+                            tint = if (selectedIds.size == 2) c.accent else c.labelTertiary
+                        )
+                    }
+                    IconButton(
+                        onClick = onBatchExportRss,
+                        enabled = selectedIds.isNotEmpty(),
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("batch_rss_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.RssFeed,
+                            contentDescription = "Export selected tracks as podcast RSS feed",
+                            tint = if (selectedIds.isNotEmpty()) c.accent else c.labelTertiary
+                        )
+                    }
+                    IconButton(
                         onClick = onOpenBatchPlaylist,
                         enabled = selectedIds.isNotEmpty(),
                         modifier = Modifier
@@ -232,6 +294,19 @@ internal fun LibrarySelectionToolbar(
                         Icon(
                             imageVector = Icons.Default.CreateNewFolder,
                             contentDescription = "Move to collection or batch edit tags",
+                            tint = if (selectedIds.isNotEmpty()) c.accent else c.labelTertiary
+                        )
+                    }
+                    IconButton(
+                        onClick = onOpenBatchCleanup,
+                        enabled = selectedIds.isNotEmpty(),
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("batch_cleanup_wizard_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.AutoFixHigh,
+                            contentDescription = "Batch rename and tag cleanup wizard",
                             tint = if (selectedIds.isNotEmpty()) c.accent else c.labelTertiary
                         )
                     }
@@ -328,6 +403,140 @@ internal fun LibraryDuplicateBanner(
                 ) {
                     Text(
                         text = "Clean",
+                        style = StudioType.caption,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Studio.onAccent
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun LibraryNearDuplicateBanner(
+    visible: Boolean,
+    pairCount: Int,
+    similarityPct: Int,
+    onCompareTopPair: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val c = Studio.colors
+    AnimatedVisibility(visible = visible) {
+        GroupedCard(
+            accentTint = c.accent,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 10.dp)
+                .testTag("near_duplicates_banner")
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.CompareArrows,
+                    contentDescription = null,
+                    tint = c.accent,
+                    modifier = Modifier.size(18.dp)
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "$pairCount Near-Duplicate Pair${if (pairCount == 1) "" else "s"}",
+                        style = StudioType.subhead,
+                        fontWeight = FontWeight.SemiBold,
+                        color = c.label
+                    )
+                    Text(
+                        text = "Top match $similarityPct% waveform similarity",
+                        style = StudioType.caption,
+                        color = c.labelSecondary
+                    )
+                }
+                TextAction(
+                    text = "Hide",
+                    onClick = onDismiss,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("near_duplicates_dismiss_button")
+                )
+                Box(
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .clip(Studio.pill)
+                        .background(c.accent)
+                        .clickable(onClick = onCompareTopPair)
+                        .padding(horizontal = 14.dp, vertical = 12.dp)
+                        .testTag("near_duplicates_compare_button"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "Compare",
+                        style = StudioType.caption,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Studio.onAccent
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun LibraryMissingFilesBanner(
+    visible: Boolean,
+    missingCount: Int,
+    onRemoveMissing: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val c = Studio.colors
+    AnimatedVisibility(visible = visible) {
+        GroupedCard(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 12.dp)
+                .testTag("missing_files_banner")
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "$missingCount missing audio file${if (missingCount == 1) "" else "s"}",
+                        style = StudioType.subhead,
+                        fontWeight = FontWeight.SemiBold,
+                        color = c.warning
+                    )
+                    Text(
+                        text = "Entries point to files removed or empty on disk.",
+                        style = StudioType.caption,
+                        color = c.labelSecondary
+                    )
+                }
+                TextAction(
+                    text = "Hide",
+                    onClick = onDismiss,
+                    modifier = Modifier.heightIn(min = 48.dp)
+                )
+                Box(
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .clip(Studio.pill)
+                        .background(c.danger)
+                        .clickable(onClick = onRemoveMissing)
+                        .padding(horizontal = 14.dp, vertical = 12.dp)
+                        .testTag("missing_files_remove_btn"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "Remove",
                         style = StudioType.caption,
                         fontWeight = FontWeight.SemiBold,
                         color = Color.White

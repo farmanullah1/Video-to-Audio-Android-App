@@ -60,10 +60,13 @@ import com.example.dsp.EqualizerState
 import com.example.ui.RepeatMode
 import com.example.ui.components.AlbumCoverArt
 import com.example.ui.components.GroupedCard
+import com.example.domain.VisualizerStyle
 import com.example.ui.components.LiveDynamicsMeter
 import com.example.ui.components.SpectrumVisualizer
+import com.example.ui.components.StereoVuMeter
 import com.example.ui.components.WaveformScrubber
 import com.example.ui.theme.LocalReduceMotion
+import com.example.ui.theme.LocalStudioCustomization
 import com.example.ui.theme.Studio
 import com.example.ui.theme.StudioType
 
@@ -110,7 +113,8 @@ internal fun DetailPlayerSection(
     scrubAuditionEnabled: Boolean = false,
     onToggleScrubAudition: (Boolean) -> Unit = {},
     onScrubAudition: ((Float) -> Unit)? = null,
-    onScrubEnd: (() -> Unit)? = null
+    onScrubEnd: (() -> Unit)? = null,
+    onShowMessage: (String) -> Unit = {}
 ) {
     val c = Studio.colors
     val reduceMotion = LocalReduceMotion.current
@@ -124,32 +128,31 @@ internal fun DetailPlayerSection(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
-            Box(
+            val custom = LocalStudioCustomization.current
+            val isRadial = custom.visualizerStyle == VisualizerStyle.RADIAL
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(
-                        Brush.radialGradient(
-                            colors = listOf(
-                                c.accent.copy(alpha = if (c.isDark) 0.22f else 0.12f),
-                                Color.Transparent
-                            )
-                        )
-                    )
-                    .padding(vertical = 10.dp),
-                contentAlignment = Alignment.Center
+                    .padding(vertical = 4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    AlbumCoverArt(
-                        albumArtUri = record.albumArtUri,
-                        title = record.title,
-                        size = 96.dp,
-                        cornerRadius = 22.dp
-                    )
+                PlayerCenterpieceArtwork(
+                    albumArtUri = record.albumArtUri,
+                    title = record.title,
+                    isPlaying = isPlaying,
+                    spectrumBands = spectrumBands,
+                    style = custom.playerArtworkStyle,
+                    showRadialVisualizer = isRadial
+                )
+                if (!isRadial) {
                     SpectrumVisualizer(
+                        isPlaying = isPlaying,
+                        bands = spectrumBands
+                    )
+                }
+                if (custom.showStereoVuMeter) {
+                    StereoVuMeter(
                         isPlaying = isPlaying,
                         bands = spectrumBands
                     )
@@ -213,7 +216,7 @@ internal fun DetailPlayerSection(
                             Text(
                                 text = "FX Active",
                                 style = StudioType.mono,
-                                color = Color.White
+                                color = Studio.onAccent
                             )
                         }
                     }
@@ -377,7 +380,7 @@ internal fun DetailPlayerSection(
                     Icon(
                         imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
                         contentDescription = if (isPlaying) "Pause" else "Play",
-                        tint = Color.White,
+                        tint = Studio.onAccent,
                         modifier = Modifier.size(34.dp)
                     )
                 }
@@ -448,7 +451,9 @@ internal fun DetailPlayerSection(
                     bookmarks = bookmarks,
                     onSeekFraction = onSeek,
                     onAddBookmark = onAddBookmark,
-                    onDeleteBookmark = onDeleteBookmark
+                    onDeleteBookmark = onDeleteBookmark,
+                    trackTitle = record.title,
+                    onExportMessage = onShowMessage
                 )
             }
         }

@@ -17,16 +17,22 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RangeSlider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -44,6 +50,7 @@ import androidx.compose.ui.unit.dp
 import com.example.data.AudioEntity
 import com.example.data.AudioRepository
 import com.example.data.BookmarkEntity
+import com.example.dsp.AutoFadeAndTrimMath
 import com.example.dsp.ChapterMarker
 import com.example.dsp.SilenceDetector
 import com.example.ui.components.GroupedCard
@@ -74,17 +81,25 @@ internal fun DetailTrimChaptersSection(
     onClearSplitMarkers: () -> Unit,
     onSplitChapters: (List<ChapterMarker>) -> Unit,
     onExportChaptersCue: (List<ChapterMarker>) -> Unit,
-    onExportChaptersSrt: (List<ChapterMarker>) -> Unit
+    onExportChaptersSrt: (List<ChapterMarker>) -> Unit,
+    gainEnvelope: com.example.dsp.GainEnvelopeConfig = com.example.dsp.GainEnvelopeConfig(),
+    onGainEnvelopeChange: (com.example.dsp.GainEnvelopeConfig) -> Unit = {},
+    trimStartMs: Long = 0L,
+    trimEndMs: Long = record.durationMs,
+    onTrimRangeChange: (startMs: Long, endMs: Long) -> Unit = { _, _ -> },
+    chapterTitles: Map<Long, String> = emptyMap(),
+    onRenameChapter: (markerMs: Long, title: String) -> Unit = { _, _ -> }
 ) {
     val c = Studio.colors
     val haptic = LocalHapticFeedback.current
     val maxDuration = record.durationMs.toFloat().coerceAtLeast(1000f)
-    var sliderRange by remember(record.id, record.durationMs) { mutableStateOf(0f..maxDuration) }
-    val safeSliderRange = remember(sliderRange, maxDuration) {
-        val s = sliderRange.start.coerceIn(0f, maxDuration)
-        val e = sliderRange.endInclusive.coerceIn(s, maxDuration)
+    val safeSliderRange = remember(trimStartMs, trimEndMs, maxDuration) {
+        val s = trimStartMs.toFloat().coerceIn(0f, maxDuration)
+        val e = trimEndMs.toFloat().coerceIn(s, maxDuration)
         s..e
     }
+    var renamingChapter by remember { mutableStateOf<ChapterMarker?>(null) }
+    var renameDraft by remember { mutableStateOf("") }
 
     var detectedChapters by remember(record.id, record.durationMs) {
         mutableStateOf(SilenceDetector.detectChapters(File(record.filePath), record.durationMs))
@@ -97,8 +112,8 @@ internal fun DetailTrimChaptersSection(
         isScanningSilence = false
     }
 
-    val effectiveChapters = remember(detectedChapters, manualSplitMarkersMs, record.durationMs) {
-        if (manualSplitMarkersMs.isNotEmpty() && record.durationMs > 0L) {
+    val effectiveChapters = remember(detectedChapters, manualSplitMarkersMs, record.durationMs, chapterTitles) {
+        val base = if (manualSplitMarkersMs.isNotEmpty() && record.durationMs > 0L) {
             val points = (listOf(0L) + manualSplitMarkersMs.filter { it in 1L until record.durationMs }.sorted() + listOf(record.durationMs)).distinct()
             points.zipWithNext().mapIndexed { idx, (start, end) ->
                 ChapterMarker(
@@ -110,6 +125,10 @@ internal fun DetailTrimChaptersSection(
             }
         } else {
             detectedChapters
+        }
+        base.map { ch ->
+            val custom = chapterTitles[ch.startMs]
+            if (!custom.isNullOrBlank()) ch.copy(title = custom) else ch
         }
     }
 
@@ -134,7 +153,7 @@ internal fun DetailTrimChaptersSection(
 
                 RangeSlider(
                     value = safeSliderRange,
-                    onValueChange = { sliderRange = it },
+                    onValueChange = { onTrimRangeChange(it.start.toLong(), it.endInclusive.toLong()) },
                     valueRange = 0f..maxDuration,
                     colors = SliderDefaults.colors(
                         thumbColor = c.accent,
@@ -142,6 +161,131 @@ internal fun DetailTrimChaptersSection(
                         inactiveTrackColor = c.separator
                     )
                 )
+
+                // Precision ±100ms nudge controls for start/end trim handles
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    val durMs = maxDuration.toLong()
+                    DetailToolPillButton(
+                        icon = Icons.Default.ContentCut,
+                        label = "S −.1s",
+                        enabled = !isBusy && safeSliderRange.start >= 100f,
+                        onClick = {
+                            onTrimRangeChange((safeSliderRange.start.toLong() - 100L).coerceAtLeast(0L), safeSliderRange.endInclusive.toLong())
+                        },
+                        modifier = Modifier.weight(1f).testTag("trim_start_minus_100")
+                    )
+                    DetailToolPillButton(
+                        icon = Icons.Default.ContentCut,
+                        label = "S +.1s",
+                        enabled = !isBusy && (safeSliderRange.endInclusive - safeSliderRange.start) >= 600f,
+                        onClick = {
+                            onTrimRangeChange((safeSliderRange.start.toLong() + 100L).coerceAtMost(safeSliderRange.endInclusive.toLong() - 500L), safeSliderRange.endInclusive.toLong())
+                        },
+                        modifier = Modifier.weight(1f).testTag("trim_start_plus_100")
+                    )
+                    DetailToolPillButton(
+                        icon = Icons.Default.ContentCut,
+                        label = "E −.1s",
+                        enabled = !isBusy && (safeSliderRange.endInclusive - safeSliderRange.start) >= 600f,
+                        onClick = {
+                            onTrimRangeChange(safeSliderRange.start.toLong(), (safeSliderRange.endInclusive.toLong() - 100L).coerceAtLeast(safeSliderRange.start.toLong() + 500L))
+                        },
+                        modifier = Modifier.weight(1f).testTag("trim_end_minus_100")
+                    )
+                    DetailToolPillButton(
+                        icon = Icons.Default.ContentCut,
+                        label = "E +.1s",
+                        enabled = !isBusy && safeSliderRange.endInclusive <= (durMs - 100L),
+                        onClick = {
+                            onTrimRangeChange(safeSliderRange.start.toLong(), (safeSliderRange.endInclusive.toLong() + 100L).coerceAtMost(durMs))
+                        },
+                        modifier = Modifier.weight(1f).testTag("trim_end_plus_100")
+                    )
+                }
+
+                SecondaryButton(
+                    text = "Snap to Non-Silent Bounds",
+                    icon = Icons.Default.AutoAwesome,
+                    enabled = !isBusy && record.waveformList.isNotEmpty(),
+                    onClick = {
+                        val bounds = AutoFadeAndTrimMath.findActiveContentBounds(
+                            waveform = record.waveformList,
+                            durationMs = record.durationMs.coerceAtLeast(1000L),
+                            threshold = 0.055f,
+                            padMs = 150L
+                        )
+                        if (bounds != null) {
+                            onTrimRangeChange(bounds.first, bounds.second)
+                        }
+                    },
+                    modifier = Modifier.testTag("trim_silence_bounds_btn")
+                )
+
+                SecondaryButton(
+                    text = "Clip Peak 30s Ringtone",
+                    icon = Icons.Default.AutoAwesome,
+                    enabled = !isBusy && record.durationMs >= 1000L && record.waveformList.isNotEmpty(),
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        val peak = com.example.dsp.AudioInsightsMath.findPeakWindowFromWaveform(
+                            waveform = record.waveformList,
+                            durationMs = record.durationMs,
+                            windowMs = 30_000L
+                        )
+                        onTrimRangeChange(peak.startMs, peak.endMs)
+                        onTrimAndSave(peak.startMs, peak.endMs)
+                    },
+                    modifier = Modifier.testTag("clip_peak_ringtone_btn")
+                )
+
+                val silentRegions = remember(record.waveformList, record.durationMs) {
+                    com.example.dsp.AudioKeyAndStatsAnalyzer.findSilentRegionsFromWaveform(
+                        waveform = record.waveformList,
+                        durationMs = record.durationMs
+                    )
+                }
+                if (silentRegions.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = "JUMP TO SILENCE (${silentRegions.size})",
+                            style = StudioType.caption,
+                            color = c.labelSecondary
+                        )
+                        LazyRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            items(silentRegions.indices.toList()) { idx ->
+                                val region = silentRegions[idx]
+                                Row(
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .clip(Studio.pill)
+                                        .background(c.surfaceElevated)
+                                        .border(0.75.dp, c.separator, Studio.pill)
+                                        .clickable {
+                                            val frac = if (record.durationMs > 0L) {
+                                                (region.startMs.toFloat() / record.durationMs.toFloat()).coerceIn(0f, 1f)
+                                            } else 0f
+                                            onSeek(frac)
+                                        }
+                                        .padding(horizontal = 10.dp, vertical = 8.dp)
+                                        .testTag("trim_silence_jump_$idx"),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = AudioRepository.formatDuration(region.startMs),
+                                        style = StudioType.mono,
+                                        color = c.labelSecondary
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
 
                 if (bookmarks.isNotEmpty()) {
                     LazyRow(
@@ -349,6 +493,22 @@ internal fun DetailTrimChaptersSection(
                             color = c.labelSecondary,
                             maxLines = 1
                         )
+                        IconButton(
+                            onClick = {
+                                renamingChapter = chapter
+                                renameDraft = chapter.title
+                            },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("rename_chapter_btn_${chapter.index}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Edit,
+                                contentDescription = "Rename chapter ${chapter.title}",
+                                tint = c.accent,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
                     }
                     if (i < effectiveChapters.lastIndex) Hairline()
                 }
@@ -391,5 +551,46 @@ internal fun DetailTrimChaptersSection(
                 }
             }
         }
+
+        com.example.ui.components.GainEnvelopeEditorCard(
+            durationMs = record.durationMs.coerceAtLeast(1000L),
+            waveform = record.waveformList,
+            envelope = gainEnvelope,
+            onEnvelopeChange = onGainEnvelopeChange,
+            onResetEnvelope = { onGainEnvelopeChange(com.example.dsp.GainEnvelopeConfig()) }
+        )
+    }
+
+    renamingChapter?.let { ch ->
+        AlertDialog(
+            onDismissRequest = { renamingChapter = null },
+            containerColor = c.surfaceElevated,
+            title = { Text("Rename Chapter", style = StudioType.title, color = c.label) },
+            text = {
+                OutlinedTextField(
+                    value = renameDraft,
+                    onValueChange = { renameDraft = it },
+                    label = { Text("Chapter Title") },
+                    singleLine = true,
+                    colors = com.example.ui.components.studioTextFieldColors(),
+                    modifier = Modifier.fillMaxWidth().testTag("chapter_rename_input")
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onRenameChapter(ch.startMs, renameDraft.trim())
+                        renamingChapter = null
+                    }
+                ) {
+                    Text("Save", color = c.accent)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { renamingChapter = null }) {
+                    Text("Cancel", color = c.labelSecondary)
+                }
+            }
+        )
     }
 }

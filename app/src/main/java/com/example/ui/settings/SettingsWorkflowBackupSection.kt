@@ -96,7 +96,7 @@ internal fun SettingsWorkflowCard(
                             text = shortLabel,
                             style = StudioType.caption,
                             fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-                            color = if (active) Color.White else c.label,
+                            color = if (active) Studio.onAccent else c.label,
                             maxLines = 2,
                             textAlign = TextAlign.Center,
                             overflow = TextOverflow.Ellipsis
@@ -143,7 +143,7 @@ internal fun SettingsWorkflowCard(
                             text = shortLabel,
                             style = StudioType.caption,
                             fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-                            color = if (active) Color.White else c.label,
+                            color = if (active) Studio.onAccent else c.label,
                             maxLines = 2,
                             textAlign = TextAlign.Center,
                             overflow = TextOverflow.Ellipsis

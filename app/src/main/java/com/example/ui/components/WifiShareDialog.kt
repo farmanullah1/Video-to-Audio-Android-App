@@ -242,14 +242,14 @@ fun WifiShareDialog(
                 Icon(
                     imageVector = if (copied) Icons.Default.Check else Icons.Default.ContentCopy,
                     contentDescription = null,
-                    tint = Color.White,
+                    tint = if (copied) Color.White else Studio.onAccent,
                     modifier = Modifier.size(18.dp)
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
                     text = if (copied) "Copied Link" else "Copy Download Link",
                     style = StudioType.headline,
-                    color = Color.White,
+                    color = if (copied) Color.White else Studio.onAccent,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )

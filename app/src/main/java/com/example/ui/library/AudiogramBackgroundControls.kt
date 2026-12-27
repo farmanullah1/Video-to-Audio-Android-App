@@ -107,7 +107,7 @@ internal fun AudiogramBackgroundControls(
                         text = mode.label,
                         style = StudioType.caption,
                         fontWeight = FontWeight.SemiBold,
-                        color = if (active) Color.White else c.label,
+                        color = if (active) Studio.onAccent else c.label,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )

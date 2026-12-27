@@ -19,6 +19,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.Lyrics
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PlayArrow
@@ -77,7 +78,7 @@ internal fun SearchScopePillsRow(
                     text = item.label,
                     style = StudioType.caption,
                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                    color = if (selected) Color.White else c.label
+                    color = if (selected) Studio.onAccent else c.label
                 )
             }
         }
@@ -136,6 +137,7 @@ internal fun LibraryGlobalSearchResultsList(
                 TranscriptMatchSource.TRANSCRIPT -> Icons.Default.Subtitles
                 TranscriptMatchSource.LYRICS -> Icons.Default.Lyrics
                 TranscriptMatchSource.BOOKMARK -> Icons.Default.Bookmark
+                TranscriptMatchSource.NOTES -> Icons.Default.EditNote
             }
             val annotated = buildAnnotatedString {
                 append(match.snippet)
@@ -245,6 +247,7 @@ internal fun LibraryGlobalSearchResultsList(
 @Composable
 internal fun LibraryDialogsHost(
     showBatchTagDialog: Boolean,
+    showBatchCleanupWizard: Boolean = false,
     showBatchPlaylistDialog: Boolean,
     showNewPlaylistDialog: Boolean,
     activePlaylistId: Long?,
@@ -253,6 +256,8 @@ internal fun LibraryDialogsHost(
     playlists: List<PlaylistWithTracks>,
     records: List<AudioEntity>,
     onBatchTagAndCollection: (Set<Long>, String, String, String, String) -> Unit,
+    onBatchSetVersionTag: (Set<Long>, String) -> Unit = { _, _ -> },
+    onApplyBatchCleanup: (List<com.example.domain.BatchCleanupPreviewItem>) -> Unit = {},
     onAddTracksToPlaylist: (Long, List<Long>) -> Unit,
     onCreatePlaylist: (String, String, List<Long>) -> Unit,
     onRenamePlaylist: (PlaylistEntity, String, String) -> Unit,
@@ -263,6 +268,7 @@ internal fun LibraryDialogsHost(
     onRemoveTrackFromPlaylist: (Long, Long) -> Unit,
     onFinishSelection: () -> Unit,
     onDismissBatchTag: () -> Unit,
+    onDismissBatchCleanup: () -> Unit = {},
     onDismissBatchPlaylist: () -> Unit,
     onDismissNewPlaylist: () -> Unit,
     onDismissActivePlaylist: () -> Unit
@@ -276,7 +282,21 @@ internal fun LibraryDialogsHost(
                 onDismissBatchTag()
                 onFinishSelection()
             },
-            onDismiss = onDismissBatchTag
+            onDismiss = onDismissBatchTag,
+            onConfirmVersionTag = { tag -> onBatchSetVersionTag(selectedIds, tag) }
+        )
+    }
+
+    if (showBatchCleanupWizard && selectedIds.isNotEmpty()) {
+        val selectedRecords = records.filter { it.id in selectedIds }
+        BatchCleanupWizardSheet(
+            records = selectedRecords,
+            onApplyUpdates = { updates ->
+                onApplyBatchCleanup(updates)
+                onDismissBatchCleanup()
+                onFinishSelection()
+            },
+            onDismiss = onDismissBatchCleanup
         )
     }
 

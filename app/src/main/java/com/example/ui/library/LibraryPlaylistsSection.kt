@@ -22,12 +22,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FolderZip
 import androidx.compose.material.icons.filled.Lyrics
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Podcasts
+import androidx.compose.material.icons.filled.RssFeed
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material3.Icon
@@ -64,7 +66,12 @@ internal fun LibraryPlaylistsContent(
     onSelectSmartPlaylist: (SmartAutoPlaylist) -> Unit = {},
     onPlaySmartTracks: (List<AudioEntity>, Boolean) -> Unit = { _, _ -> },
     onBatchCleanPodcast: (Set<Long>) -> Unit = {},
-    onBatchShareZip: (Set<Long>) -> Unit = {}
+    onBatchShareZip: (Set<Long>) -> Unit = {},
+    allRecords: List<AudioEntity> = emptyList(),
+    customSmartRules: List<com.example.data.CustomSmartRule> = emptyList(),
+    onAddCustomSmartRuleClick: () -> Unit = {},
+    onDeleteCustomSmartRule: (String) -> Unit = {},
+    onExportRss: (title: String, tracks: List<AudioEntity>) -> Unit = { _, _ -> }
 ) {
     val c = Studio.colors
     LazyColumn(
@@ -94,6 +101,106 @@ internal fun LibraryPlaylistsContent(
                                     }
                                 }
                             )
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "CUSTOM SMART RULES (${customSmartRules.size})",
+                        style = StudioType.sectionLabel,
+                        color = c.labelSecondary
+                    )
+                    Text(
+                        text = "+ Rule",
+                        style = StudioType.caption,
+                        fontWeight = FontWeight.SemiBold,
+                        color = c.accent,
+                        modifier = Modifier
+                            .clip(Studio.pill)
+                            .clickable(onClick = onAddCustomSmartRuleClick)
+                            .padding(horizontal = 12.dp, vertical = 14.dp)
+                            .testTag("add_custom_smart_rule_btn")
+                    )
+                }
+                if (customSmartRules.isNotEmpty()) {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        items(customSmartRules, key = { "csr_${it.id}" }) { rule ->
+                            val matches = allRecords.filter { rule.matches(it) }
+                            GroupedCard(
+                                modifier = Modifier
+                                    .width(210.dp)
+                                    .clickable(enabled = matches.isNotEmpty()) {
+                                        onPlaySmartTracks(matches, false)
+                                    }
+                                    .testTag("custom_smart_rule_card_${rule.id}")
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = rule.name,
+                                            style = StudioType.subhead,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = c.label,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        IconButton(
+                                            onClick = { onDeleteCustomSmartRule(rule.id) },
+                                            modifier = Modifier.size(48.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Close,
+                                                contentDescription = "Delete smart rule ${rule.name}",
+                                                tint = c.labelSecondary,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                        if (matches.isNotEmpty()) {
+                                            IconButton(
+                                                onClick = { onExportRss(rule.name, matches) },
+                                                modifier = Modifier
+                                                    .size(48.dp)
+                                                    .testTag("smart_rule_rss_${rule.id}")
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.RssFeed,
+                                                    contentDescription = "Export smart rule ${rule.name} as RSS",
+                                                    tint = c.accent,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                    Text(
+                                        text = "${matches.size} match${if (matches.size == 1) "" else "es"}" +
+                                            (if (rule.formatFilter.isNotBlank()) " • ${rule.formatFilter}" else "") +
+                                            (if (rule.minDurationSec > 0) " • ≥${rule.minDurationSec}s" else ""),
+                                        style = StudioType.caption,
+                                        color = c.labelSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -182,6 +289,20 @@ internal fun LibraryPlaylistsContent(
                                 style = StudioType.caption,
                                 color = c.labelSecondary
                             )
+                        }
+                        if (plWithTracks.tracks.isNotEmpty()) {
+                            IconButton(
+                                onClick = { onExportRss(plWithTracks.playlist.name, plWithTracks.tracks) },
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("playlist_rss_${plWithTracks.playlist.id}")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.RssFeed,
+                                    contentDescription = "Export playlist ${plWithTracks.playlist.name} as RSS",
+                                    tint = c.accent
+                                )
+                            }
                         }
                         IconButton(
                             onClick = { onPlayPlaylist(plWithTracks) },
@@ -291,6 +412,7 @@ internal fun SmartPlaylistHeaderBanner(
     onShuffleAll: () -> Unit,
     onCleanPodcastFirst: () -> Unit,
     onExportZip: () -> Unit,
+    onExportRss: () -> Unit = {},
     onClose: () -> Unit
 ) {
     val c = Studio.colors
@@ -377,6 +499,15 @@ internal fun SmartPlaylistHeaderBanner(
                         onClick = onCleanPodcastFirst,
                         testTag = "smart_playlist_clean_podcast",
                         modifier = Modifier.weight(1f)
+                    )
+                    SmartActionPill(
+                        label = "RSS",
+                        icon = Icons.Default.RssFeed,
+                        containerColor = c.surfaceElevated,
+                        contentColor = c.accent,
+                        onClick = onExportRss,
+                        testTag = "smart_playlist_export_rss",
+                        modifier = Modifier.weight(0.9f)
                     )
                 }
             }

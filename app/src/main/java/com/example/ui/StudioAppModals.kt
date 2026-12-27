@@ -29,11 +29,15 @@ import com.example.ui.components.WifiShareDialog
 import com.example.ui.convert.ItemCustomSettings
 import com.example.ui.convert.ItemSheet
 import com.example.ui.convert.MergeSheet
+import com.example.ui.convert.MultiTrackMixerSheet
 import com.example.ui.convert.OptionsSheet
 import com.example.ui.convert.ReviewSheet
 import com.example.ui.convert.VoiceoverDuckSheet
 import com.example.ui.library.AudiogramExportSheet
 import com.example.ui.library.BatchSplitSheet
+import com.example.ui.library.BatchTranscodeSheet
+import com.example.ui.library.PodcastRssDialog
+import com.example.ui.library.TrackCompareSheet
 import com.example.ui.settings.ErrorLogSheet
 import com.example.ui.theme.Studio
 import com.example.ui.theme.StudioType
@@ -107,6 +111,39 @@ internal fun StudioModalSheetsHost(
         )
     }
 
+    uiState.batchTranscodeTargets?.let { targets ->
+        BatchTranscodeSheet(
+            targets = targets,
+            isBusy = uiState.isDetailBusy,
+            onConfirm = { format, normalizeLufs ->
+                viewModel.runBatchTranscode(targets, format, normalizeLufs)
+            },
+            onConfirmWithTemplate = { format, normalizeLufs, template ->
+                viewModel.runBatchTranscode(targets, format, normalizeLufs, template)
+            },
+            onDismiss = { viewModel.dismissBatchTranscodeSheet() }
+        )
+    }
+
+    uiState.compareTracksPair?.let { (left, right) ->
+        TrackCompareSheet(
+            trackA = left,
+            trackB = right,
+            onDismiss = { viewModel.dismissTrackCompare() }
+        )
+    }
+
+    uiState.rssDialogEpisodes?.let { (feedTitle, episodes) ->
+        PodcastRssDialog(
+            initialTitle = feedTitle,
+            initialAuthor = episodes.firstOrNull()?.artist?.ifBlank { "Creator" } ?: "Creator",
+            episodes = episodes,
+            onShareIntent = { intent -> onSafeStartChooser(intent, "Share Podcast RSS Feed") },
+            onResultMessage = { msg -> viewModel.showToast(msg) },
+            onDismiss = { viewModel.dismissRssDialog() }
+        )
+    }
+
     if (uiState.showReviewSheet) {
         ReviewSheet(
             probes = uiState.probes,
@@ -145,7 +182,11 @@ internal fun StudioModalSheetsHost(
             recorderState = uiState.recorderState,
             onStart = { viewModel.startRecording() },
             onTogglePause = { viewModel.togglePauseRecording() },
-            onStopAndSave = { title, format -> viewModel.stopAndSaveRecording(title, format) },
+            onDropMarker = { viewModel.dropRecordingMarker() },
+            onInputGainChange = { db -> viewModel.setRecorderInputGainDb(db) },
+            onStopAndSave = { title, format, postAction ->
+                viewModel.stopAndSaveRecording(title, format, postAction)
+            },
             onCancel = { viewModel.cancelRecording() }
         )
     }
@@ -181,10 +222,14 @@ internal fun StudioModalSheetsHost(
             spectrumBands = uiState.spectrumBands,
             compressDynamics = uiState.masteringCompress,
             initialFftCalibration = uiState.fftCalibration,
+            initialClarityState = uiState.clarityDynamics,
+            masteringBypassActive = uiState.masteringBypassActive,
+            onToggleMasteringBypass = { viewModel.toggleMasteringBypass() },
             customEqPresets = uiState.customEqPresets,
             onSaveCustomEqPreset = { name, eq -> viewModel.saveCustomEqPreset(name, eq) },
             onDeleteCustomEqPreset = { id -> viewModel.deleteCustomEqPreset(id) },
             onSaveFftCalibration = { cal -> viewModel.updateFftCalibration(cal) },
+            onSaveClarityState = { clarity -> viewModel.updateClarityDynamics(clarity) },
             onSaveState = { newState -> viewModel.updateEqualizerState(newState) },
             onDismiss = { viewModel.setEqualizerSheetVisible(false) }
         )
@@ -229,6 +274,17 @@ internal fun StudioModalSheetsHost(
                 )
             },
             onDismiss = { viewModel.setVoiceoverDuckSheetVisible(false) }
+        )
+    }
+
+    if (uiState.showMultiTrackMixerSheet) {
+        MultiTrackMixerSheet(
+            libraryRecords = libraryRecords,
+            initialVoiceRecord = uiState.pendingMixerPreloadRecord,
+            onMixComplete = { title, result ->
+                viewModel.saveMultiTrackMixResult(title, result)
+            },
+            onDismiss = { viewModel.setMultiTrackMixerSheetVisible(false) }
         )
     }
 

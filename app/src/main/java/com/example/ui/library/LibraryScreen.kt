@@ -49,7 +49,9 @@ import com.example.data.BookmarkEntity
 import com.example.data.PlaylistEntity
 import com.example.data.PlaylistWithTracks
 import com.example.domain.LibraryDensity
+import com.example.domain.LibraryHealthChecker
 import com.example.domain.LibrarySwipeAction
+import com.example.domain.NearDuplicateDetector
 import com.example.search.SearchScope
 import com.example.search.TranscriptSearchEngine
 import com.example.search.TranscriptSearchMatch
@@ -96,18 +98,30 @@ fun LibraryScreen(
     onBatchCleanPodcast: (Set<Long>) -> Unit = {},
     onBatchSplit: (Set<Long>) -> Unit = {},
     onBatchAudiograms: (Set<Long>) -> Unit = {},
+    onBatchTranscode: (Set<Long>) -> Unit = {},
+    onBatchCompare: (Set<Long>) -> Unit = {},
+    onExportRss: (title: String, tracks: List<AudioEntity>) -> Unit = { _, _ -> },
+    customSmartRules: List<com.example.data.CustomSmartRule> = emptyList(),
+    onAddCustomSmartRule: (com.example.data.CustomSmartRule) -> Unit = {},
+    onDeleteCustomSmartRule: (String) -> Unit = {},
     onPlayNext: (AudioEntity) -> Unit = {},
     onAddToQueue: (AudioEntity) -> Unit = {},
     onCleanDuplicates: () -> Unit = {},
     onBatchShareZip: (Set<Long>) -> Unit = {},
     onBatchMerge: (Set<Long>) -> Unit = {},
     onBatchTagAndCollection: (ids: Set<Long>, collectionName: String, artist: String, album: String, genre: String) -> Unit = { _, _, _, _, _ -> },
+    onBatchSetVersionTag: (ids: Set<Long>, versionTag: String) -> Unit = { _, _ -> },
+    onBatchApplyMetadataCleanup: (List<com.example.domain.BatchCleanupPreviewItem>) -> Unit = {},
     aiBusyTrackId: Long? = null,
     aiQueuedTrackIds: Set<Long> = emptySet(),
     aiStatusMessage: String? = null,
     onCancelAi: () -> Unit = {},
     libraryStats: LibraryComputedStats? = null,
     searchFocusSignal: Int = 0,
+    trackNotes: Map<Long, String> = emptyMap(),
+    trackVersionTags: Map<Long, String> = emptyMap(),
+    onBatchExportRss: (Set<Long>) -> Unit = {},
+    onOpenComparePair: (AudioEntity, AudioEntity) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val c = Studio.colors
@@ -117,15 +131,20 @@ fun LibraryScreen(
     var selectedFilter by remember { mutableStateOf(LibraryFilter.ALL) }
     var selectedFormatFilter by remember { mutableStateOf<String?>(null) }
     var selectedCollectionFilter by remember { mutableStateOf<String?>(null) }
+    var selectedVersionFilter by remember { mutableStateOf<String?>(null) }
     var selectedSmartPlaylist by remember { mutableStateOf<SmartAutoPlaylist?>(null) }
+    var nearDuplicatesDismissed by remember { mutableStateOf(false) }
+    var missingFilesDismissed by remember { mutableStateOf(false) }
     var sortOrder by remember { mutableStateOf(LibrarySortOrder.NEWEST) }
     var showSortMenu by remember { mutableStateOf(false) }
 
     var isSelectionMode by remember { mutableStateOf(false) }
     var selectedIds by remember { mutableStateOf(setOf<Long>()) }
     var showBatchTagDialog by remember { mutableStateOf(false) }
+    var showBatchCleanupWizard by remember { mutableStateOf(false) }
     var showBatchPlaylistDialog by remember { mutableStateOf(false) }
     var showNewPlaylistDialog by remember { mutableStateOf(false) }
+    var showNewSmartRuleDialog by remember { mutableStateOf(false) }
     var activePlaylistId by remember { mutableStateOf<Long?>(null) }
 
     val searchFocusRequester = remember { FocusRequester() }
@@ -135,14 +154,20 @@ fun LibraryScreen(
         }
     }
 
-    LaunchedEffect(searchQuery, searchScope, records, bookmarks) {
+    LaunchedEffect(searchQuery, searchScope, records, bookmarks, trackNotes) {
         if (searchScope != SearchScope.ALL_TEXT || searchQuery.isBlank()) {
             globalMatches = emptyList()
             return@LaunchedEffect
         }
         delay(180)
         globalMatches = withContext(Dispatchers.Default) {
-            TranscriptSearchEngine.search(records, bookmarks, searchQuery, maxPerTrack = 4)
+            TranscriptSearchEngine.search(
+                records = records,
+                bookmarks = bookmarks,
+                query = searchQuery,
+                maxPerTrack = 4,
+                trackNotes = trackNotes
+            )
         }
     }
 
@@ -160,18 +185,38 @@ fun LibraryScreen(
         LibraryComputedStats.compute(records, playlists)
     }
     val smartBuckets = remember(records) { computeSmartPlaylistBuckets(records) }
+    val versionTagCounts = remember(records, trackVersionTags) {
+        records.mapNotNull { trackVersionTags[it.id]?.trim()?.takeIf(String::isNotBlank) }
+            .groupingBy { it }
+            .eachCount()
+    }
+    val availableVersionTags = remember(versionTagCounts) {
+        versionTagCounts.keys.sorted()
+    }
+    val nearDuplicates = remember(records) {
+        NearDuplicateDetector.findNearDuplicates(records)
+    }
+    var healthReport by remember { mutableStateOf(LibraryHealthChecker.inspect(emptyList())) }
+    LaunchedEffect(records) {
+        healthReport = withContext(Dispatchers.IO) {
+            LibraryHealthChecker.inspect(records)
+        }
+    }
+
     val filteredRecords = remember(
         records,
         searchQuery,
         selectedFilter,
         selectedFormatFilter,
         selectedCollectionFilter,
+        selectedVersionFilter,
         selectedSmartPlaylist,
         sortOrder,
         stats.duplicateIds,
-        stats.recentCutoffMs
+        stats.recentCutoffMs,
+        trackVersionTags
     ) {
-        filterAndSortLibraryRecords(
+        val base = filterAndSortLibraryRecords(
             records = records,
             searchQuery = searchQuery,
             selectedFilter = selectedFilter,
@@ -182,6 +227,9 @@ fun LibraryScreen(
             duplicateIds = stats.duplicateIds,
             recentCutoffMs = stats.recentCutoffMs
         )
+        val verFilter = selectedVersionFilter
+        if (verFilter.isNullOrBlank()) base
+        else base.filter { trackVersionTags[it.id]?.trim().equals(verFilter, ignoreCase = true) }
     }
 
     val filteredIds = remember(filteredRecords) { filteredRecords.map { it.id }.toSet() }
@@ -190,6 +238,7 @@ fun LibraryScreen(
         selectedFilter = LibraryFilter.ALL
         selectedFormatFilter = null
         selectedCollectionFilter = null
+        selectedVersionFilter = null
         selectedSmartPlaylist = null
     }
 
@@ -258,6 +307,12 @@ fun LibraryScreen(
                 },
                 onToggleFormat = { fmt ->
                     selectedFormatFilter = if (selectedFormatFilter == fmt) null else fmt
+                },
+                availableVersionTags = availableVersionTags,
+                versionTagCounts = versionTagCounts,
+                selectedVersionFilter = selectedVersionFilter,
+                onToggleVersionFilter = { tag ->
+                    selectedVersionFilter = if (selectedVersionFilter == tag) null else tag
                 }
             )
 
@@ -288,8 +343,24 @@ fun LibraryScreen(
                     isSelectionMode = false
                     selectedIds = emptySet()
                 },
+                onBatchTranscode = {
+                    onBatchTranscode(selectedIds)
+                    isSelectionMode = false
+                    selectedIds = emptySet()
+                },
+                onBatchCompare = {
+                    onBatchCompare(selectedIds)
+                    isSelectionMode = false
+                    selectedIds = emptySet()
+                },
+                onBatchExportRss = {
+                    onBatchExportRss(selectedIds)
+                    isSelectionMode = false
+                    selectedIds = emptySet()
+                },
                 onOpenBatchPlaylist = { showBatchPlaylistDialog = true },
                 onOpenBatchTag = { showBatchTagDialog = true },
+                onOpenBatchCleanup = { showBatchCleanupWizard = true },
                 onBatchShareZip = {
                     onBatchShareZip(selectedIds)
                     isSelectionMode = false
@@ -312,6 +383,33 @@ fun LibraryScreen(
                 duplicateCount = stats.duplicateIds.size,
                 reclaimableBytes = stats.duplicateReclaimableBytes,
                 onCleanDuplicates = onCleanDuplicates
+            )
+
+            LibraryNearDuplicateBanner(
+                visible = nearDuplicates.isNotEmpty() && !nearDuplicatesDismissed && !isSelectionMode && stats.duplicateIds.isEmpty(),
+                pairCount = nearDuplicates.size,
+                similarityPct = ((nearDuplicates.firstOrNull()?.similarity ?: 0f) * 100f).toInt(),
+                onCompareTopPair = {
+                    nearDuplicates.firstOrNull()?.let { pair ->
+                        onOpenComparePair(pair.trackA, pair.trackB)
+                    }
+                },
+                onDismiss = { nearDuplicatesDismissed = true }
+            )
+
+            LibraryMissingFilesBanner(
+                visible = healthReport.hasIssues &&
+                    !missingFilesDismissed &&
+                    !isSelectionMode &&
+                    stats.duplicateIds.isEmpty() &&
+                    aiBusyTrackId == null &&
+                    aiQueuedTrackIds.isEmpty(),
+                missingCount = healthReport.missingCount,
+                onRemoveMissing = {
+                    onBatchDelete(healthReport.missingRecords.map { it.id }.toSet())
+                    missingFilesDismissed = true
+                },
+                onDismiss = { missingFilesDismissed = true }
             )
 
             LibraryAiBanner(
@@ -343,6 +441,7 @@ fun LibraryScreen(
                 selectedFilter != LibraryFilter.ALL ||
                 selectedFormatFilter != null ||
                 selectedCollectionFilter != null ||
+                selectedVersionFilter != null ||
                 selectedSmartPlaylist != null
 
             if (showGlobalSearch) {
@@ -366,6 +465,7 @@ fun LibraryScreen(
                         onShuffleAll = { onPlayTracks(filteredRecords, true) },
                         onCleanPodcastFirst = { onBatchCleanPodcast(filteredIds) },
                         onExportZip = { onBatchShareZip(filteredIds) },
+                        onExportRss = { onExportRss(activeSmart.title, filteredRecords) },
                         onClose = { selectedSmartPlaylist = null }
                     )
                     Spacer(modifier = Modifier.height(8.dp))
@@ -394,7 +494,12 @@ fun LibraryScreen(
                         },
                         onPlaySmartTracks = onPlayTracks,
                         onBatchCleanPodcast = onBatchCleanPodcast,
-                        onBatchShareZip = onBatchShareZip
+                        onBatchShareZip = onBatchShareZip,
+                        allRecords = records,
+                        customSmartRules = customSmartRules,
+                        onAddCustomSmartRuleClick = { showNewSmartRuleDialog = true },
+                        onDeleteCustomSmartRule = onDeleteCustomSmartRule,
+                        onExportRss = onExportRss
                     )
                 } else if (filteredRecords.isEmpty()) {
                     LibraryEmptyState(
@@ -417,7 +522,11 @@ fun LibraryScreen(
                         verticalArrangement = Arrangement.spacedBy(cardSpacing),
                         contentPadding = PaddingValues(top = 8.dp, bottom = bottomClearance + 20.dp)
                     ) {
-                        items(filteredRecords, key = { it.id }) { record ->
+                        items(
+                            items = filteredRecords,
+                            key = { it.id },
+                            contentType = { "track_card" }
+                        ) { record ->
                             val isThisCurrent = record.id == currentlyPlayingId
                             val isThisPlaying = isThisCurrent && isPlaying
                             val isSelected = record.id in selectedIds
@@ -448,7 +557,8 @@ fun LibraryScreen(
                                     onAddToQueue = { onAddToQueue(record) },
                                     onShare = { onShare(record) },
                                     onExportToMusic = { onExportToMusic(record) },
-                                    onDelete = { onDelete(record) }
+                                    onDelete = { onDelete(record) },
+                                    versionTag = trackVersionTags[record.id].orEmpty()
                                 )
                             }
                             if (!allowSwipe) {
@@ -544,6 +654,7 @@ fun LibraryScreen(
 
     LibraryDialogsHost(
         showBatchTagDialog = showBatchTagDialog,
+        showBatchCleanupWizard = showBatchCleanupWizard,
         showBatchPlaylistDialog = showBatchPlaylistDialog,
         showNewPlaylistDialog = showNewPlaylistDialog,
         activePlaylistId = activePlaylistId,
@@ -552,6 +663,8 @@ fun LibraryScreen(
         playlists = playlists,
         records = records,
         onBatchTagAndCollection = onBatchTagAndCollection,
+        onBatchSetVersionTag = onBatchSetVersionTag,
+        onApplyBatchCleanup = onBatchApplyMetadataCleanup,
         onAddTracksToPlaylist = onAddTracksToPlaylist,
         onCreatePlaylist = onCreatePlaylist,
         onRenamePlaylist = onRenamePlaylist,
@@ -565,8 +678,19 @@ fun LibraryScreen(
             selectedIds = emptySet()
         },
         onDismissBatchTag = { showBatchTagDialog = false },
+        onDismissBatchCleanup = { showBatchCleanupWizard = false },
         onDismissBatchPlaylist = { showBatchPlaylistDialog = false },
         onDismissNewPlaylist = { showNewPlaylistDialog = false },
         onDismissActivePlaylist = { activePlaylistId = null }
     )
+
+    if (showNewSmartRuleDialog) {
+        CustomSmartRuleDialog(
+            onSave = { rule ->
+                onAddCustomSmartRule(rule)
+                showNewSmartRuleDialog = false
+            },
+            onDismiss = { showNewSmartRuleDialog = false }
+        )
+    }
 }

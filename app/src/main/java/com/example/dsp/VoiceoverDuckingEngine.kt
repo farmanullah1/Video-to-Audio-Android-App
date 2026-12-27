@@ -252,7 +252,7 @@ object VoiceoverDuckingEngine {
         return total - (total % (TARGET_CHANNELS * 2))
     }
 
-    private suspend fun decodeToStereo44kPcm(source: File, outPcm: File): Long {
+    internal suspend fun decodeToStereo44kPcm(source: File, outPcm: File): Long {
         val extractor = MediaExtractor()
         var decoder: MediaCodec? = null
         var totalOutFrames = 0L
@@ -426,7 +426,7 @@ object VoiceoverDuckingEngine {
         val channels: Int
     )
 
-    private suspend fun encodeStereoPcmToAacM4a(
+    internal suspend fun encodeStereoPcmToAacM4a(
         pcmFile: File,
         outFile: File,
         bitrateBps: Int,

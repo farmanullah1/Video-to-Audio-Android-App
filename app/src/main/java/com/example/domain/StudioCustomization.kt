@@ -78,7 +78,8 @@ enum class VisualizerStyle(val label: String) {
     BARS("Bars"),
     MIRROR("Mirror"),
     RIBBON("Ribbon"),
-    DOTS("Dots")
+    DOTS("Dots"),
+    RADIAL("Radial")
 }
 
 enum class WaveformStyle(val label: String) {
@@ -102,7 +103,7 @@ enum class WaveformColorTheme(
 
 data class StudioCustomizationConfig(
     val customAccentHex: Long? = null,
-    val pureOledBlack: Boolean = false,
+    val pureOledBlack: Boolean = true,
     val fontPairing: StudioFontPairing = StudioFontPairing.GROTESK,
     val textScaleMultiplier: Float = DEFAULT_TEXT_SCALE,
     val glassIntensity: Float = DEFAULT_GLASS_INTENSITY,
@@ -122,7 +123,11 @@ data class StudioCustomizationConfig(
     val crossfadeDurationSec: Int = 0,
     val exportMusicFolderTemplate: String = DEFAULT_MUSIC_FOLDER,
     val exportMoviesFolderTemplate: String = DEFAULT_MOVIES_FOLDER,
-    val showNotesTemplate: String = ""
+    val showNotesTemplate: String = "",
+    val auroraAmbientEnabled: Boolean = true,
+    val playerArtworkStyle: PlayerArtworkStyle = PlayerArtworkStyle.VINYL_DISC,
+    val showStereoVuMeter: Boolean = true,
+    val glassShimmerEnabled: Boolean = true
 ) {
     val clampedTextScale: Float
         get() = textScaleMultiplier.coerceIn(MIN_TEXT_SCALE, MAX_TEXT_SCALE)
@@ -185,7 +190,7 @@ object AccentColorUtils {
         val whiteContrast = (1.0 + 0.05) / (lum + 0.05)
         val darkLum = relativeLuminance(0xFF0B0B0FL)
         val darkContrast = (lum + 0.05) / (darkLum + 0.05)
-        return if (darkContrast > whiteContrast && lum > 0.36) 0xFF0B0B0FL else 0xFFFFFFFFL
+        return if (darkContrast > whiteContrast) 0xFF0B0B0FL else 0xFFFFFFFFL
     }
 
     fun hslToArgb(hueDeg: Float, saturation: Float, lightness: Float): Long {

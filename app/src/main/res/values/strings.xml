@@ -4,6 +4,8 @@
     <string name="widget_idle_subtitle">Tap play or record voice memo</string>
     <string name="widget_cover_desc">Track cover art</string>
     <string name="widget_play_pause_desc">Play or pause audio</string>
+    <string name="widget_prev_desc">Previous track</string>
     <string name="widget_next_desc">Next track</string>
     <string name="widget_record_desc">Quick record voice memo</string>
+    <string name="quick_record_tile_label">Quick Record</string>
 </resources>

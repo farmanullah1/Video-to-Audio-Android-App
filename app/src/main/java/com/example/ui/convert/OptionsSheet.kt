@@ -213,7 +213,7 @@ fun OptionsSheet(
                                     text = p.label,
                                     style = StudioType.caption,
                                     fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-                                    color = if (active) Color.White else c.label
+                                    color = if (active) Studio.onAccent else c.label
                                 )
                             }
                         }
@@ -266,7 +266,7 @@ fun OptionsSheet(
                                     text = if (isFallback) "${fmt.label}*" else fmt.label,
                                     style = StudioType.caption,
                                     fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-                                    color = if (active) Color.White else c.label
+                                    color = if (active) Studio.onAccent else c.label
                                 )
                             }
                         }
@@ -311,7 +311,7 @@ fun OptionsSheet(
                                     Text(
                                         text = "$br k",
                                         style = StudioType.mono,
-                                        color = if (active) Color.White else c.label
+                                        color = if (active) Studio.onAccent else c.label
                                     )
                                 }
                             }
@@ -349,7 +349,7 @@ fun OptionsSheet(
                                     text = label,
                                     style = StudioType.caption,
                                     fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-                                    color = if (active) Color.White else c.label
+                                    color = if (active) Studio.onAccent else c.label
                                 )
                             }
                         }
@@ -373,7 +373,7 @@ fun OptionsSheet(
                                     text = label,
                                     style = StudioType.caption,
                                     fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-                                    color = if (active) Color.White else c.label
+                                    color = if (active) Studio.onAccent else c.label
                                 )
                             }
                         }

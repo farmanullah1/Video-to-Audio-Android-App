@@ -155,6 +155,22 @@ object ShowNotesBuilder {
             .toList()
     }
 
+    fun buildYouTubeTimestampChapters(
+        chapters: List<ChapterMarker>,
+        fallbackTitle: String = "Intro"
+    ): String {
+        val sorted = chapters.filter { it.title.isNotBlank() }.sortedBy { it.startMs }
+        if (sorted.isEmpty()) return "00:00 $fallbackTitle"
+        return buildString {
+            if (sorted.first().startMs >= 1000L) {
+                append("00:00 ").append(fallbackTitle).append('\n')
+            }
+            sorted.forEach { ch ->
+                append(formatTime(ch.startMs)).append(' ').append(ch.title.trim()).append('\n')
+            }
+        }.trim()
+    }
+
     fun formatTime(ms: Long): String {
         val safe = ms.coerceAtLeast(0L) / 1000L
         val h = safe / 3600L

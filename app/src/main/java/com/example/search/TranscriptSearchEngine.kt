@@ -15,7 +15,8 @@ enum class TranscriptMatchSource(val label: String) {
     SUMMARY("Summary"),
     TRANSCRIPT("Transcript"),
     LYRICS("Lyrics"),
-    BOOKMARK("Bookmark")
+    BOOKMARK("Bookmark"),
+    NOTES("Note")
 }
 
 data class TranscriptSearchMatch(
@@ -36,7 +37,8 @@ object TranscriptSearchEngine {
         records: List<AudioEntity>,
         bookmarks: List<BookmarkEntity>,
         query: String,
-        maxPerTrack: Int = 3
+        maxPerTrack: Int = 3,
+        trackNotes: Map<Long, String> = emptyMap()
     ): List<TranscriptSearchMatch> {
         val needle = query.trim()
         if (needle.isEmpty() || records.isEmpty() || maxPerTrack <= 0) return emptyList()
@@ -131,6 +133,14 @@ object TranscriptSearchEngine {
                             addMatch(TranscriptMatchSource.LYRICS, trimmed, null)
                         }
                     }
+                }
+            }
+
+            // 6. Private per-track notes
+            if (countForTrack < maxPerTrack) {
+                val note = trackNotes[record.id].orEmpty()
+                if (note.isNotBlank()) {
+                    addMatch(TranscriptMatchSource.NOTES, note, null)
                 }
             }
         }

@@ -53,6 +53,7 @@ class MainActivity : ComponentActivity() {
             intent.removeExtra(StudioWidgetProvider.EXTRA_WIDGET_ACTION)
             when (widgetAction) {
                 StudioWidgetProvider.WIDGET_ACTION_PLAY_PAUSE -> viewModel.requestWidgetPlaybackAction(advanceNext = false)
+                StudioWidgetProvider.WIDGET_ACTION_PREV -> viewModel.requestWidgetPreviousAction()
                 StudioWidgetProvider.WIDGET_ACTION_NEXT -> viewModel.requestWidgetPlaybackAction(advanceNext = true)
             }
         }

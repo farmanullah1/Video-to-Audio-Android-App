@@ -89,7 +89,7 @@ internal fun SettingsDefaultsCard(
                             text = p.label,
                             style = StudioType.caption,
                             fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-                            color = if (active) Color.White else c.label
+                            color = if (active) Studio.onAccent else c.label
                         )
                     }
                 }
@@ -125,7 +125,7 @@ internal fun SettingsDefaultsCard(
                             text = if (isFallback) "${fmt.label}*" else fmt.label,
                             style = StudioType.caption,
                             fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-                            color = if (active) Color.White else c.label
+                            color = if (active) Studio.onAccent else c.label
                         )
                     }
                 }

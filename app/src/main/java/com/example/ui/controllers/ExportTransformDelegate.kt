@@ -17,6 +17,7 @@ import com.example.dsp.ChapterMarker
 import com.example.dsp.LoudnessNormalizer
 import com.example.dsp.SilenceDetector
 import com.example.dsp.VoiceoverDuckingEngine
+import com.example.dsp.VoiceoverDuckingResult
 import com.example.dsp.VoiceoverDuckingSpec
 import com.example.engine.EngineRouter
 import com.example.export.AudioTagger
@@ -84,6 +85,7 @@ internal class ExportTransformDelegate(
     fun bakePlaybackEffects(record: AudioEntity) {
         val state = uiState.value
         if (state.isDetailBusy) return
+        val trackEnvelope = state.gainEnvelopes[record.id] ?: com.example.dsp.GainEnvelopeConfig()
         val fx = Effects(
             eqBands = if (state.equalizerState.isEnabled) state.equalizerState.bandLevels else emptyList(),
             eqQFactors = if (state.equalizerState.isEnabled) state.equalizerState.bandQFactors else emptyList(),
@@ -93,10 +95,15 @@ internal class ExportTransformDelegate(
             bakeSpeed = state.playbackSpeed,
             bakePitch = state.playbackPitch,
             compressDynamics = state.masteringCompress,
-            vocalRemover = state.masteringVocalRemover && record.channels >= 2
+            vocalRemover = state.masteringVocalRemover && record.channels >= 2,
+            vocalRemoverStrength = state.masteringVocalRemoverStrength.coerceIn(0.2f, 1.0f),
+            humNotchPreset = state.humNotchPreset,
+            gainEnvelope = trackEnvelope,
+            clarityDynamics = state.clarityDynamics,
+            spatialReverb = state.spatialReverb
         )
         if (!fx.hasBakedEq() && !fx.hasBakedSpeedOrPitch() && !fx.hasMasteringFx()) {
-            emitToast("Enable Speed, Pitch, Equalizer, or Mastering FX before rendering.", false)
+            emitToast("Enable Speed, Pitch, Equalizer, Hum Notch, Envelope, Spatial, or Mastering FX before rendering.", false)
             return
         }
         val sourceFile = File(record.filePath)
@@ -159,6 +166,74 @@ internal class ExportTransformDelegate(
         }
     }
 
+    fun removeDeadAirAndSave(record: AudioEntity) {
+        if (uiState.value.isDetailBusy) return
+        val sourceFile = File(record.filePath)
+        if (!sourceFile.exists()) {
+            emitToast("Source audio file missing.", false)
+            return
+        }
+        scope.launch {
+            uiState.update { it.copy(isDetailBusy = true) }
+            emitToast("Removing long dead-air pauses...", false)
+            val tempOut = File(application.cacheDir, "dead_air_${System.currentTimeMillis()}.wav")
+            val res = com.example.dsp.DeadAirFileProcessor.processToWav(sourceFile, tempOut)
+            res.onSuccess { processed ->
+                if (processed.cutCount == 0 || processed.removedMs < 150L) {
+                    tempOut.delete()
+                    uiState.update { it.copy(isDetailBusy = false) }
+                    emitToast("No long dead-air pauses found to trim.", false)
+                    return@onSuccess
+                }
+                val newTitle = "${record.title} (No Dead Air)"
+                val safeName = newTitle.replace(Regex("""[^\w.-]"""), "_")
+                val published = withContext(Dispatchers.IO) {
+                    outputRepository.publish(
+                        tempFile = processed.outputFile,
+                        finalName = "${safeName}_${System.currentTimeMillis()}.wav",
+                        mimeType = "audio/wav",
+                        artist = record.artist,
+                        album = record.album
+                    )
+                }.getOrNull()
+                if (published != null) {
+                    val savedEntity = AudioEntity(
+                        title = newTitle,
+                        artist = record.artist,
+                        album = record.album,
+                        genre = record.genre,
+                        year = record.year,
+                        albumArtUri = record.albumArtUri,
+                        originalFileName = record.originalFileName,
+                        outputFileName = published.file.name,
+                        filePath = published.file.absolutePath,
+                        uriString = published.uri.toString(),
+                        format = "wav",
+                        bitrateKbps = (processed.sampleRateHz * processed.channels * 16) / 1000,
+                        sampleRateHz = processed.sampleRateHz,
+                        channels = processed.channels,
+                        durationMs = processed.durationMs,
+                        fileSizeBytes = published.file.length(),
+                        waveformPoints = processed.waveformPoints,
+                        collectionName = record.collectionName
+                    )
+                    audioRepository.insertRecord(savedEntity)
+                    refreshStorageStats()
+                    val sec = String.format(java.util.Locale.US, "%.1f", processed.removedMs / 1000f)
+                    emitToast("Saved copy: cut ${processed.cutCount} pause(s), saved ${sec}s.", false)
+                } else {
+                    tempOut.delete()
+                    emitToast("Failed to save cleaned audio copy.", false)
+                }
+                uiState.update { it.copy(isDetailBusy = false) }
+            }.onFailure { err ->
+                tempOut.delete()
+                uiState.update { it.copy(isDetailBusy = false) }
+                emitToast("Dead-air removal failed: ${err.localizedMessage ?: "Unsupported format"}", false)
+            }
+        }
+    }
+
     fun trimAndSaveRecord(record: AudioEntity, startMs: Long, endMs: Long) {
         if (uiState.value.isDetailBusy) return
         if (endMs - startMs < 500L) {
@@ -204,6 +279,54 @@ internal class ExportTransformDelegate(
                 trim = null,
                 successMessage = "Saved ${targetFormat.label} copy to Library."
             )
+        }
+    }
+
+    fun runBatchTranscode(
+        targets: List<AudioEntity>,
+        targetFormat: OutputFormat,
+        normalizeLufs: Boolean,
+        nameTemplate: String = "{title} ({format})"
+    ) {
+        if (targets.isEmpty() || uiState.value.isDetailBusy) return
+        scope.launch {
+            uiState.update { it.copy(isDetailBusy = true, batchTranscodeTargets = null) }
+            val fx = if (normalizeLufs) {
+                Effects(normalizeLoudness = true, targetLufs = LoudnessNormalizer.TARGET_LUFS_MUSIC)
+            } else {
+                Effects()
+            }
+            var succeeded = 0
+            try {
+                targets.forEachIndexed { idx, record ->
+                    val sourceFile = File(record.filePath)
+                    if (!sourceFile.exists()) return@forEachIndexed
+                    emitToast("Converting ${idx + 1}/${targets.size}: ${record.title}...", false)
+                    val outTitle = com.example.ui.library.BatchNameTemplate.format(
+                        template = nameTemplate,
+                        title = record.title,
+                        artist = record.artist,
+                        format = targetFormat,
+                        normalized = normalizeLufs
+                    )
+                    val ok = runAudioTransform(
+                        record = record,
+                        sourceFile = sourceFile,
+                        targetFormat = targetFormat,
+                        newTitle = outTitle,
+                        trim = null,
+                        effects = fx,
+                        suppressUiFinish = true,
+                        successMessage = ""
+                    )
+                    if (ok) succeeded++
+                }
+                refreshStorageStats()
+                val label = if (normalizeLufs) "${targetFormat.label} (-14 LUFS)" else targetFormat.label
+                emitToast("Batch converted $succeeded/${targets.size} tracks to $label.", false)
+            } finally {
+                uiState.update { it.copy(isDetailBusy = false) }
+            }
         }
     }
 
@@ -454,6 +577,72 @@ internal class ExportTransformDelegate(
                 )
                 uiState.update { it.copy(duckingProgress = null, duckingStage = null) }
                 emitToast("Ducking mix failed: ${err.localizedMessage ?: "Unsupported input"}", false)
+            }
+        }
+    }
+
+    fun saveMultiTrackMixResult(outputTitle: String, mixed: VoiceoverDuckingResult) {
+        val cleanTitle = outputTitle.trim().ifEmpty { "Studio Mix" }
+        scope.launch {
+            val safeName = cleanTitle.replace(Regex("""[^\w.-]"""), "_")
+            val published = withContext(Dispatchers.IO) {
+                AudioTagger.writeTags(
+                    file = mixed.file,
+                    formatExt = mixed.formatExt,
+                    title = cleanTitle,
+                    artist = "AuraExtract Studio",
+                    album = "Multi-Track Mixer",
+                    genre = "Podcast",
+                    year = "",
+                    coverBytes = null
+                )
+                outputRepository.publish(
+                    tempFile = mixed.file,
+                    finalName = "${safeName}_${System.currentTimeMillis()}.${mixed.formatExt}",
+                    mimeType = mixed.mimeType,
+                    artist = "AuraExtract Studio",
+                    album = "Multi-Track Mixer"
+                )
+            }.getOrNull()
+
+            if (published != null) {
+                audioRepository.insertRecord(
+                    AudioEntity(
+                        title = cleanTitle,
+                        artist = "AuraExtract Studio",
+                        album = "Multi-Track Mixer",
+                        genre = "Podcast",
+                        originalFileName = cleanTitle,
+                        outputFileName = published.file.name,
+                        filePath = published.file.absolutePath,
+                        uriString = published.uri.toString(),
+                        format = mixed.formatExt,
+                        bitrateKbps = mixed.bitrateKbps,
+                        sampleRateHz = mixed.sampleRateHz,
+                        channels = mixed.channels,
+                        durationMs = mixed.durationMs,
+                        fileSizeBytes = published.file.length(),
+                        waveformPoints = mixed.waveformPoints,
+                        collectionName = "Multi-Track Mixer"
+                    )
+                )
+                refreshStorageStats()
+                uiState.update {
+                    it.copy(
+                        showMultiTrackMixerSheet = false,
+                        pendingMixerPreloadRecord = null,
+                        activeTab = Tab.LIBRARY
+                    )
+                }
+                emitToast("Multi-track mix saved to Library.", false)
+            } else {
+                ErrorLogManager.recordNonFatal(
+                    tag = "multitrack_mix_publish",
+                    title = "Multi-Track Mix Publish Failed",
+                    message = "Failed to publish bounced multi-track mix.",
+                    severity = ErrorSeverity.ERROR
+                )
+                emitToast("Failed to save multi-track mix.", false)
             }
         }
     }

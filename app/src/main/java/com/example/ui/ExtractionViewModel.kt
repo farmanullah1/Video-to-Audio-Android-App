@@ -34,7 +34,6 @@ import com.example.domain.ExportFolderSanitizer
 import com.example.domain.MediaProbe
 import com.example.domain.OutputFormat
 import com.example.domain.Preset
-import com.example.domain.PresetBundleCodec
 import com.example.domain.StartupTabMode
 import com.example.domain.StorageStats
 import com.example.domain.StudioCustomizationConfig
@@ -53,11 +52,17 @@ import com.example.export.AudiogramStyleConfig
 import com.example.export.LocalWifiServer
 import com.example.naming.NamingEngine
 import com.example.service.AudioExtractionService
+import com.example.ui.components.RecorderPostAction
 import com.example.ui.components.Tab
 import com.example.ui.controllers.AiController
 import com.example.ui.controllers.ConversionController
+import com.example.ui.controllers.CustomPresetDelegate
 import com.example.ui.controllers.ExportController
+import com.example.ui.controllers.LibraryAndBookmarkDelegate
 import com.example.ui.controllers.PlaybackController
+import com.example.ui.controllers.PlaylistAndDiagnosticsDelegate
+import com.example.ui.controllers.RecorderDelegate
+import com.example.ui.controllers.SettingsAndPrefsDelegate
 import com.example.ui.convert.GlobalConversionOptions
 import com.example.ui.convert.ItemCustomSettings
 import com.example.ui.convert.MergeCandidateItem
@@ -80,164 +85,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
-
-data class ErrorBannerState(
-    val title: String,
-    val message: String,
-    val detail: String? = null,
-    val canRetry: Boolean = false
-)
-
-enum class TextImportTarget { TRANSCRIPT, LYRICS }
-
-enum class RepeatMode { OFF, ALL, ONE }
-
-object PlaybackQueueHelper {
-    fun buildShuffledQueue(allIds: List<Long>, activeId: Long?): List<Long> {
-        if (allIds.isEmpty()) return emptyList()
-        if (activeId == null || activeId !in allIds) return allIds.shuffled()
-        val rest = allIds.filter { it != activeId }.shuffled()
-        return listOf(activeId) + rest
-    }
-
-    fun moveItem(list: List<Long>, fromIndex: Int, toIndex: Int): List<Long> {
-        if (fromIndex !in list.indices || toIndex !in list.indices || fromIndex == toIndex) return list
-        val mutable = list.toMutableList()
-        val item = mutable.removeAt(fromIndex)
-        mutable.add(toIndex, item)
-        return mutable
-    }
-}
-
-sealed interface ConfirmationAction {
-    data object ClearQueue : ConfirmationAction
-    data class DeleteRecord(val record: AudioEntity) : ConfirmationAction
-    data class BatchDelete(val ids: Set<Long>) : ConfirmationAction
-    data class CleanDuplicates(val count: Int, val bytesToFree: Long) : ConfirmationAction
-    data object ClearCache : ConfirmationAction
-}
-
-sealed interface UndoSnapshot {
-    data class QueueRemoval(
-        val probe: MediaProbe,
-        val customSettings: ItemCustomSettings?,
-        val error: String?,
-        val index: Int
-    ) : UndoSnapshot
-
-    data class TrackDeletion(val record: AudioEntity) : UndoSnapshot
-}
-
-sealed interface PendingWorkflowPrompt {
-    data class CapturedRecording(val record: AudioEntity) : PendingWorkflowPrompt
-    data class SharedMedia(val uris: List<Uri>, val mimeType: String) : PendingWorkflowPrompt
-}
-
-enum class WorkflowResolution {
-    SAVE_TO_LIBRARY,
-    OPEN_EDITOR,
-    ADD_TO_QUEUE
-}
-
-data class StudioUiState(
-    val appearanceMode: AppearanceMode = AppearanceMode.SYSTEM,
-    val accentPalette: StudioAccentPalette = StudioAccentPalette.AZURE,
-    val dynamicArtworkTint: Boolean = true,
-    val dynamicArtworkAccent: Color? = null,
-    val customizationConfig: StudioCustomizationConfig = StudioCustomizationConfig(),
-    val audiogramTemplates: List<AudiogramBrandTemplate> = emptyList(),
-    val customEqPresets: List<CustomEqPreset> = emptyList(),
-    val onboardingDismissed: Boolean = false,
-    val lastCloudSyncMs: Long = 0L,
-    val reduceTransparency: Boolean = false,
-    val reduceMotion: Boolean = false,
-    val defaultPreset: Preset = Preset.MUSIC,
-    val defaultFormat: OutputFormat = OutputFormat.M4A,
-    val namingTemplate: String = NamingEngine.DEFAULT_TEMPLATE,
-    val captureWorkflowMode: CaptureWorkflowMode = CaptureWorkflowMode.ASK_EACH_TIME,
-    val shareWorkflowMode: ShareWorkflowMode = ShareWorkflowMode.ASK_EACH_TIME,
-    val pendingWorkflowPrompt: PendingWorkflowPrompt? = null,
-    val pendingOpenRecorderShortcut: Boolean = false,
-    val activeTab: Tab = Tab.CONVERT,
-    val probes: List<MediaProbe> = emptyList(),
-    val customSettings: Map<String, ItemCustomSettings> = emptyMap(),
-    val conversionErrors: Map<String, String> = emptyMap(),
-    val globalOptions: GlobalConversionOptions = GlobalConversionOptions(),
-    val isProbing: Boolean = false,
-    val isLoadingSample: Boolean = false,
-    val isConverting: Boolean = false,
-    val isDetailBusy: Boolean = false,
-    val showRecorderSheet: Boolean = false,
-    val recorderState: RecorderState = RecorderState(),
-    val progressFraction: Float? = null,
-    val currentStage: String? = null,
-    val errorBanner: ErrorBannerState? = null,
-    val pendingConfirmation: ConfirmationAction? = null,
-    val storageStats: StorageStats = StorageStats(),
-    val editingProbe: MediaProbe? = null,
-    val showOptionsSheet: Boolean = false,
-    val showReviewSheet: Boolean = false,
-    val mergeCandidates: List<MergeCandidateItem>? = null,
-    val selectedDetailRecord: AudioEntity? = null,
-    val activeRecordBookmarks: List<BookmarkEntity> = emptyList(),
-    val equalizerState: EqualizerState = EqualizerState(),
-    val fftCalibration: FftCalibration = FftCalibration(),
-    val customPresets: List<CustomStudioPreset> = emptyList(),
-    val showCustomPresetsSheet: Boolean = false,
-    val batchSplitTargets: List<AudioEntity>? = null,
-    val masteringCompress: Boolean = false,
-    val masteringVocalRemover: Boolean = false,
-    val showEqualizerSheet: Boolean = false,
-    val showQueueSheet: Boolean = false,
-    val wifiShareUrl: String? = null,
-    val wifiShareQrUrl: String? = null,
-    val wifiSharePin: String? = null,
-    val wifiSharingRecord: AudioEntity? = null,
-    val sleepTimerRemainingSeconds: Long? = null,
-    val showSleepTimerDialog: Boolean = false,
-    val currentlyPlayingRecord: AudioEntity? = null,
-    val playbackQueueIds: List<Long> = emptyList(),
-    val baseQueueIds: List<Long> = emptyList(),
-    val isShuffleEnabled: Boolean = false,
-    val repeatMode: RepeatMode = RepeatMode.OFF,
-    val autoPlayNext: Boolean = true,
-    val isPlaying: Boolean = false,
-    val playbackProgress: Float = 0f,
-    val currentPositionMs: Long = 0L,
-    val spectrumBands: List<Float> = List(PlaybackSpectrumFeed.DEFAULT_BAND_COUNT) { 0.08f },
-    val playbackSpeed: Float = 1.0f,
-    val playbackPitch: Float = 1.0f,
-    val scrubAuditionEnabled: Boolean = false,
-    val searchFocusSignal: Int = 0,
-    val abLoopStartMs: Long? = null,
-    val abLoopEndMs: Long? = null,
-    val isAbLoopEnabled: Boolean = false,
-    val manualSplitMarkersMs: Map<Long, List<Long>> = emptyMap(),
-    val trimPreviewActive: Boolean = false,
-    val trimPreviewStartMs: Long = 0L,
-    val trimPreviewEndMs: Long = 0L,
-    val aiBusyTrackId: Long? = null,
-    val aiQueuedTrackIds: Set<Long> = emptySet(),
-    val aiStreamingTranscript: String? = null,
-    val aiStatusMessage: String? = null,
-    val aiErrorMessage: String? = null,
-    val aiInsightsByTrack: Map<Long, AiTrackInsights> = emptyMap(),
-    val aiCoverBusyTrackId: Long? = null,
-    val aiCoverErrorMessage: String? = null,
-    val activeCoverHistory: List<CoverHistoryEntry> = emptyList(),
-    val showVoiceoverDuckSheet: Boolean = false,
-    val duckingProgress: Float? = null,
-    val duckingStage: String? = null,
-    val audiogramTargetRecord: AudioEntity? = null,
-    val audiogramProgress: Float? = null,
-    val audiogramExportedFile: File? = null,
-    val backupProgress: Float? = null,
-    val diagnosticsNonFatalEnabled: Boolean = true,
-    val showErrorLogSheet: Boolean = false,
-    val toastMessage: String? = null,
-    val toastCanUndo: Boolean = false,
-    val toastId: Long = 0L
-)
 
 class ExtractionViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -303,7 +150,6 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
     private var hasUserEditedGlobalOptions = false
     private var pendingUndo: UndoSnapshot? = null
     private var nextToastId = 1L
-    private var isFinalizingRecording = false
     private var hasAppliedStartupTab = false
     private val cleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -362,6 +208,61 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
         requestConfirmation = ::requestConfirmation,
         enqueueBatchAiEnrichment = aiController::enqueueBatchAiEnrichment,
         emitToast = ::emitToast
+    )
+
+    private val recorderDelegate = RecorderDelegate(
+        application = application,
+        scope = viewModelScope,
+        uiState = _uiState,
+        recorderController = recorderController,
+        audioRepository = audioRepository,
+        outputRepository = outputRepository,
+        pausePlaybackIfPlaying = { playbackController.pausePlayback() },
+        refreshStorageStats = ::refreshStorageStats,
+        openDetailRecord = ::openDetailRecord,
+        masterCleanPodcast = { exportController.masterCleanPodcast(it) },
+        openMixerSheet = { preload -> setMultiTrackMixerSheetVisible(true, preload) },
+        emitToast = ::emitToast
+    )
+
+    private val playlistAndDiagnosticsDelegate = PlaylistAndDiagnosticsDelegate(
+        application = application,
+        scope = viewModelScope,
+        uiState = _uiState,
+        audioRepository = audioRepository,
+        settingsRepository = settingsRepository,
+        diagnosticsRepository = diagnosticsRepository,
+        emitToast = ::emitToast
+    )
+
+    private val settingsAndPrefsDelegate = SettingsAndPrefsDelegate(
+        scope = viewModelScope,
+        uiState = _uiState,
+        settingsRepository = settingsRepository,
+        refreshDynamicArtworkAccent = playbackController::refreshDynamicArtworkAccent,
+        updateEqualizerState = playbackController::updateEqualizerState,
+        emitToast = ::emitToast
+    )
+
+    private val libraryDelegate = LibraryAndBookmarkDelegate(
+        application = application,
+        scope = viewModelScope,
+        uiState = _uiState,
+        libraryRecords = libraryRecords,
+        audioRepository = audioRepository,
+        settingsRepository = settingsRepository,
+        refreshStorageStats = ::refreshStorageStats,
+        stopPlayback = { stopPlayback() },
+        replacePendingUndo = ::replacePendingUndo,
+        emitToast = ::emitToast
+    )
+
+    private val customPresetDelegate = CustomPresetDelegate(
+        scope = viewModelScope,
+        uiState = _uiState,
+        settingsRepository = settingsRepository,
+        onUserEditedGlobalOptions = { hasUserEditedGlobalOptions = true },
+        updateEqualizerState = playbackController::updateEqualizerState
     )
 
     init {
@@ -485,6 +386,46 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
         viewModelScope.launch {
             settingsRepository.fftCalibration.collect { cal ->
                 playbackController.onFftCalibrationCollected(cal)
+            }
+        }
+        viewModelScope.launch {
+            settingsRepository.clarityDynamics.collect { clarity ->
+                _uiState.update { it.copy(clarityDynamics = clarity) }
+            }
+        }
+        viewModelScope.launch {
+            settingsRepository.gainEnvelopes.collect { envelopes ->
+                _uiState.update { it.copy(gainEnvelopes = envelopes) }
+            }
+        }
+        viewModelScope.launch {
+            settingsRepository.trackPositionsMs.collect { positions ->
+                _uiState.update { it.copy(trackPositionsMs = positions) }
+            }
+        }
+        viewModelScope.launch {
+            settingsRepository.chapterTitlesByTrack.collect { titles ->
+                _uiState.update { it.copy(chapterTitlesByTrack = titles) }
+            }
+        }
+        viewModelScope.launch {
+            settingsRepository.spatialReverb.collect { sr ->
+                _uiState.update { it.copy(spatialReverb = sr) }
+            }
+        }
+        viewModelScope.launch {
+            settingsRepository.customSmartRules.collect { rules ->
+                _uiState.update { it.copy(customSmartRules = rules) }
+            }
+        }
+        viewModelScope.launch {
+            settingsRepository.trackNotes.collect { notes ->
+                _uiState.update { it.copy(trackNotes = notes) }
+            }
+        }
+        viewModelScope.launch {
+            settingsRepository.trackVersionTags.collect { tags ->
+                _uiState.update { it.copy(trackVersionTags = tags) }
             }
         }
         viewModelScope.launch {
@@ -661,352 +602,66 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    // Settings
-    fun setAppearanceMode(mode: AppearanceMode) {
-        viewModelScope.launch {
-            settingsRepository.setAppearance(mode)
-            _uiState.update { it.copy(appearanceMode = mode) }
-        }
-    }
-
-    fun setReduceTransparency(enabled: Boolean) {
-        viewModelScope.launch {
-            settingsRepository.setReduceTransparency(enabled)
-            _uiState.update { it.copy(reduceTransparency = enabled) }
-        }
-    }
-
-    fun setReduceMotion(enabled: Boolean) {
-        viewModelScope.launch {
-            settingsRepository.setReduceMotion(enabled)
-            _uiState.update { it.copy(reduceMotion = enabled) }
-        }
-    }
-
-    fun setAccentPalette(palette: StudioAccentPalette) {
-        viewModelScope.launch {
-            settingsRepository.setAccentPalette(palette)
-            _uiState.update { it.copy(accentPalette = palette) }
-        }
-    }
-
-    fun setDynamicArtworkTint(enabled: Boolean) {
-        viewModelScope.launch {
-            settingsRepository.setDynamicArtworkTint(enabled)
-            _uiState.update { it.copy(dynamicArtworkTint = enabled) }
-            playbackController.refreshDynamicArtworkAccent()
-        }
-    }
-
-    fun updateCustomization(transform: (StudioCustomizationConfig) -> StudioCustomizationConfig) {
-        val next = transform(_uiState.value.customizationConfig).let { cfg ->
-            cfg.copy(
-                exportMusicFolderTemplate = cfg.exportMusicFolderTemplate,
-                exportMoviesFolderTemplate = cfg.exportMoviesFolderTemplate
-            )
-        }
-        _uiState.update { it.copy(customizationConfig = next) }
-        viewModelScope.launch {
-            settingsRepository.updateCustomization { next }
-        }
-    }
-
-    fun setCustomAccentHex(argb: Long?) {
-        _uiState.update { it.copy(customizationConfig = it.customizationConfig.copy(customAccentHex = argb)) }
-        viewModelScope.launch {
-            settingsRepository.setCustomAccentHex(argb)
-        }
-    }
-
-    fun saveExportFolderTemplates(musicTemplate: String, moviesTemplate: String) {
-        val safeMusic = ExportFolderSanitizer.sanitizeTemplate(musicTemplate, StudioCustomizationConfig.DEFAULT_MUSIC_FOLDER)
-        val safeMovies = ExportFolderSanitizer.sanitizeTemplate(moviesTemplate, StudioCustomizationConfig.DEFAULT_MOVIES_FOLDER)
-        updateCustomization {
-            it.copy(
-                exportMusicFolderTemplate = safeMusic,
-                exportMoviesFolderTemplate = safeMovies
-            )
-        }
-        emitToast("Export folders saved.")
-    }
-
-    fun saveShowNotesTemplate(template: String) {
-        updateCustomization { it.copy(showNotesTemplate = template) }
-        emitToast("Show Notes template saved.")
-    }
-
+    // Settings & Preferences (delegated to SettingsAndPrefsDelegate)
+    fun setAppearanceMode(mode: AppearanceMode) = settingsAndPrefsDelegate.setAppearanceMode(mode)
+    fun setReduceTransparency(enabled: Boolean) = settingsAndPrefsDelegate.setReduceTransparency(enabled)
+    fun setReduceMotion(enabled: Boolean) = settingsAndPrefsDelegate.setReduceMotion(enabled)
+    fun setAccentPalette(palette: StudioAccentPalette) = settingsAndPrefsDelegate.setAccentPalette(palette)
+    fun setDynamicArtworkTint(enabled: Boolean) = settingsAndPrefsDelegate.setDynamicArtworkTint(enabled)
+    fun updateCustomization(transform: (StudioCustomizationConfig) -> StudioCustomizationConfig) =
+        settingsAndPrefsDelegate.updateCustomization(transform)
+    fun setCustomAccentHex(argb: Long?) = settingsAndPrefsDelegate.setCustomAccentHex(argb)
+    fun saveExportFolderTemplates(musicTemplate: String, moviesTemplate: String) =
+        settingsAndPrefsDelegate.saveExportFolderTemplates(musicTemplate, moviesTemplate)
+    fun saveShowNotesTemplate(template: String) = settingsAndPrefsDelegate.saveShowNotesTemplate(template)
     fun saveAudiogramBrandTemplate(
         name: String,
         aspect: AudiogramAspect,
         includeCaptions: Boolean,
         styleConfig: AudiogramStyleConfig
-    ) {
-        val cleanName = name.trim().take(48)
-        if (cleanName.isEmpty()) return
-        val newTpl = AudiogramBrandTemplate(
-            name = cleanName,
-            aspect = aspect,
-            includeCaptions = includeCaptions,
-            styleConfig = styleConfig.copy(backgroundImagePath = null)
-        )
-        val updated = listOf(newTpl) + _uiState.value.audiogramTemplates.filterNot {
-            it.name.equals(cleanName, ignoreCase = true)
-        }
-        _uiState.update { it.copy(audiogramTemplates = updated) }
-        viewModelScope.launch { settingsRepository.setAudiogramTemplates(updated) }
-        emitToast("Saved brand template \"$cleanName\".")
-    }
-
-    fun deleteAudiogramBrandTemplate(id: String) {
-        val updated = _uiState.value.audiogramTemplates.filterNot { it.id == id }
-        _uiState.update { it.copy(audiogramTemplates = updated) }
-        viewModelScope.launch { settingsRepository.setAudiogramTemplates(updated) }
-        emitToast("Brand template removed.")
-    }
-
-    fun saveCustomEqPreset(name: String, state: EqualizerState = _uiState.value.equalizerState) {
-        val cleanName = name.trim().take(40)
-        if (cleanName.isEmpty()) return
-        val preset = CustomEqPreset(
-            name = cleanName,
-            bandLevels = state.bandLevels,
-            bandQFactors = state.bandQFactors,
-            bandFilterTypes = state.bandFilterTypes,
-            bassBoostStrength = state.bassBoostStrength,
-            vocalEnhancer = state.vocalEnhancer
-        )
-        val updated = listOf(preset) + _uiState.value.customEqPresets.filterNot {
-            it.name.equals(cleanName, ignoreCase = true)
-        }
-        _uiState.update { it.copy(customEqPresets = updated) }
-        viewModelScope.launch { settingsRepository.setCustomEqPresets(updated) }
-        emitToast("Saved EQ preset \"$cleanName\".")
-    }
-
-    fun deleteCustomEqPreset(id: String) {
-        val updated = _uiState.value.customEqPresets.filterNot { it.id == id }
-        _uiState.update { it.copy(customEqPresets = updated) }
-        viewModelScope.launch { settingsRepository.setCustomEqPresets(updated) }
-        emitToast("EQ preset deleted.")
-    }
-
-    fun applyCustomEqPreset(preset: CustomEqPreset) {
-        playbackController.updateEqualizerState(preset.toEqualizerState(enabled = true))
-        emitToast("Applied EQ preset \"${preset.name}\".")
-    }
-
-    fun dismissOnboarding() {
-        viewModelScope.launch {
-            settingsRepository.setOnboardingDismissed(true)
-            _uiState.update { it.copy(onboardingDismissed = true) }
-        }
-    }
-
-    fun requestOpenRecorderFromShortcut() {
-        _uiState.update { it.copy(pendingOpenRecorderShortcut = true, activeTab = Tab.CONVERT) }
-    }
-
-    fun consumeOpenRecorderShortcut() {
-        _uiState.update { it.copy(pendingOpenRecorderShortcut = false) }
-    }
-
+    ) = settingsAndPrefsDelegate.saveAudiogramBrandTemplate(name, aspect, includeCaptions, styleConfig)
+    fun deleteAudiogramBrandTemplate(id: String) = settingsAndPrefsDelegate.deleteAudiogramBrandTemplate(id)
+    fun saveCustomEqPreset(name: String, state: EqualizerState = _uiState.value.equalizerState) =
+        settingsAndPrefsDelegate.saveCustomEqPreset(name, state)
+    fun deleteCustomEqPreset(id: String) = settingsAndPrefsDelegate.deleteCustomEqPreset(id)
+    fun applyCustomEqPreset(preset: CustomEqPreset) = settingsAndPrefsDelegate.applyCustomEqPreset(preset)
+    fun dismissOnboarding() = settingsAndPrefsDelegate.dismissOnboarding()
+    fun requestOpenRecorderFromShortcut() = settingsAndPrefsDelegate.requestOpenRecorderFromShortcut()
+    fun consumeOpenRecorderShortcut() = settingsAndPrefsDelegate.consumeOpenRecorderShortcut()
     fun requestWidgetPlaybackAction(advanceNext: Boolean) =
         playbackController.requestWidgetPlaybackAction(advanceNext)
-
-    fun setDefaultPreset(preset: Preset) {
-        viewModelScope.launch {
-            settingsRepository.setDefaultPreset(preset.name)
-            _uiState.update { state ->
-                state.copy(
-                    defaultPreset = preset,
-                    globalOptions = state.globalOptions.copy(preset = preset)
-                )
-            }
-        }
-    }
-
-    fun setDefaultFormat(format: OutputFormat) {
-        viewModelScope.launch {
-            settingsRepository.setDefaultFormat(format)
-            _uiState.update { state ->
-                state.copy(
-                    defaultFormat = format,
-                    globalOptions = state.globalOptions.copy(format = format)
-                )
-            }
-        }
-    }
-
-    fun setNamingTemplate(template: String) {
-        viewModelScope.launch {
-            settingsRepository.setNamingTemplate(template)
-            _uiState.update { state ->
-                state.copy(
-                    namingTemplate = template,
-                    globalOptions = state.globalOptions.copy(namingTemplate = template)
-                )
-            }
-        }
-    }
-
-    fun setCaptureWorkflowMode(mode: CaptureWorkflowMode) {
-        viewModelScope.launch {
-            settingsRepository.setCaptureWorkflowMode(mode)
-            _uiState.update { it.copy(captureWorkflowMode = mode) }
-        }
-    }
-
-    fun setShareWorkflowMode(mode: ShareWorkflowMode) {
-        viewModelScope.launch {
-            settingsRepository.setShareWorkflowMode(mode)
-            _uiState.update { it.copy(shareWorkflowMode = mode) }
-        }
-    }
+    fun requestWidgetPreviousAction() =
+        playbackController.requestWidgetPreviousAction()
+    fun setDefaultPreset(preset: Preset) = settingsAndPrefsDelegate.setDefaultPreset(preset)
+    fun setDefaultFormat(format: OutputFormat) = settingsAndPrefsDelegate.setDefaultFormat(format)
+    fun setNamingTemplate(template: String) = settingsAndPrefsDelegate.setNamingTemplate(template)
+    fun setCaptureWorkflowMode(mode: CaptureWorkflowMode) = settingsAndPrefsDelegate.setCaptureWorkflowMode(mode)
+    fun setShareWorkflowMode(mode: ShareWorkflowMode) = settingsAndPrefsDelegate.setShareWorkflowMode(mode)
 
     fun setMasteringCompress(enabled: Boolean) = playbackController.setMasteringCompress(enabled)
     fun setMasteringVocalRemover(enabled: Boolean) = playbackController.setMasteringVocalRemover(enabled)
 
-    // In-App Audio Recorder & Share-Sheet Workflow Routing
-    fun setRecorderSheetVisible(visible: Boolean) {
-        _uiState.update { it.copy(showRecorderSheet = visible) }
-    }
+    // In-App Audio Recorder & Share-Sheet Workflow Routing (delegated to RecorderDelegate)
+    fun setRecorderSheetVisible(visible: Boolean) = recorderDelegate.setRecorderSheetVisible(visible)
+    fun startRecording() = recorderDelegate.startRecording()
+    fun togglePauseRecording() = recorderDelegate.togglePauseRecording()
+    fun dropRecordingMarker() = recorderDelegate.dropMarker()
+    fun setRecorderInputGainDb(db: Float) = recorderController.setInputGainDb(db)
+    fun cancelRecording() = recorderDelegate.cancelRecording()
+    fun stopAndSaveRecording(
+        titleInput: String,
+        targetFormat: OutputFormat,
+        postAction: RecorderPostAction = RecorderPostAction.SAVE
+    ) = recorderDelegate.stopAndSaveRecording(titleInput, targetFormat, postAction)
 
-    fun startRecording() {
-        ErrorLogManager.recordBreadcrumb("Recorder", "Started microphone recording")
-        if (_uiState.value.isPlaying) {
-            playbackController.pausePlayback()
-        }
-        recorderController.start(getApplication(), viewModelScope) { err ->
-            ErrorLogManager.recordNonFatal(
-                tag = "audio_recorder_start",
-                title = "Microphone Recording Error",
-                message = err,
-                severity = ErrorSeverity.ERROR
-            )
-            emitToast(err)
-        }
-    }
-
-    fun togglePauseRecording() {
-        recorderController.togglePause()
-    }
-
-    fun cancelRecording() {
+    fun setChapterTitleForTrack(recordId: Long, markerMs: Long, title: String) {
         viewModelScope.launch {
-            recorderController.cancel()
-            _uiState.update { it.copy(showRecorderSheet = false) }
+            settingsRepository.setChapterTitleForTrack(recordId, markerMs, title)
         }
     }
 
-    fun stopAndSaveRecording(titleInput: String, targetFormat: OutputFormat) {
-        if (isFinalizingRecording) return
-        isFinalizingRecording = true
-        viewModelScope.launch {
-            try {
-                val safeFormat = if (targetFormat == OutputFormat.WAV) OutputFormat.WAV else OutputFormat.M4A
-                val jobId = UUID.randomUUID().toString()
-                val tempFile = outputRepository.jobTempFile(jobId, safeFormat.ext)
-                val result = recorderController.stopAndFinalize(safeFormat, tempFile)
-                result.onSuccess { res ->
-                    val cleanTitle = titleInput.trim().ifEmpty {
-                        val sdf = java.text.SimpleDateFormat("MMM d, HH:mm", java.util.Locale.US)
-                        "Voice Memo ${sdf.format(java.util.Date())}"
-                    }
-                    val artist = "Voice Memo"
-                    val album = "Studio Recordings"
-                    withContext(Dispatchers.IO) {
-                        AudioTagger.writeTags(
-                            file = tempFile,
-                            formatExt = res.formatExt,
-                            title = cleanTitle,
-                            artist = artist,
-                            album = album,
-                            genre = "Voice Memo",
-                            year = "",
-                            coverBytes = null
-                        )
-                    }
-                    val safeBase = cleanTitle.replace(Regex("""[^\w.-]"""), "_").ifBlank { "voice_memo" }
-                    val finalName = "${safeBase}_${System.currentTimeMillis()}.${res.formatExt}"
-                    val published = outputRepository.publish(
-                        tempFile = tempFile,
-                        finalName = finalName,
-                        mimeType = res.mimeType,
-                        artist = artist,
-                        album = album
-                    ).getOrElse { err ->
-                        tempFile.delete()
-                        ErrorLogManager.recordNonFatal(
-                            tag = "audio_recorder_publish",
-                            throwable = err,
-                            title = "Failed to Save Voice Recording",
-                            severity = ErrorSeverity.ERROR,
-                            contextMap = mapOf("format" to safeFormat.name)
-                        )
-                        _uiState.update { it.copy(showRecorderSheet = false) }
-                        emitToast("Failed to save recording: ${err.localizedMessage ?: "Write error"}")
-                        return@launch
-                    }
-
-                    val entity = AudioEntity(
-                        title = cleanTitle,
-                        artist = artist,
-                        album = album,
-                        genre = "Voice Memo",
-                        originalFileName = finalName,
-                        outputFileName = published.file.name,
-                        filePath = published.file.absolutePath,
-                        uriString = published.uri.toString(),
-                        format = res.formatExt,
-                        bitrateKbps = res.bitrateKbps,
-                        sampleRateHz = res.sampleRate,
-                        channels = res.channels,
-                        durationMs = res.durationMs,
-                        fileSizeBytes = published.file.length(),
-                        waveformPoints = res.waveformPoints,
-                        collectionName = "Voice Memos"
-                    )
-                    val insertedId = audioRepository.insertRecord(entity)
-                    val savedRecord = entity.copy(id = insertedId)
-                    refreshStorageStats()
-
-                    when (_uiState.value.captureWorkflowMode) {
-                        CaptureWorkflowMode.SAVE_TO_LIBRARY -> {
-                            _uiState.update { it.copy(showRecorderSheet = false) }
-                            emitToast("Saved \"$cleanTitle\" to Voice Memos.")
-                        }
-                        CaptureWorkflowMode.OPEN_EDITOR -> {
-                            _uiState.update {
-                                it.copy(showRecorderSheet = false, activeTab = Tab.LIBRARY)
-                            }
-                            openDetailRecord(savedRecord)
-                            emitToast("Recording ready in editor.")
-                        }
-                        CaptureWorkflowMode.ASK_EACH_TIME -> {
-                            _uiState.update {
-                                it.copy(
-                                    showRecorderSheet = false,
-                                    pendingWorkflowPrompt = PendingWorkflowPrompt.CapturedRecording(savedRecord)
-                                )
-                            }
-                        }
-                    }
-                }.onFailure { err ->
-                    tempFile.delete()
-                    ErrorLogManager.recordNonFatal(
-                        tag = "audio_recorder_finalize",
-                        throwable = err,
-                        title = "Recording Finalization Failed",
-                        severity = ErrorSeverity.ERROR,
-                        contextMap = mapOf("format" to safeFormat.name)
-                    )
-                    _uiState.update { it.copy(showRecorderSheet = false) }
-                    emitToast(err.localizedMessage ?: "Recording was not saved.")
-                }
-            } finally {
-                isFinalizingRecording = false
-            }
-        }
+    fun dismissLastConvertedLoudness() {
+        _uiState.update { it.copy(lastConvertedLoudness = null, lastConvertedTitle = null) }
     }
 
     fun handleSharedMedia(uris: List<Uri>, mimeType: String) =
@@ -1225,6 +880,48 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
     fun setEqualizerSheetVisible(visible: Boolean) = playbackController.setEqualizerSheetVisible(visible)
     fun updateEqualizerState(state: EqualizerState) = playbackController.updateEqualizerState(state)
     fun updateFftCalibration(calibration: FftCalibration) = playbackController.updateFftCalibration(calibration)
+    fun updateClarityDynamics(state: com.example.dsp.ClarityDynamicsState) {
+        _uiState.update { it.copy(clarityDynamics = state) }
+        viewModelScope.launch { settingsRepository.setClarityDynamics(state) }
+    }
+    fun updateGainEnvelopeForTrack(recordId: Long, config: com.example.dsp.GainEnvelopeConfig) {
+        _uiState.update { current ->
+            val next = current.gainEnvelopes.toMutableMap()
+            if (config.hasActiveEnvelope) next[recordId] = config else next.remove(recordId)
+            current.copy(gainEnvelopes = next)
+        }
+        viewModelScope.launch { settingsRepository.setGainEnvelopeForTrack(recordId, config) }
+    }
+    fun updateSpatialReverb(state: com.example.dsp.SpatialReverbState) {
+        val clamped = state.clamped()
+        _uiState.update { it.copy(spatialReverb = clamped) }
+        viewModelScope.launch { settingsRepository.setSpatialReverb(clamped) }
+    }
+    fun addCustomSmartRule(rule: com.example.data.CustomSmartRule) = libraryDelegate.addCustomSmartRule(rule)
+    fun deleteCustomSmartRule(ruleId: String) = libraryDelegate.deleteCustomSmartRule(ruleId)
+    fun openBatchTranscodeSheet(ids: Set<Long>) = libraryDelegate.openBatchTranscodeSheet(ids)
+    fun dismissBatchTranscodeSheet() = libraryDelegate.dismissBatchTranscodeSheet()
+    fun runBatchTranscode(
+        targets: List<AudioEntity>,
+        format: OutputFormat,
+        normalizeLufs: Boolean,
+        nameTemplate: String = "{title} ({format})"
+    ) = exportController.runBatchTranscode(targets, format, normalizeLufs, nameTemplate)
+    fun updateTrackNoteAndTag(recordId: Long, note: String, versionTag: String) =
+        libraryDelegate.updateTrackNoteAndTag(recordId, note, versionTag)
+    fun openTrackCompare(ids: Set<Long>) = libraryDelegate.openTrackCompare(ids)
+    fun openTrackComparePair(trackA: AudioEntity, trackB: AudioEntity) =
+        libraryDelegate.openTrackComparePair(trackA, trackB)
+    fun dismissTrackCompare() = libraryDelegate.dismissTrackCompare()
+    fun openRssDialog(feedTitle: String, episodes: List<AudioEntity>) =
+        libraryDelegate.openRssDialog(feedTitle, episodes)
+    fun dismissRssDialog() = libraryDelegate.dismissRssDialog()
+    fun setMasteringVocalRemoverStrength(strength: Float) =
+        playbackController.setMasteringVocalRemoverStrength(strength)
+    fun setHumNotchPreset(preset: com.example.dsp.HumNotchPreset) =
+        playbackController.setHumNotchPreset(preset)
+    fun snapAbLoopToBpm(bpm: Int) = playbackController.snapAbLoopToBpm(bpm)
+    fun toggleMasteringBypass() = playbackController.toggleMasteringBypass()
     fun togglePlayRecord(record: AudioEntity) = playbackController.togglePlayRecord(record)
     fun setQueueSheetVisible(visible: Boolean) = playbackController.setQueueSheetVisible(visible)
     fun playFromQueue(record: AudioEntity) = playbackController.playFromQueue(record)
@@ -1292,260 +989,34 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    fun setCustomPresetsSheetVisible(visible: Boolean) {
-        _uiState.update { it.copy(showCustomPresetsSheet = visible) }
-    }
-
-    fun saveCurrentAsCustomPreset(name: String) {
-        val trimmed = name.trim().take(60)
-        if (trimmed.isEmpty()) return
-        val s = _uiState.value
-        val opt = s.globalOptions
-        val eq = s.equalizerState
-        val newPreset = CustomStudioPreset(
-            name = trimmed,
-            format = opt.format,
-            bitrateKbps = opt.bitrateKbps,
-            sampleRateHz = opt.sampleRateHz,
-            channels = opt.channels,
-            normalizeLoudness = opt.normalizeLoudness,
-            targetLufs = if (opt.preset == Preset.CLEAN_PODCAST) -16.0 else -14.0,
-            noiseReduction = opt.noiseReduction,
-            trimSilence = opt.trimSilence,
-            compressDynamics = s.masteringCompress,
-            vocalRemover = s.masteringVocalRemover,
-            eqEnabled = eq.isEnabled,
-            eqBands = eq.bandLevels,
-            eqQFactors = eq.bandQFactors,
-            eqFilterTypes = eq.bandFilterTypes,
-            bassBoostStrength = eq.bassBoostStrength,
-            vocalEnhancer = eq.vocalEnhancer
-        )
-        val updated = listOf(newPreset) + s.customPresets
-        _uiState.update { it.copy(customPresets = updated, toastMessage = "Saved preset '$trimmed'.") }
-        viewModelScope.launch { settingsRepository.setCustomPresets(updated) }
-    }
-
-    fun deleteCustomPreset(presetId: String) {
-        val updated = _uiState.value.customPresets.filterNot { it.id == presetId }
-        _uiState.update { it.copy(customPresets = updated, toastMessage = "Preset deleted.") }
-        viewModelScope.launch { settingsRepository.setCustomPresets(updated) }
-    }
-
-    fun applyCustomPreset(preset: CustomStudioPreset) {
-        hasUserEditedGlobalOptions = true
-        val newEq = EqualizerState(
-            isEnabled = preset.eqEnabled,
-            presetName = preset.name,
-            bandLevels = preset.eqBands,
-            bassBoostStrength = preset.bassBoostStrength,
-            vocalEnhancer = preset.vocalEnhancer,
-            bandQFactors = preset.eqQFactors,
-            bandFilterTypes = preset.eqFilterTypes
-        )
-        _uiState.update { state ->
-            state.copy(
-                globalOptions = state.globalOptions.copy(
-                    format = preset.format,
-                    bitrateKbps = preset.bitrateKbps,
-                    sampleRateHz = preset.sampleRateHz,
-                    channels = preset.channels,
-                    normalizeLoudness = preset.normalizeLoudness,
-                    noiseReduction = preset.noiseReduction,
-                    trimSilence = preset.trimSilence
-                ),
-                masteringCompress = preset.compressDynamics,
-                masteringVocalRemover = preset.vocalRemover,
-                toastMessage = "Applied preset '${preset.name}'."
-            )
-        }
-        playbackController.updateEqualizerState(newEq)
-    }
-
-    fun mergeImportedPresets(incoming: List<CustomStudioPreset>) {
-        if (incoming.isEmpty()) return
-        val merged = PresetBundleCodec.mergePresets(_uiState.value.customPresets, incoming)
-        _uiState.update {
-            it.copy(customPresets = merged, toastMessage = "Imported ${incoming.size} preset(s).")
-        }
-        viewModelScope.launch { settingsRepository.setCustomPresets(merged) }
-    }
+    fun setCustomPresetsSheetVisible(visible: Boolean) =
+        customPresetDelegate.setCustomPresetsSheetVisible(visible)
+    fun saveCurrentAsCustomPreset(name: String) =
+        customPresetDelegate.saveCurrentAsCustomPreset(name)
+    fun deleteCustomPreset(presetId: String) =
+        customPresetDelegate.deleteCustomPreset(presetId)
+    fun applyCustomPreset(preset: CustomStudioPreset) =
+        customPresetDelegate.applyCustomPreset(preset)
+    fun mergeImportedPresets(incoming: List<CustomStudioPreset>) =
+        customPresetDelegate.mergeImportedPresets(incoming)
 
     // Library Operations & Batch Actions
-    fun toggleFavorite(record: AudioEntity, isFav: Boolean) {
-        viewModelScope.launch {
-            audioRepository.toggleFavorite(record.id, isFav)
-            if (_uiState.value.selectedDetailRecord?.id == record.id) {
-                _uiState.update { it.copy(selectedDetailRecord = record.copy(favorite = isFav)) }
-            }
-        }
-    }
-
-    fun batchSetFavorite(ids: Set<Long>, favorite: Boolean) {
-        if (ids.isEmpty()) return
-        viewModelScope.launch {
-            ids.forEach { id -> audioRepository.toggleFavorite(id, favorite) }
-            _uiState.update {
-                it.copy(
-                    toastMessage = if (favorite) "Marked ${ids.size} track(s) as favorites."
-                    else "Removed ${ids.size} track(s) from favorites."
-                )
-            }
-        }
-    }
-
-    fun deleteRecordWithUndo(record: AudioEntity) {
-        viewModelScope.launch {
-            if (_uiState.value.currentlyPlayingRecord?.id == record.id) {
-                stopPlayback()
-            }
-            if (_uiState.value.selectedDetailRecord?.id == record.id) {
-                _uiState.update { it.copy(selectedDetailRecord = null) }
-            }
-            replacePendingUndo(UndoSnapshot.TrackDeletion(record))
-            audioRepository.deleteRecordDbOnly(record)
-            refreshStorageStats()
-            emitToast("Deleted \"${record.title}\"", canUndo = true)
-        }
-    }
-
-    fun deleteRecord(record: AudioEntity) {
-        viewModelScope.launch {
-            if (_uiState.value.currentlyPlayingRecord?.id == record.id) {
-                stopPlayback()
-            }
-            if (_uiState.value.selectedDetailRecord?.id == record.id) {
-                _uiState.update { it.copy(selectedDetailRecord = null) }
-            }
-            audioRepository.deleteRecord(record)
-            refreshStorageStats()
-            emitToast("Deleted \"${record.title}\".")
-        }
-    }
-
-    fun batchDeleteRecords(ids: Set<Long>) {
-        if (ids.isEmpty()) return
-        viewModelScope.launch {
-            val targets = libraryRecords.value.filter { it.id in ids }
-            targets.forEach { record ->
-                if (_uiState.value.currentlyPlayingRecord?.id == record.id) {
-                    stopPlayback()
-                }
-                if (_uiState.value.selectedDetailRecord?.id == record.id) {
-                    _uiState.update { it.copy(selectedDetailRecord = null) }
-                }
-                audioRepository.deleteRecord(record)
-            }
-            refreshStorageStats()
-            _uiState.update { it.copy(toastMessage = "Deleted ${targets.size} track(s).") }
-        }
-    }
-
-    fun updateTranscript(id: Long, text: String) {
-        viewModelScope.launch {
-            audioRepository.updateTranscript(id, text)
-            if (_uiState.value.selectedDetailRecord?.id == id) {
-                _uiState.update { state ->
-                    state.copy(selectedDetailRecord = state.selectedDetailRecord?.copy(transcriptText = text))
-                }
-            }
-            _uiState.update { it.copy(toastMessage = "Transcript updated.") }
-        }
-    }
-
-    fun updateLyrics(id: Long, text: String) {
-        viewModelScope.launch {
-            audioRepository.updateLyrics(id, text)
-            if (_uiState.value.selectedDetailRecord?.id == id) {
-                _uiState.update { state ->
-                    state.copy(selectedDetailRecord = state.selectedDetailRecord?.copy(lyricsText = text))
-                }
-            }
-            _uiState.update { it.copy(toastMessage = "Synced lyrics saved.") }
-        }
-    }
-
-    fun importTextFromUri(recordId: Long, target: TextImportTarget, uri: Uri) {
-        viewModelScope.launch(Dispatchers.IO) {
-            val res = runCatching {
-                getApplication<Application>().contentResolver.openInputStream(uri)?.use { stream ->
-                    val bytes = stream.readBytes()
-                    if (bytes.size > 512 * 1024) error("File exceeds 512 KB text limit.")
-                    bytes.toString(Charsets.UTF_8)
-                } ?: error("Cannot read selected file.")
-            }
-            withContext(Dispatchers.Main) {
-                res.onSuccess { text ->
-                    when (target) {
-                        TextImportTarget.TRANSCRIPT -> updateTranscript(recordId, text)
-                        TextImportTarget.LYRICS -> updateLyrics(recordId, text)
-                    }
-                }.onFailure { err ->
-                    _uiState.update {
-                        it.copy(toastMessage = "Import failed: ${err.localizedMessage ?: "Unsupported file"}")
-                    }
-                }
-            }
-        }
-    }
-
-    fun exportTextToUri(content: String, uri: Uri, label: String) {
-        if (content.isBlank()) {
-            _uiState.update { it.copy(toastMessage = "Nothing to export yet.") }
-            return
-        }
-        viewModelScope.launch(Dispatchers.IO) {
-            val res = runCatching {
-                getApplication<Application>().contentResolver.openOutputStream(uri)?.use { os ->
-                    os.write(content.toByteArray(Charsets.UTF_8))
-                } ?: error("Cannot write destination file.")
-            }
-            withContext(Dispatchers.Main) {
-                _uiState.update {
-                    it.copy(
-                        toastMessage = res.fold(
-                            onSuccess = { "$label exported successfully." },
-                            onFailure = { err -> "Export failed: ${err.localizedMessage ?: "Write error"}" }
-                        )
-                    )
-                }
-            }
-        }
-    }
-
-    fun addSplitMarker(recordId: Long, posMs: Long, totalDurationMs: Long) {
-        if (posMs < 500L || posMs > totalDurationMs - 500L) {
-            emitToast("Place split markers at least 0.5s inside the track.")
-            return
-        }
-        _uiState.update { state ->
-            val current = state.manualSplitMarkersMs[recordId].orEmpty()
-            if (current.any { kotlin.math.abs(it - posMs) < 500L }) {
-                return@update state
-            }
-            val updated = (current + posMs).sorted()
-            state.copy(manualSplitMarkersMs = state.manualSplitMarkersMs + (recordId to updated))
-        }
-    }
-
-    fun removeSplitMarker(recordId: Long, markerMs: Long) {
-        _uiState.update { state ->
-            val updated = state.manualSplitMarkersMs[recordId].orEmpty().filterNot { it == markerMs }
-            state.copy(
-                manualSplitMarkersMs = if (updated.isEmpty()) {
-                    state.manualSplitMarkersMs - recordId
-                } else {
-                    state.manualSplitMarkersMs + (recordId to updated)
-                }
-            )
-        }
-    }
-
-    fun clearSplitMarkers(recordId: Long) {
-        _uiState.update { state ->
-            state.copy(manualSplitMarkersMs = state.manualSplitMarkersMs - recordId)
-        }
-    }
+    fun toggleFavorite(record: AudioEntity, isFav: Boolean) = libraryDelegate.toggleFavorite(record, isFav)
+    fun batchSetFavorite(ids: Set<Long>, favorite: Boolean) = libraryDelegate.batchSetFavorite(ids, favorite)
+    fun deleteRecordWithUndo(record: AudioEntity) = libraryDelegate.deleteRecordWithUndo(record)
+    fun deleteRecord(record: AudioEntity) = libraryDelegate.deleteRecord(record)
+    fun batchDeleteRecords(ids: Set<Long>) = libraryDelegate.batchDeleteRecords(ids)
+    fun updateTranscript(id: Long, text: String) = libraryDelegate.updateTranscript(id, text)
+    fun updateLyrics(id: Long, text: String) = libraryDelegate.updateLyrics(id, text)
+    fun importTextFromUri(recordId: Long, target: TextImportTarget, uri: Uri) =
+        libraryDelegate.importTextFromUri(recordId, target, uri)
+    fun exportTextToUri(content: String, uri: Uri, label: String) =
+        libraryDelegate.exportTextToUri(content, uri, label)
+    fun addSplitMarker(recordId: Long, posMs: Long, totalDurationMs: Long) =
+        libraryDelegate.addSplitMarker(recordId, posMs, totalDurationMs)
+    fun removeSplitMarker(recordId: Long, markerMs: Long) =
+        libraryDelegate.removeSplitMarker(recordId, markerMs)
+    fun clearSplitMarkers(recordId: Long) = libraryDelegate.clearSplitMarkers(recordId)
 
     fun clearToast() {
         _uiState.update { it.copy(toastMessage = null, toastCanUndo = false) }
@@ -1554,8 +1025,11 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
     // Export, Tagging, Transform, Wi-Fi Share, Ducking, Audiogram & Backup Delegation
     fun startWifiShare(record: AudioEntity) = exportController.startWifiShare(record)
     fun stopWifiShare() = exportController.stopWifiShare()
-    fun getZipBundleIntent(record: AudioEntity, onReady: (Intent) -> Unit) =
-        exportController.getZipBundleIntent(record, onReady)
+    fun getZipBundleIntent(
+        record: AudioEntity,
+        chapters: List<ChapterMarker> = emptyList(),
+        onReady: (Intent) -> Unit
+    ) = exportController.getZipBundleIntent(record, chapters, onReady)
     fun getBatchZipBundleIntent(ids: Set<Long>, onReady: (Intent) -> Unit) =
         exportController.getBatchZipBundleIntent(ids, onReady)
     fun updateMetadata(
@@ -1573,6 +1047,14 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
         album: String,
         genre: String
     ) = exportController.batchUpdateCollectionAndTags(ids, collectionName, artist, album, genre)
+    fun batchSetVersionTags(ids: Set<Long>, versionTag: String) =
+        libraryDelegate.batchSetVersionTags(ids, versionTag)
+    fun batchApplyMetadataCleanup(items: List<com.example.domain.BatchCleanupPreviewItem>) =
+        exportController.batchApplyMetadataCleanup(items)
+    fun setMultiTrackMixerSheetVisible(visible: Boolean, preloadRecord: AudioEntity? = null) =
+        exportController.setMultiTrackMixerSheetVisible(visible, preloadRecord)
+    fun saveMultiTrackMixResult(title: String, result: com.example.dsp.VoiceoverDuckingResult) =
+        exportController.saveMultiTrackMixResult(title, result)
     fun updateCoverArt(recordId: Long, pickedUri: Uri?) = exportController.updateCoverArt(recordId, pickedUri)
     fun selectCoverFromHistory(record: AudioEntity, entry: CoverHistoryEntry) =
         exportController.selectCoverFromHistory(record, entry)
@@ -1583,6 +1065,7 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
     fun generateSpeechCues(record: AudioEntity) = exportController.generateSpeechCues(record)
     fun bakePlaybackEffects(record: AudioEntity) = exportController.bakePlaybackEffects(record)
     fun masterCleanPodcast(record: AudioEntity) = exportController.masterCleanPodcast(record)
+    fun removeDeadAirAndSave(record: AudioEntity) = exportController.removeDeadAirAndSave(record)
     fun trimAndSaveRecord(record: AudioEntity, startMs: Long, endMs: Long) =
         exportController.trimAndSaveRecord(record, startMs, endMs)
     fun transcodeRecord(record: AudioEntity, targetFormat: OutputFormat) =
@@ -1645,131 +1128,39 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
     fun cancelAiCoverJob() = aiController.cancelAiCoverJob()
     fun clearAiCoverError() = aiController.clearAiCoverError()
 
-    // Playlists
-    fun createPlaylist(name: String, description: String = "", initialTrackIds: List<Long> = emptyList()) {
-        viewModelScope.launch {
-            audioRepository.createPlaylist(name = name, description = description, initialTrackIds = initialTrackIds)
-            emitToast("Created playlist \"${name.trim().ifEmpty { "Untitled Playlist" }}\".")
-        }
-    }
-
-    fun renamePlaylist(playlist: PlaylistEntity, name: String, description: String) {
-        viewModelScope.launch {
-            audioRepository.renamePlaylist(playlist, name, description)
-            emitToast("Playlist updated.")
-        }
-    }
-
-    fun deletePlaylist(playlistId: Long) {
-        viewModelScope.launch {
-            audioRepository.deletePlaylist(playlistId)
-            emitToast("Playlist deleted.")
-        }
-    }
-
-    fun addTracksToPlaylist(playlistId: Long, recordIds: List<Long>) {
-        viewModelScope.launch {
-            audioRepository.addTracksToPlaylist(playlistId, recordIds)
-            emitToast("Added ${recordIds.size} track${if (recordIds.size == 1) "" else "s"} to playlist.")
-        }
-    }
-
-    fun removeTrackFromPlaylist(playlistId: Long, recordId: Long) {
-        viewModelScope.launch {
-            audioRepository.removeTrackFromPlaylist(playlistId, recordId)
-        }
-    }
-
-    fun moveTrackInPlaylist(playlistId: Long, fromIndex: Int, toIndex: Int) {
-        viewModelScope.launch {
-            audioRepository.moveTrackInPlaylist(playlistId, fromIndex, toIndex)
-        }
-    }
-
-    // Diagnostics & Error Log
-    fun setDiagnosticsNonFatalEnabled(enabled: Boolean) {
-        viewModelScope.launch {
-            settingsRepository.setDiagnosticsNonFatalEnabled(enabled)
-            ErrorLogManager.setNonFatalCaptureEnabled(enabled)
-        }
-    }
-
-    fun setErrorLogSheetVisible(visible: Boolean) {
-        _uiState.update { it.copy(showErrorLogSheet = visible) }
-        if (visible) {
-            ErrorLogManager.recordBreadcrumb("Settings", "Opened Error Log inspector")
-        }
-    }
-
-    fun updateErrorLogStatus(id: Long, status: ErrorStatus) {
-        viewModelScope.launch { diagnosticsRepository.updateStatus(id, status) }
-    }
-
-    fun markAllOpenErrorLogsAcknowledged() {
-        viewModelScope.launch {
-            diagnosticsRepository.markAllOpenAs(ErrorStatus.ACKNOWLEDGED)
-            emitToast("Marked all open errors as Acknowledged.")
-        }
-    }
-
-    fun updateErrorLogUserNote(id: Long, note: String) {
-        viewModelScope.launch {
-            diagnosticsRepository.updateUserNote(id, note)
-            emitToast("Diagnostic note saved.")
-        }
-    }
-
-    fun deleteErrorLogEntry(id: Long) {
-        viewModelScope.launch {
-            diagnosticsRepository.deleteById(id)
-            emitToast("Error log entry deleted.")
-        }
-    }
-
-    fun clearResolvedErrorLogs() {
-        viewModelScope.launch {
-            diagnosticsRepository.clearResolved()
-            emitToast("Resolved error logs cleared.")
-        }
-    }
-
-    fun clearAllErrorLogs() {
-        viewModelScope.launch {
-            diagnosticsRepository.clearAll()
-            emitToast("All local error logs cleared.")
-        }
-    }
-
-    fun exportErrorLogsToUri(entries: List<ErrorLogEntity>, format: ErrorExportFormat, uri: Uri) {
-        viewModelScope.launch(Dispatchers.IO) {
-            val res = ErrorLogExporter.writeToUri(getApplication(), uri, entries, format)
-            withContext(Dispatchers.Main) {
-                res.onSuccess {
-                    emitToast("Saved ${entries.size} redacted log entr${if (entries.size == 1) "y" else "ies"} (${format.extension.uppercase()}).")
-                }.onFailure { err ->
-                    ErrorLogManager.recordNonFatal(
-                        tag = "error_log_export",
-                        throwable = err,
-                        title = "Error Log Export Failed",
-                        severity = ErrorSeverity.WARNING
-                    )
-                    emitToast("Failed to save log export: ${err.localizedMessage ?: "Write error"}")
-                }
-            }
-        }
-    }
-
-    fun shareErrorLogs(entries: List<ErrorLogEntity>, format: ErrorExportFormat, onReady: (Intent) -> Unit) {
-        viewModelScope.launch(Dispatchers.IO) {
-            val res = ErrorLogExporter.createShareIntent(getApplication(), entries, format)
-            withContext(Dispatchers.Main) {
-                res.onSuccess { intent -> onReady(intent) }
-                    .onFailure { err ->
-                        emitToast("Unable to prepare log share: ${err.localizedMessage ?: "Cache write failed"}")
-                    }
-            }
-        }
-    }
+    // Playlists & Diagnostics (delegated)
+    fun createPlaylist(name: String, description: String = "", initialTrackIds: List<Long> = emptyList()) =
+        playlistAndDiagnosticsDelegate.createPlaylist(name, description, initialTrackIds)
+    fun renamePlaylist(playlist: PlaylistEntity, name: String, description: String) =
+        playlistAndDiagnosticsDelegate.renamePlaylist(playlist, name, description)
+    fun deletePlaylist(playlistId: Long) =
+        playlistAndDiagnosticsDelegate.deletePlaylist(playlistId)
+    fun addTracksToPlaylist(playlistId: Long, recordIds: List<Long>) =
+        playlistAndDiagnosticsDelegate.addTracksToPlaylist(playlistId, recordIds)
+    fun removeTrackFromPlaylist(playlistId: Long, recordId: Long) =
+        playlistAndDiagnosticsDelegate.removeTrackFromPlaylist(playlistId, recordId)
+    fun moveTrackInPlaylist(playlistId: Long, fromIndex: Int, toIndex: Int) =
+        playlistAndDiagnosticsDelegate.moveTrackInPlaylist(playlistId, fromIndex, toIndex)
+    fun setDiagnosticsNonFatalEnabled(enabled: Boolean) =
+        playlistAndDiagnosticsDelegate.setDiagnosticsNonFatalEnabled(enabled)
+    fun setErrorLogSheetVisible(visible: Boolean) =
+        playlistAndDiagnosticsDelegate.setErrorLogSheetVisible(visible)
+    fun updateErrorLogStatus(id: Long, status: ErrorStatus) =
+        playlistAndDiagnosticsDelegate.updateErrorLogStatus(id, status)
+    fun markAllOpenErrorLogsAcknowledged() =
+        playlistAndDiagnosticsDelegate.markAllOpenErrorLogsAcknowledged()
+    fun updateErrorLogUserNote(id: Long, note: String) =
+        playlistAndDiagnosticsDelegate.updateErrorLogUserNote(id, note)
+    fun deleteErrorLogEntry(id: Long) =
+        playlistAndDiagnosticsDelegate.deleteErrorLogEntry(id)
+    fun clearResolvedErrorLogs() =
+        playlistAndDiagnosticsDelegate.clearResolvedErrorLogs()
+    fun clearAllErrorLogs() =
+        playlistAndDiagnosticsDelegate.clearAllErrorLogs()
+    fun exportErrorLogsToUri(entries: List<ErrorLogEntity>, format: ErrorExportFormat, uri: Uri) =
+        playlistAndDiagnosticsDelegate.exportErrorLogsToUri(entries, format, uri)
+    fun shareErrorLogs(entries: List<ErrorLogEntity>, format: ErrorExportFormat, onReady: (Intent) -> Unit) =
+        playlistAndDiagnosticsDelegate.shareErrorLogs(entries, format, onReady)
 
     override fun onCleared() {
         super.onCleared()

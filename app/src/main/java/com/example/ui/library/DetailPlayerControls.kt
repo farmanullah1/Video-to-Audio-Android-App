@@ -114,7 +114,7 @@ internal fun DetailPlayerControlsColumn(
                     Text(
                         text = "${speed}x",
                         style = StudioType.mono,
-                        color = if (active) Color.White else c.label
+                        color = if (active) Studio.onAccent else c.label
                     )
                 }
             }
@@ -160,7 +160,7 @@ internal fun DetailPlayerControlsColumn(
                     Text(
                         text = "${pitch}x",
                         style = StudioType.mono,
-                        color = if (active) Color.White else c.label
+                        color = if (active) Studio.onAccent else c.label
                     )
                 }
             }
@@ -195,14 +195,14 @@ internal fun DetailPlayerControlsColumn(
             Icon(
                 imageVector = Icons.Default.Shuffle,
                 contentDescription = null,
-                tint = if (isShuffleEnabled) Color.White else c.labelSecondary,
+                tint = if (isShuffleEnabled) Studio.onAccent else c.labelSecondary,
                 modifier = Modifier.size(15.dp)
             )
             Spacer(modifier = Modifier.width(5.dp))
             Text(
                 text = "Shuffle",
                 style = StudioType.caption,
-                color = if (isShuffleEnabled) Color.White else c.labelSecondary,
+                color = if (isShuffleEnabled) Studio.onAccent else c.labelSecondary,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1
             )
@@ -237,14 +237,14 @@ internal fun DetailPlayerControlsColumn(
             Icon(
                 imageVector = if (repeatMode == RepeatMode.ONE) Icons.Default.RepeatOne else Icons.Default.Repeat,
                 contentDescription = null,
-                tint = if (repeatActive) Color.White else c.labelSecondary,
+                tint = if (repeatActive) Studio.onAccent else c.labelSecondary,
                 modifier = Modifier.size(15.dp)
             )
             Spacer(modifier = Modifier.width(5.dp))
             Text(
                 text = repeatText,
                 style = StudioType.caption,
-                color = if (repeatActive) Color.White else c.labelSecondary,
+                color = if (repeatActive) Studio.onAccent else c.labelSecondary,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1
             )
@@ -273,7 +273,7 @@ internal fun DetailPlayerControlsColumn(
             Text(
                 text = "Auto",
                 style = StudioType.caption,
-                color = if (autoPlayNext) Color.White else c.labelSecondary,
+                color = if (autoPlayNext) Studio.onAccent else c.labelSecondary,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1
             )
@@ -420,13 +420,13 @@ internal fun DetailPlayerControlsColumn(
             Icon(
                 imageVector = Icons.Default.Loop,
                 contentDescription = null,
-                tint = if (isAbLoopEnabled) Color.White else c.labelSecondary,
+                tint = if (isAbLoopEnabled) Studio.onAccent else c.labelSecondary,
                 modifier = Modifier.size(14.dp)
             )
             Text(
                 text = "Loop",
                 style = StudioType.caption,
-                color = if (isAbLoopEnabled) Color.White else c.labelSecondary,
+                color = if (isAbLoopEnabled) Studio.onAccent else c.labelSecondary,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1
             )
