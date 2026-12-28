@@ -34,7 +34,10 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -60,6 +63,7 @@ import com.example.dsp.EqualizerState
 import com.example.ui.RepeatMode
 import com.example.ui.components.AlbumCoverArt
 import com.example.ui.components.GroupedCard
+import com.example.domain.AudioQualityScorer
 import com.example.domain.VisualizerStyle
 import com.example.ui.components.LiveDynamicsMeter
 import com.example.ui.components.SpectrumVisualizer
@@ -179,6 +183,17 @@ internal fun DetailPlayerSection(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+                val quality = remember(record.id, record.format, record.sampleRateHz, record.bitrateKbps, record.channels, record.waveformPoints) {
+                    AudioQualityScorer.analyzeTrack(record)
+                }
+                val specParts = remember(record.format, record.bitrateKbps, quality) {
+                    buildList {
+                        add(record.format.uppercase())
+                        if (record.bitrateKbps > 0) add("${record.bitrateKbps} kbps")
+                        quality.sampleRateLabel?.let { add(it) }
+                        add(quality.tier.label)
+                    }.joinToString(" · ")
+                }
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -188,13 +203,45 @@ internal fun DetailPlayerSection(
                         modifier = Modifier
                             .clip(Studio.pill)
                             .background(c.accentSoft)
+                            .border(0.6.dp, c.accent.copy(alpha = 0.25f), Studio.pill)
                             .padding(horizontal = 10.dp, vertical = 4.dp)
+                            .testTag("detail_spec_pill")
                     ) {
                         Text(
-                            text = "${record.format.uppercase()} • ${record.bitrateKbps} kbps • ${record.sampleRateHz / 1000} kHz",
+                            text = specParts,
                             style = StudioType.mono,
                             color = c.accent
                         )
+                    }
+                    if (quality.crestFactorDb != null) {
+                        Box(
+                            modifier = Modifier
+                                .clip(Studio.pill)
+                                .background(c.surfaceHighlight)
+                                .padding(horizontal = 9.dp, vertical = 4.dp)
+                                .testTag("detail_crest_pill")
+                        ) {
+                            Text(
+                                text = String.format(java.util.Locale.US, "%.1f dB crest", quality.crestFactorDb),
+                                style = StudioType.mono,
+                                color = c.labelSecondary
+                            )
+                        }
+                    }
+                    if (quality.hasPeakWarning) {
+                        Box(
+                            modifier = Modifier
+                                .clip(Studio.pill)
+                                .background(c.warning.copy(alpha = 0.16f))
+                                .padding(horizontal = 9.dp, vertical = 4.dp)
+                                .testTag("detail_peak_warn_pill")
+                        ) {
+                            Text(
+                                text = "Peak Hot",
+                                style = StudioType.mono,
+                                color = c.warning
+                            )
+                        }
                     }
                     if (hasActiveFx) {
                         Box(
@@ -290,11 +337,37 @@ internal fun DetailPlayerSection(
                             color = if (scrubAuditionEnabled) c.accent else c.labelSecondary
                         )
                     }
-                    Text(
-                        text = AudioRepository.formatDuration(record.durationMs),
-                        style = StudioType.mono,
-                        color = c.labelSecondary
-                    )
+                    var showRemaining by rememberSaveable(record.id) { mutableStateOf(false) }
+                    val remainingMs = (record.durationMs - currentPositionMs).coerceAtLeast(0L)
+                    Box(
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .clip(Studio.pill)
+                            .clickable(role = Role.Button) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                showRemaining = !showRemaining
+                            }
+                            .semantics {
+                                contentDescription = if (showRemaining) {
+                                    "Showing time remaining, tap to show total duration"
+                                } else {
+                                    "Showing total duration, tap to show time remaining"
+                                }
+                            }
+                            .padding(horizontal = 6.dp)
+                            .testTag("detail_duration_toggle"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = if (showRemaining) {
+                                "-${AudioRepository.formatDuration(remainingMs)}"
+                            } else {
+                                AudioRepository.formatDuration(record.durationMs)
+                            },
+                            style = StudioType.mono,
+                            color = c.labelSecondary
+                        )
+                    }
                 }
             }
 

@@ -50,8 +50,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -72,6 +75,8 @@ import com.example.ui.components.GroupedCard
 import com.example.ui.components.PrimaryButton
 import com.example.ui.components.SecondaryButton
 import com.example.ui.components.StudioProgress
+import com.example.domain.AudioQualityScorer
+import com.example.domain.AudioQualityTier
 import com.example.domain.LibraryDensity
 import com.example.domain.TrackCardBadge
 import com.example.ui.theme.LocalStudioCustomization
@@ -106,6 +111,10 @@ internal fun LibraryTrackCard(
     val compact = custom.libraryDensity == LibraryDensity.COMPACT
     val badges = custom.visibleCardBadges
     var menuExpanded by remember { mutableStateOf(false) }
+    val badgeShape = remember { RoundedCornerShape(6.dp) }
+    val quality = remember(record.id, record.format, record.sampleRateHz, record.bitrateKbps, record.channels, record.waveformPoints) {
+        AudioQualityScorer.analyzeTrack(record)
+    }
 
     GroupedCard(
         accentTint = if (isThisCurrent) c.accent else null,
@@ -217,44 +226,48 @@ internal fun LibraryTrackCard(
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             if (showFormat) {
-                                val badgeShape = remember { RoundedCornerShape(6.dp) }
-                                val rateLabel = when {
-                                    record.sampleRateHz <= 0 -> null
-                                    record.sampleRateHz % 1000 == 0 -> "${record.sampleRateHz / 1000} kHz"
-                                    else -> String.format(java.util.Locale.US, "%.1f kHz", record.sampleRateHz / 1000f)
-                                }
-                                val channelLabel = when {
-                                    record.channels >= 2 -> "Stereo"
-                                    record.channels == 1 -> "Mono"
-                                    else -> null
-                                }
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.CenterVertically)
+                                        .clip(badgeShape)
+                                        .background(c.accentSoft)
+                                        .border(0.6.dp, c.accent.copy(alpha = 0.26f), badgeShape)
+                                        .padding(horizontal = 6.dp, vertical = 2.dp)
                                 ) {
+                                    Text(
+                                        text = record.format.uppercase(),
+                                        style = StudioType.mono,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = c.accent
+                                    )
+                                }
+                                if (!compact && (quality.tier == AudioQualityTier.HI_RES || quality.tier == AudioQualityTier.LOSSLESS)) {
                                     Box(
                                         modifier = Modifier
+                                            .align(Alignment.CenterVertically)
                                             .clip(badgeShape)
-                                            .background(c.accentSoft)
-                                            .border(0.6.dp, c.accent.copy(alpha = 0.26f), badgeShape)
-                                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                                            .background(c.success.copy(alpha = 0.14f))
+                                            .padding(horizontal = 5.dp, vertical = 2.dp)
+                                            .testTag("track_tier_${record.id}")
                                     ) {
                                         Text(
-                                            text = record.format.uppercase(),
+                                            text = quality.tier.label,
                                             style = StudioType.mono,
-                                            fontSize = 10.sp,
-                                            fontWeight = FontWeight.Medium,
-                                            color = c.accent
+                                            fontSize = 9.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = c.success
                                         )
                                     }
-                                    if (!compact && (rateLabel != null || channelLabel != null)) {
-                                        Text(
-                                            text = listOfNotNull(rateLabel, channelLabel).joinToString(" · "),
-                                            style = StudioType.mono,
-                                            fontSize = 10.sp,
-                                            color = c.labelTertiary
-                                        )
-                                    }
+                                }
+                                if (!compact && quality.shortSpec.isNotBlank()) {
+                                    Text(
+                                        text = quality.shortSpec,
+                                        style = StudioType.mono,
+                                        fontSize = 10.sp,
+                                        color = c.labelTertiary,
+                                        modifier = Modifier.align(Alignment.CenterVertically)
+                                    )
                                 }
                             }
                             if (showDuration) {
@@ -419,6 +432,23 @@ internal fun LibraryTrackCard(
                                     )
                                 }
                             }
+                            if (quality.hasPeakWarning) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(badgeShape)
+                                        .background(c.warning.copy(alpha = 0.16f))
+                                        .padding(horizontal = 5.dp, vertical = 2.dp)
+                                        .testTag("track_peak_warn_${record.id}")
+                                ) {
+                                    Text(
+                                        text = "Peak Hot",
+                                        style = StudioType.mono,
+                                        fontSize = 9.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = c.warning
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -500,11 +530,80 @@ internal fun LibraryTrackCard(
                 }
             }
 
-            if (isThisCurrent && playbackProgress > 0f) {
+            val waveform = record.waveformList
+            if (!compact && waveform.size >= 8) {
+                MiniWaveformStrip(
+                    waveform = waveform,
+                    progress = if (isThisCurrent) playbackProgress.coerceIn(0f, 1f) else 0f,
+                    isActive = isThisCurrent,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(16.dp)
+                        .testTag("library_mini_wave_${record.id}")
+                )
+            } else if (isThisCurrent && playbackProgress > 0f) {
                 StudioProgress(fraction = playbackProgress)
             }
         }
     }
+}
+
+@Composable
+private fun MiniWaveformStrip(
+    waveform: List<Float>,
+    progress: Float,
+    isActive: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val c = Studio.colors
+    val activeColor = c.accent
+    val inactiveColor = if (isActive) {
+        c.labelTertiary.copy(alpha = 0.36f)
+    } else {
+        c.labelTertiary.copy(alpha = 0.24f)
+    }
+    val sampled = remember(waveform) {
+        val targetBars = 48
+        if (waveform.size <= targetBars) waveform
+        else List(targetBars) { i ->
+            val start = (i * waveform.size) / targetBars
+            val end = (((i + 1) * waveform.size) / targetBars).coerceAtLeast(start + 1).coerceAtMost(waveform.size)
+            var maxAmp = 0f
+            for (j in start until end) {
+                val a = kotlin.math.abs(waveform[j])
+                if (a > maxAmp) maxAmp = a
+            }
+            maxAmp.coerceIn(0.06f, 1f)
+        }
+    }
+
+    Box(
+        modifier = modifier.drawWithCache {
+            val w = size.width
+            val h = size.height
+            val cy = h / 2f
+            val count = sampled.size.coerceAtLeast(1)
+            val step = w / count.toFloat()
+            val strokeW = (step * 0.56f).coerceIn(1.5.dp.toPx(), 3.dp.toPx())
+            val maxHalf = (h * 0.44f).coerceAtLeast(2f)
+
+            onDrawBehind {
+                for (i in sampled.indices) {
+                    val x = (i + 0.5f) * step
+                    val frac = i.toFloat() / count.toFloat()
+                    val amp = sampled[i].coerceIn(0.08f, 1f)
+                    val half = amp * maxHalf
+                    drawLine(
+                        color = if (isActive && frac <= progress) activeColor else inactiveColor,
+                        start = Offset(x, cy - half),
+                        end = Offset(x, cy + half),
+                        strokeWidth = strokeW,
+                        cap = StrokeCap.Round
+                    )
+                }
+            }
+        }
+    )
 }
 
 @Composable

@@ -41,6 +41,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -48,6 +49,8 @@ import com.example.data.AudioEntity
 import com.example.data.BookmarkEntity
 import com.example.data.PlaylistEntity
 import com.example.data.PlaylistWithTracks
+import com.example.data.AudioRepository
+import com.example.domain.AudioQualityScorer
 import com.example.domain.LibraryDensity
 import com.example.domain.LibraryHealthChecker
 import com.example.domain.LibrarySwipeAction
@@ -284,6 +287,33 @@ fun LibraryScreen(
                 onSearchQueryChange = { searchQuery = it },
                 onSelectSearchScope = { searchScope = it }
             )
+
+            if (records.isNotEmpty()) {
+                val insights = remember(records) { AudioQualityScorer.summarizeLibrary(records) }
+                val summaryParts = remember(insights) {
+                    buildList {
+                        add(insights.formattedDuration)
+                        if (insights.losslessCount > 0) {
+                            add("${insights.losslessCount} lossless")
+                        }
+                        if (insights.totalBytes > 0L) {
+                            add(AudioRepository.formatFileSize(insights.totalBytes))
+                        }
+                        if (insights.averageBitrateKbps > 0) {
+                            add("avg ${insights.averageBitrateKbps} kbps")
+                        }
+                    }.joinToString(" · ")
+                }
+                Text(
+                    text = summaryParts,
+                    style = StudioType.mono,
+                    color = c.labelTertiary,
+                    maxLines = 1,
+                    modifier = Modifier
+                        .padding(top = 6.dp, bottom = 2.dp)
+                        .testTag("library_telemetry_strip")
+                )
+            }
 
             Spacer(modifier = Modifier.height(10.dp))
 
