@@ -184,6 +184,7 @@ fun AudioDetailScreen(
     onGenerateAiCoverArt: (style: CoverArtStyle, customPrompt: String, useProModel: Boolean, remixExisting: Boolean) -> Unit = { _, _, _, _ -> },
     onCancelAiCoverJob: () -> Unit = {},
     onExportAudiogram: () -> Unit = {},
+    onOpenAudiogramForRange: ((Long, Long) -> Unit)? = null,
     scrubAuditionEnabled: Boolean = false,
     onToggleScrubAudition: (Boolean) -> Unit = {},
     onScrubAudition: ((Float) -> Unit)? = null,
@@ -208,6 +209,18 @@ fun AudioDetailScreen(
     onHumNotchPresetChange: (com.example.dsp.HumNotchPreset) -> Unit = {},
     onRemoveDeadAir: () -> Unit = {},
     onSnapLoopToBpm: ((Int) -> Unit)? = null,
+    savedPhraseLoops: List<com.example.domain.SavedPhraseLoop> = emptyList(),
+    onSavePhraseLoop: (com.example.domain.SavedPhraseLoop) -> Unit = {},
+    onDeletePhraseLoop: (String) -> Unit = {},
+    onApplyPracticeLoop: (startMs: Long, endMs: Long, speed: Float) -> Unit = { _, _, _ -> },
+    onPausePlayback: () -> Unit = {},
+    onResumePlayback: () -> Unit = {},
+    onOpenZenPlayer: (() -> Unit)? = null,
+    onOpenQuoteCard: (() -> Unit)? = null,
+    onAuditionSoundbite: (Long, Long) -> Unit = { s, _ ->
+        val dur = record.durationMs.coerceAtLeast(1L)
+        onSeek((s.toFloat() / dur.toFloat()).coerceIn(0f, 1f))
+    },
     onShowMessage: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -430,12 +443,15 @@ fun AudioDetailScreen(
                                 onAddBookmark = onAddBookmark,
                                 onDeleteBookmark = onDeleteBookmark,
                                 hasActiveFx = hasActiveFx,
+                                masteringBypassActive = masteringBypassActive,
+                                onToggleMasteringBypass = onToggleMasteringBypass,
                                 equalizerState = equalizerState,
                                 masteringCompress = masteringCompress,
                                 scrubAuditionEnabled = scrubAuditionEnabled,
                                 onToggleScrubAudition = onToggleScrubAudition,
                                 onScrubAudition = onScrubAudition,
                                 onScrubEnd = onScrubEnd,
+                                onOpenZenPlayer = onOpenZenPlayer,
                                 onShowMessage = onShowMessage
                             )
                         }
@@ -452,6 +468,61 @@ fun AudioDetailScreen(
                                         onSeek(fraction)
                                     }
                                 )
+                            }
+                        }
+
+                        item {
+                            PracticeLoopAndBpmCard(
+                                recordId = record.id,
+                                durationMs = record.durationMs,
+                                currentPositionMs = currentPositionMs,
+                                isPlaying = isPlaying,
+                                abLoopStartMs = abLoopStartMs,
+                                abLoopEndMs = abLoopEndMs,
+                                savedLoops = savedPhraseLoops,
+                                onSaveLoop = onSavePhraseLoop,
+                                onDeleteLoop = onDeletePhraseLoop,
+                                onApplyLoop = onApplyPracticeLoop,
+                                onClearLoop = onClearAbLoop,
+                                onPausePlayback = onPausePlayback,
+                                onResumePlayback = onResumePlayback
+                            )
+                        }
+
+                        item {
+                            SoundbiteFinderCard(
+                                waveform = record.waveformList,
+                                durationMs = record.durationMs,
+                                lyricsText = record.lyricsText,
+                                transcriptText = record.transcriptText,
+                                onAuditionRange = onAuditionSoundbite,
+                                onOpenAudiogram = { s, e ->
+                                    onOpenAudiogramForRange?.invoke(s, e) ?: onExportAudiogram()
+                                }
+                            )
+                        }
+
+                        if (onOpenQuoteCard != null) {
+                            item {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 52.dp)
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(c.accentSoft)
+                                        .clickable { onOpenQuoteCard() }
+                                        .padding(horizontal = 16.dp, vertical = 14.dp)
+                                        .testTag("detail_open_quote_card_btn"),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center
+                                ) {
+                                    Text(
+                                        text = "Create Editorial Quote Card PNG",
+                                        style = StudioType.subhead,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = c.accent
+                                    )
+                                }
                             }
                         }
                     }

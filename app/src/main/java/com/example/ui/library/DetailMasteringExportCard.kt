@@ -28,7 +28,11 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -40,6 +44,10 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.AudioEntity
+import com.example.domain.AudioQualityScorer
+import com.example.domain.LoudnessHeadroomState
+import com.example.domain.LoudnessTargetEvaluator
+import com.example.domain.MasteringLufsTarget
 import com.example.domain.OutputFormat
 import com.example.dsp.AudioEqualizerHelper
 import com.example.dsp.ChapterMarker
@@ -143,6 +151,83 @@ internal fun DetailMasteringExportCard(
             Hairline()
 
             Text(text = "MASTERING DSP", style = StudioType.sectionLabel, color = c.labelSecondary)
+
+            // Streaming LUFS Target Selector & Live Delta Readout
+            var selectedLufsTarget by rememberSaveable(record.id) {
+                mutableStateOf(MasteringLufsTarget.STREAMING_14.name)
+            }
+            val activeLufsTarget = remember(selectedLufsTarget) {
+                MasteringLufsTarget.entries.firstOrNull { it.name == selectedLufsTarget }
+                    ?: MasteringLufsTarget.STREAMING_14
+            }
+            val quality = remember(record.id, record.format, record.sampleRateHz, record.bitrateKbps, record.channels, record.waveformPoints) {
+                AudioQualityScorer.analyzeTrack(record)
+            }
+            val lufsEstimate = remember(quality.estimatedLufs, quality.peakDbfs, activeLufsTarget) {
+                LoudnessTargetEvaluator.evaluate(quality.estimatedLufs?.toDouble(), quality.peakDbfs?.toDouble(), activeLufsTarget)
+            }
+            val stateColor = when (lufsEstimate.state) {
+                LoudnessHeadroomState.ON_TARGET -> c.success
+                LoudnessHeadroomState.NEEDS_BOOST -> c.accent
+                LoudnessHeadroomState.HOT_TRIM -> c.warning
+                LoudnessHeadroomState.CLIP_RISK -> c.danger
+            }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(c.surfaceHighlight.copy(alpha = if (c.isDark) 0.55f else 0.72f))
+                    .border(0.65.dp, c.glassStroke, RoundedCornerShape(14.dp))
+                    .padding(12.dp)
+                    .testTag("lufs_target_panel"),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "LOUDNESS TARGET",
+                        style = StudioType.mono,
+                        color = c.labelSecondary
+                    )
+                    Text(
+                        text = "${lufsEstimate.formattedDelta} · ${lufsEstimate.state.label}",
+                        style = StudioType.mono,
+                        fontWeight = FontWeight.SemiBold,
+                        color = stateColor,
+                        modifier = Modifier.testTag("lufs_delta_readout")
+                    )
+                }
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    MasteringLufsTarget.entries.forEach { target ->
+                        StudioFilterChip(
+                            label = "${target.label} ${target.shortLabel}",
+                            selected = target == activeLufsTarget,
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                selectedLufsTarget = target.name
+                            },
+                            modifier = Modifier.testTag("lufs_target_${target.name.lowercase()}")
+                        )
+                    }
+                }
+                com.example.ui.components.StudioProgress(
+                    fraction = lufsEstimate.headroomFraction,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Text(
+                    text = activeLufsTarget.summary + (quality.estimatedLufs?.let {
+                        String.format(java.util.Locale.US, " · Est. %.1f LUFS", it)
+                    } ?: ""),
+                    style = StudioType.caption,
+                    color = c.labelSecondary
+                )
+            }
 
             Row(
                 modifier = Modifier

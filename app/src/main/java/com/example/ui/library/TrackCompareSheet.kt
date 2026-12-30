@@ -56,6 +56,7 @@ import java.util.Locale
 fun TrackCompareSheet(
     trackA: AudioEntity,
     trackB: AudioEntity,
+    onOpenCrossfadeDeck: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val c = Studio.colors
@@ -173,6 +174,13 @@ fun TrackCompareSheet(
                 },
                 modifier = Modifier.testTag("compare_scan_bpm_key_btn")
             )
+            if (onOpenCrossfadeDeck != null) {
+                SecondaryButton(
+                    text = "Open Live A/B Crossfader Deck",
+                    onClick = onOpenCrossfadeDeck,
+                    modifier = Modifier.testTag("compare_open_crossfade_deck_btn")
+                )
+            }
         }
     }
 }

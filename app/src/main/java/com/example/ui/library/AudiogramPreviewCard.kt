@@ -57,6 +57,8 @@ import com.example.export.AudiogramBackgroundHelper
 import com.example.export.AudiogramBackgroundMode
 import com.example.export.AudiogramCaptionPosition
 import com.example.export.AudiogramFontStyle
+import com.example.export.AudiogramFrameLayout
+import com.example.export.AudiogramGrainPattern
 import com.example.export.AudiogramStyleConfig
 import com.example.export.AudiogramTheme
 import com.example.export.AudiogramWatermarkPosition
@@ -85,7 +87,8 @@ internal fun AudiogramPreviewCard(
     aspect: AudiogramAspect,
     includeCaptions: Boolean,
     styleConfig: AudiogramStyleConfig,
-    accentColor: Color
+    accentColor: Color,
+    chapterMarkers: List<com.example.domain.AudiogramChapterMarker> = emptyList()
 ) {
     val theme = styleConfig.theme
     val brandFont = remember(styleConfig.fontStyle) { audiogramFontFamily(styleConfig.fontStyle) }
@@ -184,7 +187,8 @@ internal fun AudiogramPreviewCard(
                     )
                 }
             }
-            if (styleConfig.showVignette || styleConfig.showParticles || styleConfig.showRadialGlow) {
+            if (styleConfig.showVignette || styleConfig.showParticles || styleConfig.showRadialGlow || styleConfig.showFilmGrain) {
+                val grainSpecks = remember { AudiogramGrainPattern.sampleSpecks(count = 160, seed = 7331) }
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     if (styleConfig.showVignette) {
                         drawRect(
@@ -229,6 +233,16 @@ internal fun AudiogramPreviewCard(
                             center = Offset(size.width * 0.5f, size.height * 0.34f)
                         )
                     }
+                    if (styleConfig.showFilmGrain) {
+                        grainSpecks.forEach { sp ->
+                            val col = if (sp.isBright) Color.White else Color.Black
+                            drawRect(
+                                color = col.copy(alpha = if (theme.isLightSurface) sp.alpha * 0.9f else sp.alpha * 1.4f),
+                                topLeft = Offset(sp.xFraction * size.width, sp.yFraction * size.height),
+                                size = Size(1.8f, 1.8f)
+                            )
+                        }
+                    }
                 }
             }
             Box(
@@ -256,6 +270,147 @@ internal fun AudiogramPreviewCard(
                     )
                 }
 
+                val activeChapter = remember(chapterMarkers, previewTimeSec, record.durationMs) {
+                    if (chapterMarkers.isEmpty()) null
+                    else {
+                        val previewPosMs = ((previewTimeSec / 12f) % 1f * record.durationMs.coerceAtLeast(10_000L)).toLong()
+                        com.example.domain.AudiogramChapterTimeline.resolveAt(chapterMarkers, previewPosMs)
+                    }
+                }
+                if (activeChapter != null && activeChapter.crossfadeAlpha > 0.05f) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(Color(theme.captionBoxArgb).copy(alpha = (0.85f * activeChapter.crossfadeAlpha)))
+                            .border(0.6.dp, accentColor.copy(alpha = 0.45f * activeChapter.crossfadeAlpha), RoundedCornerShape(999.dp))
+                            .padding(horizontal = 7.dp, vertical = 2.dp)
+                            .testTag("audiogram_chapter_badge")
+                    ) {
+                        Text(
+                            text = "${activeChapter.chapterIndex}/${activeChapter.totalChapters} · ${activeChapter.activeTitle}",
+                            fontSize = 7.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = brandFont,
+                            color = Color(theme.captionTextArgb).copy(alpha = activeChapter.crossfadeAlpha),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                if (styleConfig.frameLayout == AudiogramFrameLayout.EDITORIAL_SPLIT) {
+                    Column(
+                        modifier = Modifier.fillMaxSize(),
+                        verticalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .border(0.85.dp, accentColor.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
+                                    .padding(2.dp)
+                            ) {
+                                AlbumCoverArt(
+                                    albumArtUri = record.albumArtUri,
+                                    title = record.title,
+                                    size = 52.dp,
+                                    cornerRadius = 8.dp
+                                )
+                            }
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Text(
+                                    text = "FEATURED AUDIO",
+                                    fontSize = 7.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    fontFamily = brandFont,
+                                    color = accentColor,
+                                    maxLines = 1
+                                )
+                                Text(
+                                    text = record.title,
+                                    style = StudioType.footnote,
+                                    fontWeight = FontWeight.Bold,
+                                    fontFamily = brandFont,
+                                    color = Color(theme.titleArgb),
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "${record.artist} • ${AudioRepository.formatDuration(minOf(record.durationMs, 180_000L))}",
+                                    style = StudioType.caption,
+                                    fontSize = 8.sp,
+                                    fontFamily = brandFont,
+                                    color = Color(theme.subtitleArgb),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(24.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Canvas(modifier = Modifier.fillMaxSize()) {
+                                val count = 24
+                                val slotW = size.width / count
+                                val barW = slotW * 0.52f
+                                for (i in 0 until count) {
+                                    val amp = waveform[(i * waveform.size / count).coerceIn(0, waveform.lastIndex)]
+                                    val h = (amp * size.height).coerceIn(3.dp.toPx(), size.height)
+                                    drawRoundRect(
+                                        color = if (i < count / 2) accentColor else Color(theme.inactiveWaveArgb),
+                                        topLeft = Offset(i * slotW + (slotW - barW) / 2f, (size.height - h) / 2f),
+                                        size = Size(barW, h),
+                                        cornerRadius = CornerRadius(barW / 2f, barW / 2f)
+                                    )
+                                }
+                            }
+                        }
+
+                        if (includeCaptions) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(Color(theme.captionBoxArgb))
+                                    .padding(horizontal = 8.dp, vertical = 3.dp)
+                            ) {
+                                Text(
+                                    text = sampleCaption,
+                                    fontSize = (9f * styleConfig.captionScale.scaleMultiplier).sp,
+                                    fontWeight = FontWeight.Bold,
+                                    fontFamily = brandFont,
+                                    color = Color(theme.captionTextArgb),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        } else if (styleConfig.showWatermark &&
+                            styleConfig.sanitizedWatermark.isNotEmpty() &&
+                            styleConfig.watermarkPosition == AudiogramWatermarkPosition.BOTTOM_CENTER
+                        ) {
+                            Text(
+                                text = styleConfig.sanitizedWatermark,
+                                fontSize = 8.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFamily = brandFont,
+                                color = Color(theme.subtitleArgb).copy(alpha = 0.78f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                } else {
                 Column(
                     modifier = Modifier.fillMaxSize(),
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -427,6 +582,7 @@ internal fun AudiogramPreviewCard(
                             )
                         }
                     }
+                }
                 }
             }
         }

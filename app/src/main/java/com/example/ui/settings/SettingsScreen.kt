@@ -84,6 +84,12 @@ fun SettingsScreen(
     onUpdateCustomization: ((StudioCustomizationConfig) -> StudioCustomizationConfig) -> Unit = {},
     onSetCustomAccentHex: (Long?) -> Unit = {},
     onSaveExportFolders: (String, String) -> Unit = { _, _ -> },
+    libraryRecords: List<com.example.data.AudioEntity> = emptyList(),
+    exportHistory: List<com.example.domain.ExportHistoryEntry> = emptyList(),
+    onReShareExport: (com.example.domain.ExportHistoryEntry) -> Unit = {},
+    onClearExportHistory: () -> Unit = {},
+    pinnedTools: List<com.example.domain.PinnedToolKey> = com.example.domain.PinnedToolsCodec.DEFAULT_PINS,
+    onCustomizeQuickPins: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val c = Studio.colors
@@ -203,6 +209,10 @@ fun SettingsScreen(
                     onCaptureWorkflowChange = onCaptureWorkflowChange,
                     onShareWorkflowChange = onShareWorkflowChange
                 )
+                SettingsQuickPinsCard(
+                    pinnedTools = pinnedTools,
+                    onCustomizeClick = onCustomizeQuickPins
+                )
             }
         }
 
@@ -213,6 +223,12 @@ fun SettingsScreen(
                 icon = Icons.Default.CloudSync,
                 testTag = "settings_expand_storage_btn"
             ) {
+                CreatorInsightsCard(records = libraryRecords)
+                ExportHistoryCard(
+                    entries = exportHistory,
+                    onReShare = onReShareExport,
+                    onClearHistory = onClearExportHistory
+                )
                 SettingsStorageDashboardCard(
                     onToastMessage = onToastMessage
                 )

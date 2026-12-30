@@ -304,6 +304,8 @@ fun Modifier.glass(
         alpha = (if (accentTint != null) (if (c.isDark) 0.26f else 0.16f) else (if (c.isDark) 0.38f else 0.09f)) * effectiveIntensity
     )
 
+    val topSheenAlpha = ((if (c.isDark) 0.08f else 0.34f) * effectiveIntensity).coerceIn(0f, 0.42f)
+
     return this
         .then(
             if (shadowElevation > 0.5f) {
@@ -317,5 +319,19 @@ fun Modifier.glass(
         )
         .clip(shape)
         .background(brush = fillBrush)
+        .drawWithCache {
+            val sheenHeight = (size.height * 0.28f).coerceAtMost(28.dp.toPx()).coerceAtLeast(1f)
+            val sheenBrush = Brush.verticalGradient(
+                colors = listOf(
+                    Color.White.copy(alpha = topSheenAlpha),
+                    Color.Transparent
+                ),
+                startY = 0f,
+                endY = sheenHeight
+            )
+            onDrawBehind {
+                drawRect(brush = sheenBrush)
+            }
+        }
         .border(width = if (elevated) 1.dp else 0.85.dp, brush = rimBrush, shape = shape)
 }

@@ -66,7 +66,8 @@ internal fun StudioAudioDetailPane(
     bottomClearance: Dp,
     textActions: DetailActions,
     viewModel: ExtractionViewModel,
-    onSafeStartChooser: (Intent, String) -> Unit
+    onSafeStartChooser: (Intent, String) -> Unit,
+    onOpenZenPlayer: (() -> Unit)? = null
 ) {
     val queueIds = if (uiState.playbackQueueIds.isNotEmpty()) {
         uiState.playbackQueueIds
@@ -216,6 +217,7 @@ internal fun StudioAudioDetailPane(
         },
         onCancelAiCoverJob = { viewModel.cancelAiCoverJob() },
         onExportAudiogram = { viewModel.openAudiogramSheet(record) },
+        onOpenAudiogramForRange = { s, e -> viewModel.openAudiogramSheetWithRange(record, s, e) },
         gainEnvelope = activeEnvelope,
         onUpdateGainEnvelope = { viewModel.updateGainEnvelopeForTrack(record.id, it) },
         masteringBypassActive = uiState.masteringBypassActive,
@@ -267,7 +269,21 @@ internal fun StudioAudioDetailPane(
         humNotchPreset = uiState.humNotchPreset,
         onHumNotchPresetChange = { viewModel.setHumNotchPreset(it) },
         onRemoveDeadAir = { viewModel.removeDeadAirAndSave(record) },
+        savedPhraseLoops = uiState.savedPhraseLoops.filter { it.recordId == record.id },
+        onSavePhraseLoop = { viewModel.savePhraseLoop(it) },
+        onDeletePhraseLoop = { viewModel.deletePhraseLoop(it) },
+        onApplyPracticeLoop = { s, e, spd -> viewModel.applyPracticeLoop(s, e, spd) },
+        onPausePlayback = { if (uiState.isPlaying) viewModel.togglePlayRecord(record) },
+        onResumePlayback = { if (!uiState.isPlaying) viewModel.togglePlayRecord(record) },
         onSnapLoopToBpm = { bpm -> viewModel.snapAbLoopToBpm(bpm) },
+        onOpenZenPlayer = onOpenZenPlayer,
+        onOpenQuoteCard = { viewModel.openQuoteCardSheet(record) },
+        onAuditionSoundbite = { startMs, endMs ->
+            viewModel.applyPracticeLoop(startMs, endMs, uiState.playbackSpeed)
+            if (!uiState.isPlaying || uiState.currentlyPlayingRecord?.id != record.id) {
+                viewModel.togglePlayRecord(record)
+            }
+        },
         onShowMessage = { viewModel.showToast(it) }
     )
 }
@@ -379,6 +395,9 @@ internal fun StudioLibraryPane(
             viewModel.openRssDialog("Selected Tracks", selected)
         },
         onOpenComparePair = { a, b -> viewModel.openTrackComparePair(a, b) },
+        onSetLibraryViewMode = { mode ->
+            viewModel.updateCustomization { it.copy(libraryViewMode = mode) }
+        },
         modifier = modifier
     )
 }

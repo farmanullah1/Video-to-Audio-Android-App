@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Spacer
@@ -33,10 +34,15 @@ import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -51,6 +57,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.example.data.AudioRepository
 import com.example.domain.MediaProbe
+import com.example.domain.QueueWaveformMath
 import com.example.ui.components.AlbumCoverArt
 import com.example.ui.components.GroupedCard
 import com.example.ui.components.PrimaryButton
@@ -357,6 +364,37 @@ private fun QueueProbeCard(
                         color = c.danger
                     )
                 }
+            } else {
+                val previewBars = remember(probe.displayName, probe.durationMs) {
+                    QueueWaveformMath.derivePreviewBars(probe.displayName, probe.durationMs, count = 32)
+                }
+                val activeColor = c.accent.copy(alpha = if (c.isDark) 0.58f else 0.48f)
+                val mutedColor = c.labelTertiary.copy(alpha = if (c.isDark) 0.34f else 0.28f)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(16.dp)
+                        .testTag("queue_waveform_${probe.displayName}")
+                        .drawWithCache {
+                            val count = previewBars.size
+                            val slotW = size.width / count.coerceAtLeast(1)
+                            val barW = (slotW * 0.56f).coerceAtLeast(2f)
+                            val rad = CornerRadius(barW / 2f, barW / 2f)
+                            onDrawBehind {
+                                previewBars.forEachIndexed { idx, amp ->
+                                    val h = (amp * size.height).coerceIn(3f, size.height)
+                                    val x = idx * slotW + (slotW - barW) / 2f
+                                    val y = (size.height - h) / 2f
+                                    drawRoundRect(
+                                        color = if (idx < count / 3) activeColor else mutedColor,
+                                        topLeft = Offset(x, y),
+                                        size = Size(barW, h),
+                                        cornerRadius = rad
+                                    )
+                                }
+                            }
+                        }
+                )
             }
         }
     }

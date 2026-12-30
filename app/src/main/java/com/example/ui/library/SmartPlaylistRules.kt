@@ -3,10 +3,14 @@ package com.example.ui.library
 import com.example.data.AudioEntity
 import com.example.data.DuplicateDetector
 import com.example.data.PlaylistWithTracks
+import com.example.domain.AudioQualityScorer
+import com.example.domain.AudioQualityTier
 
 enum class LibraryFilter(val label: String) {
     ALL("All"),
     PLAYLISTS("Playlists"),
+    LOSSLESS("Lossless"),
+    PEAK_HOT("Peak Hot"),
     VOICE_MEMOS("Voice Memos"),
     LONG_FORM("Long 10m+"),
     RECENT("Recent 7d"),
@@ -87,9 +91,22 @@ data class LibraryComputedStats(
                 records.count { it.collectionName.equals(col, ignoreCase = true) }
             }
             val recentCutoffMs = nowMs - (7L * 24L * 60L * 60L * 1000L)
+            var losslessCount = 0
+            var peakHotCount = 0
+            for (r in records) {
+                val report = AudioQualityScorer.analyzeTrack(r)
+                if (report.tier == AudioQualityTier.HI_RES || report.tier == AudioQualityTier.LOSSLESS) {
+                    losslessCount++
+                }
+                if (report.hasPeakWarning) {
+                    peakHotCount++
+                }
+            }
             val filterCounts = mapOf(
                 LibraryFilter.ALL to records.size,
                 LibraryFilter.PLAYLISTS to playlists.size,
+                LibraryFilter.LOSSLESS to losslessCount,
+                LibraryFilter.PEAK_HOT to peakHotCount,
                 LibraryFilter.VOICE_MEMOS to records.count(SmartAutoPlaylist.VOICE_MEMOS::matches),
                 LibraryFilter.LONG_FORM to records.count(SmartAutoPlaylist.LONG_CLIPS::matches),
                 LibraryFilter.RECENT to records.count { it.timestamp >= recentCutoffMs },
@@ -144,6 +161,11 @@ internal fun filterAndSortLibraryRecords(
 
         val matchesFilter = when (selectedFilter) {
             LibraryFilter.ALL, LibraryFilter.PLAYLISTS -> true
+            LibraryFilter.LOSSLESS -> {
+                val tier = AudioQualityScorer.classifyTier(record.format, record.sampleRateHz, record.bitrateKbps)
+                tier == AudioQualityTier.HI_RES || tier == AudioQualityTier.LOSSLESS
+            }
+            LibraryFilter.PEAK_HOT -> AudioQualityScorer.analyzeTrack(record).hasPeakWarning
             LibraryFilter.VOICE_MEMOS -> SmartAutoPlaylist.VOICE_MEMOS.matches(record)
             LibraryFilter.LONG_FORM -> SmartAutoPlaylist.LONG_CLIPS.matches(record)
             LibraryFilter.RECENT -> record.timestamp >= recentCutoffMs

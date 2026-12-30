@@ -125,13 +125,17 @@ class AudioDetailAndDspEngineTest {
         }
 
         // Player Tab
-        composeTestRule.onNodeWithTag("player_play_pause", useUnmergedTree = true).performClick()
+        composeTestRule.onNodeWithTag("player_play_pause", useUnmergedTree = true)
+            .performScrollTo()
+            .performClick()
         composeTestRule.onNodeWithTag("add_bookmark_button", useUnmergedTree = true)
             .performScrollTo()
             .performClick()
         assertTrue(playToggled)
         assertTrue(bookmarkPinned)
-        composeTestRule.onNodeWithTag("detail_content_list").performTouchInput { swipeUp() }
+        composeTestRule.onNodeWithTag("detail_content_list").performTouchInput {
+            swipeUp(startY = centerY + 120f, endY = centerY - 120f)
+        }
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("bookmark_chip_1", useUnmergedTree = true)
             .assertIsDisplayed()

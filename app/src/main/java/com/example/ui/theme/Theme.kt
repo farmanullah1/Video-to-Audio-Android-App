@@ -48,15 +48,27 @@ val LocalStudioType = staticCompositionLocalOf { DefaultStudioTypography }
 val LocalOnAccentColor = staticCompositionLocalOf { Color.White }
 
 /**
- * Haptic trigger helper that automatically respects the user's [HapticIntensity] preference.
+ * Haptic trigger helper that automatically respects the user's [HapticIntensity] and [HapticFeelProfile] preferences.
  */
 class StudioHaptics(
     private val feedback: HapticFeedback,
-    private val intensity: HapticIntensity
+    private val intensity: HapticIntensity,
+    private val profile: com.example.domain.HapticFeelProfile = com.example.domain.HapticFeelProfile.CRISP
 ) {
     fun tick() {
-        if (intensity == HapticIntensity.FULL) {
-            feedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        if (intensity == HapticIntensity.OFF) return
+        when {
+            intensity == HapticIntensity.SUBTLE -> {
+                if (profile == com.example.domain.HapticFeelProfile.MECHANICAL) {
+                    feedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                }
+            }
+            profile == com.example.domain.HapticFeelProfile.MECHANICAL ->
+                feedback.performHapticFeedback(HapticFeedbackType.LongPress)
+            profile == com.example.domain.HapticFeelProfile.SOFT ->
+                feedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            else ->
+                feedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         }
     }
 
@@ -64,7 +76,11 @@ class StudioHaptics(
         when (intensity) {
             HapticIntensity.OFF -> Unit
             HapticIntensity.SUBTLE -> feedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-            HapticIntensity.FULL -> feedback.performHapticFeedback(HapticFeedbackType.LongPress)
+            HapticIntensity.FULL -> when (profile) {
+                com.example.domain.HapticFeelProfile.SOFT -> feedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                com.example.domain.HapticFeelProfile.CRISP -> feedback.performHapticFeedback(HapticFeedbackType.LongPress)
+                com.example.domain.HapticFeelProfile.MECHANICAL -> feedback.performHapticFeedback(HapticFeedbackType.LongPress)
+            }
         }
     }
 }
@@ -72,8 +88,10 @@ class StudioHaptics(
 @Composable
 fun rememberStudioHaptics(): StudioHaptics {
     val feedback = LocalHapticFeedback.current
-    val intensity = LocalStudioCustomization.current.hapticIntensity
-    return remember(feedback, intensity) { StudioHaptics(feedback, intensity) }
+    val custom = LocalStudioCustomization.current
+    return remember(feedback, custom.hapticIntensity, custom.hapticFeelProfile) {
+        StudioHaptics(feedback, custom.hapticIntensity, custom.hapticFeelProfile)
+    }
 }
 
 object Studio {

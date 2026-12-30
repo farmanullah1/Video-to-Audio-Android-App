@@ -23,6 +23,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.domain.HapticFeelProfile
+import com.example.domain.HapticIntensity
 import com.example.domain.PlayerArtworkStyle
 import com.example.domain.StudioCustomizationConfig
 import com.example.ui.components.GroupedCard
@@ -113,6 +115,19 @@ internal fun SettingsGraphicsEffectsCard(
             Hairline()
 
             GraphicsToggleRow(
+                title = "Bass-Reactive Ambient Glow",
+                subtitle = "Subtle warm pulse synced to low frequencies in Zen Player",
+                checked = config.ambientBassGlowEnabled,
+                testTag = "ambient_bass_glow_switch",
+                onToggle = { enabled ->
+                    haptics.tick()
+                    onUpdateCustomization { it.copy(ambientBassGlowEnabled = enabled) }
+                }
+            )
+
+            Hairline()
+
+            GraphicsToggleRow(
                 title = "Stereo L/R VU Meter",
                 subtitle = "Segmented LED level meters with peak-hold ticks",
                 checked = config.showStereoVuMeter,
@@ -135,6 +150,84 @@ internal fun SettingsGraphicsEffectsCard(
                     onUpdateCustomization { it.copy(glassShimmerEnabled = enabled) }
                 }
             )
+
+            Hairline()
+
+            GraphicsToggleRow(
+                title = "Simple Mode",
+                subtitle = "Hide secondary telemetry readouts and VU meters for a calmer view",
+                checked = config.simpleMode,
+                testTag = "settings_simple_mode_switch",
+                onToggle = { enabled ->
+                    haptics.tick()
+                    onUpdateCustomization { it.copy(simpleMode = enabled) }
+                }
+            )
+
+            Hairline()
+
+            Text(
+                text = "Haptic Feel Profile",
+                style = StudioType.body,
+                color = if (config.hapticIntensity == HapticIntensity.OFF) c.labelTertiary else c.label
+            )
+            Text(
+                text = if (config.hapticIntensity == HapticIntensity.OFF) {
+                    "Enable Haptic Intensity in Workflow settings to feel tactile responses"
+                } else {
+                    "Tune scrubbing detents, cue jumps, and transport feedback"
+                },
+                style = StudioType.caption,
+                color = c.labelSecondary
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                HapticFeelProfile.entries.forEach { profile ->
+                    val active = config.hapticFeelProfile == profile
+                    val enabled = config.hapticIntensity != HapticIntensity.OFF
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 52.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(
+                                when {
+                                    active && enabled -> c.accent
+                                    active -> c.surfaceHighlight
+                                    else -> c.surfaceElevated
+                                }
+                            )
+                            .border(
+                                0.75.dp,
+                                if (active && enabled) c.accent else c.separator,
+                                RoundedCornerShape(14.dp)
+                            )
+                            .clickable(enabled = enabled) {
+                                haptics.confirm()
+                                onUpdateCustomization { it.copy(hapticFeelProfile = profile) }
+                            }
+                            .padding(horizontal = 8.dp, vertical = 10.dp)
+                            .testTag("haptic_feel_${profile.name.lowercase()}"),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Text(
+                            text = profile.label,
+                            style = StudioType.caption,
+                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                            color = when {
+                                active && enabled -> Studio.onAccent
+                                !enabled -> c.labelTertiary
+                                else -> c.label
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
         }
     }
 }

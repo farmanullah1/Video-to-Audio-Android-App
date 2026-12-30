@@ -1,8 +1,12 @@
 package com.example.ui.library
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,6 +20,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
@@ -43,6 +50,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.data.AudioEntity
@@ -52,9 +60,15 @@ import com.example.data.PlaylistWithTracks
 import com.example.data.AudioRepository
 import com.example.domain.AudioQualityScorer
 import com.example.domain.LibraryDensity
+import com.example.domain.LibraryHealthBadgeMath
 import com.example.domain.LibraryHealthChecker
 import com.example.domain.LibrarySwipeAction
+import com.example.domain.LibraryViewMode
 import com.example.domain.NearDuplicateDetector
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.border
 import com.example.search.SearchScope
 import com.example.search.TranscriptSearchEngine
 import com.example.search.TranscriptSearchMatch
@@ -125,6 +139,7 @@ fun LibraryScreen(
     trackVersionTags: Map<Long, String> = emptyMap(),
     onBatchExportRss: (Set<Long>) -> Unit = {},
     onOpenComparePair: (AudioEntity, AudioEntity) -> Unit = { _, _ -> },
+    onSetLibraryViewMode: (LibraryViewMode) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val c = Studio.colors
@@ -270,6 +285,8 @@ fun LibraryScreen(
                 .background(headerBackdrop)
                 .padding(horizontal = Studio.screenPadding)
         ) {
+            val activeViewMode = LocalStudioCustomization.current.libraryViewMode
+            val headerHaptics = rememberStudioHaptics()
             LibraryHeaderControls(
                 recordCount = records.size,
                 sortOrder = sortOrder,
@@ -285,37 +302,121 @@ fun LibraryScreen(
                     if (!isSelectionMode) selectedIds = emptySet()
                 },
                 onSearchQueryChange = { searchQuery = it },
-                onSelectSearchScope = { searchScope = it }
+                onSelectSearchScope = { searchScope = it },
+                viewMode = activeViewMode,
+                onToggleViewMode = {
+                    headerHaptics.tick()
+                    val next = if (activeViewMode == LibraryViewMode.GRID) LibraryViewMode.LIST else LibraryViewMode.GRID
+                    onSetLibraryViewMode(next)
+                }
             )
 
-            if (records.isNotEmpty()) {
-                val insights = remember(records) { AudioQualityScorer.summarizeLibrary(records) }
-                val summaryParts = remember(insights) {
-                    buildList {
-                        add(insights.formattedDuration)
-                        if (insights.losslessCount > 0) {
-                            add("${insights.losslessCount} lossless")
+            val customForTelemetry = LocalStudioCustomization.current
+            val showTelemetry = records.isNotEmpty() && !customForTelemetry.simpleMode
+            val healthSummary = remember(records) { LibraryHealthBadgeMath.summarize(records) }
+            val showHealthPill = records.isNotEmpty() && !isSelectionMode && healthSummary.needsAttention
+            if (showTelemetry || showHealthPill) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (showTelemetry) {
+                        val insights = remember(records) { AudioQualityScorer.summarizeLibrary(records) }
+                        val summaryParts = remember(insights) {
+                            buildList {
+                                add(insights.formattedDuration)
+                                if (insights.losslessCount > 0) {
+                                    add("${insights.losslessCount} lossless")
+                                }
+                                if (insights.peakWarningCount > 0) {
+                                    add("${insights.peakWarningCount} peak hot")
+                                }
+                                if (insights.totalBytes > 0L) {
+                                    add(AudioRepository.formatFileSize(insights.totalBytes))
+                                }
+                                if (insights.averageBitrateKbps > 0) {
+                                    add("avg ${insights.averageBitrateKbps} kbps")
+                                }
+                            }.joinToString(" · ")
                         }
-                        if (insights.totalBytes > 0L) {
-                            add(AudioRepository.formatFileSize(insights.totalBytes))
+                        Text(
+                            text = summaryParts,
+                            style = StudioType.mono,
+                            color = if (insights.peakWarningCount > 0) c.warning else c.labelTertiary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("library_telemetry_strip")
+                        )
+                    } else {
+                        Spacer(modifier = Modifier.weight(1f))
+                    }
+
+                    if (showHealthPill) {
+                        val badgeText = buildList {
+                            if (healthSummary.duplicateGroups > 0) {
+                                add("${healthSummary.duplicateGroups} dup${if (healthSummary.duplicateGroups == 1) "" else "s"}")
+                            }
+                            if (healthSummary.estimatedReclaimableBytes > 0L) {
+                                add(AudioRepository.formatFileSize(healthSummary.estimatedReclaimableBytes))
+                            }
+                            if (healthSummary.missingMetadataCount > 0 && healthSummary.duplicateGroups == 0) {
+                                add("${healthSummary.missingMetadataCount} no artist")
+                            }
+                        }.joinToString(" · ")
+                        Box(
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable {
+                                    when {
+                                        healthSummary.duplicateGroups > 0 && stats.duplicateIds.isNotEmpty() -> {
+                                            onCleanDuplicates()
+                                        }
+                                        healthSummary.duplicateGroups > 0 && nearDuplicates.isNotEmpty() -> {
+                                            val pair = nearDuplicates.first()
+                                            onOpenComparePair(pair.trackA, pair.trackB)
+                                        }
+                                        healthSummary.missingMetadataCount > 0 -> {
+                                            selectedIds = records
+                                                .filter { it.artist.isBlank() || it.artist.equals("Unknown Artist", ignoreCase = true) }
+                                                .map { it.id }
+                                                .toSet()
+                                            showBatchCleanupWizard = true
+                                        }
+                                        else -> {
+                                            selectedFilter = LibraryFilter.ALL
+                                            isSelectionMode = true
+                                        }
+                                    }
+                                }
+                                .testTag("library_health_pill"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(c.warning.copy(alpha = 0.14f))
+                                    .border(0.75.dp, c.warning.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+                                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = badgeText,
+                                    style = StudioType.mono,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = c.warning,
+                                    maxLines = 1
+                                )
+                            }
                         }
-                        if (insights.averageBitrateKbps > 0) {
-                            add("avg ${insights.averageBitrateKbps} kbps")
-                        }
-                    }.joinToString(" · ")
+                    }
                 }
-                Text(
-                    text = summaryParts,
-                    style = StudioType.mono,
-                    color = c.labelTertiary,
-                    maxLines = 1,
-                    modifier = Modifier
-                        .padding(top = 6.dp, bottom = 2.dp)
-                        .testTag("library_telemetry_strip")
-                )
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(if (showHealthPill) 4.dp else 10.dp))
 
             LibraryFilterChipsRow(
                 filterCounts = stats.filterCounts,
@@ -541,22 +642,81 @@ fun LibraryScreen(
                 } else {
                     val customCfg = LocalStudioCustomization.current
                     val studioHaptics = rememberStudioHaptics()
+                    val pinnedFavorites = remember(records) {
+                        records.filter { it.favorite }.take(12)
+                    }
+                    if (!hasActiveFilter && !isSelectionMode && pinnedFavorites.isNotEmpty()) {
+                        LibraryPinnedFavoritesStrip(
+                            favorites = pinnedFavorites,
+                            currentlyPlayingId = currentlyPlayingId,
+                            isPlaying = isPlaying,
+                            onSelectRecord = onSelectRecord,
+                            onTogglePlay = onTogglePlay
+                        )
+                    }
                     val cardSpacing = if (customCfg.libraryDensity == LibraryDensity.COMPACT) 8.dp else 12.dp
                     val rightAction = customCfg.swipeRightAction
                     val leftAction = customCfg.swipeLeftAction
                     val allowSwipe = !isSelectionMode && (rightAction != LibrarySwipeAction.OFF || leftAction != LibrarySwipeAction.OFF)
 
-                    LazyColumn(
-                        state = listState,
-                        modifier = Modifier.fillMaxSize(),
-                        verticalArrangement = Arrangement.spacedBy(cardSpacing),
-                        contentPadding = PaddingValues(top = 8.dp, bottom = bottomClearance + 20.dp)
-                    ) {
-                        items(
-                            items = filteredRecords,
-                            key = { it.id },
-                            contentType = { "track_card" }
-                        ) { record ->
+                    AnimatedContent(
+                        targetState = customCfg.libraryViewMode,
+                        transitionSpec = {
+                            if (reduceMotion) fadeIn(tween(0)) togetherWith fadeOut(tween(0))
+                            else fadeIn(tween(180)) togetherWith fadeOut(tween(120))
+                        },
+                        label = "library_view_mode"
+                    ) { mode ->
+                        if (mode == LibraryViewMode.GRID) {
+                            LazyVerticalGrid(
+                                columns = GridCells.Adaptive(minSize = 156.dp),
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .testTag("library_grid_view"),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                contentPadding = PaddingValues(top = 8.dp, bottom = bottomClearance + 20.dp)
+                            ) {
+                                gridItems(
+                                    items = filteredRecords,
+                                    key = { it.id }
+                                ) { record ->
+                                    val isThisCurrent = record.id == currentlyPlayingId
+                                    val isThisPlaying = isThisCurrent && isPlaying
+                                    val isSelected = record.id in selectedIds
+                                    LibraryCoverGridTile(
+                                        record = record,
+                                        isThisCurrent = isThisCurrent,
+                                        isThisPlaying = isThisPlaying,
+                                        playbackProgress = playbackProgress,
+                                        isSelectionMode = isSelectionMode,
+                                        isSelected = isSelected,
+                                        isDetailFocused = record.id == selectedRecordId,
+                                        onCardClick = {
+                                            if (isSelectionMode) {
+                                                selectedIds = if (isSelected) selectedIds - record.id else selectedIds + record.id
+                                            } else {
+                                                onSelectRecord(record)
+                                            }
+                                        },
+                                        onTogglePlay = { onTogglePlay(record) }
+                                    )
+                                }
+                            }
+                        } else {
+                            LazyColumn(
+                                state = listState,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .testTag("library_list_view"),
+                                verticalArrangement = Arrangement.spacedBy(cardSpacing),
+                                contentPadding = PaddingValues(top = 8.dp, bottom = bottomClearance + 20.dp)
+                            ) {
+                                items(
+                                    items = filteredRecords,
+                                    key = { it.id },
+                                    contentType = { "track_card" }
+                                ) { record ->
                             val isThisCurrent = record.id == currentlyPlayingId
                             val isThisPlaying = isThisCurrent && isPlaying
                             val isSelected = record.id in selectedIds
@@ -675,6 +835,8 @@ fun LibraryScreen(
                                     content = { cardContent() }
                                 )
                             }
+                        }
+                    }
                         }
                     }
                 }

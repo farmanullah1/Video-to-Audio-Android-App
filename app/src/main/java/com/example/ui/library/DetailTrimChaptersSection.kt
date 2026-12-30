@@ -552,12 +552,11 @@ internal fun DetailTrimChaptersSection(
             }
         }
 
-        com.example.ui.components.GainEnvelopeEditorCard(
-            durationMs = record.durationMs.coerceAtLeast(1000L),
+        InteractiveGainEnvelopeCard(
             waveform = record.waveformList,
+            durationMs = record.durationMs.coerceAtLeast(1000L),
             envelope = gainEnvelope,
-            onEnvelopeChange = onGainEnvelopeChange,
-            onResetEnvelope = { onGainEnvelopeChange(com.example.dsp.GainEnvelopeConfig()) }
+            onEnvelopeChange = onGainEnvelopeChange
         )
     }
 

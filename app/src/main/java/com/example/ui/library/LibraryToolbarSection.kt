@@ -73,7 +73,14 @@ internal fun LibraryFilterChipsRow(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        items(LibraryFilter.entries, key = { it.name }) { filter ->
+        val visibleFilters = LibraryFilter.entries.filter { filter ->
+            when (filter) {
+                LibraryFilter.PEAK_HOT -> (filterCounts[filter] ?: 0) > 0 || selectedFilter == filter
+                LibraryFilter.LOSSLESS -> (filterCounts[filter] ?: 0) > 0 || selectedFilter == filter
+                else -> true
+            }
+        }
+        items(visibleFilters, key = { it.name }) { filter ->
             StudioFilterChip(
                 label = filter.label,
                 count = filterCounts[filter] ?: 0,

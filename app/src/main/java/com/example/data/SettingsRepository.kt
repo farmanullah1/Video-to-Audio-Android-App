@@ -13,13 +13,20 @@ import com.example.domain.AudiogramTemplateCodec
 import com.example.domain.CustomEqPreset
 import com.example.domain.CustomEqPresetCodec
 import com.example.domain.CustomStudioPreset
+import com.example.domain.HapticFeelProfile
 import com.example.domain.HapticIntensity
 import com.example.domain.LibraryDensity
 import com.example.domain.LibrarySwipeAction
+import com.example.domain.LibraryViewMode
+import com.example.domain.ExportHistoryCodec
+import com.example.domain.ExportHistoryEntry
 import com.example.domain.OutputFormat
+import com.example.domain.PhraseLoopCodec
 import com.example.domain.PlayerArtworkStyle
 import com.example.domain.PresetBundleCodec
+import com.example.domain.SavedPhraseLoop
 import com.example.domain.StartupTabMode
+import com.example.domain.ZenDeckStyle
 import com.example.domain.StudioCornerStyle
 import com.example.domain.StudioCustomizationConfig
 import com.example.domain.StudioFontPairing
@@ -124,6 +131,19 @@ class SettingsRepository(private val context: Context) {
         // v10 Spatial DSP & Custom Smart Playlists
         val SPATIAL_REVERB_JSON = stringPreferencesKey("spatial_reverb_json")
         val CUSTOM_SMART_RULES_JSON = stringPreferencesKey("custom_smart_rules_json")
+        // v19 Minimal Simple Mode toggle
+        val SIMPLE_MODE = booleanPreferencesKey("studio_simple_mode")
+        // v20 Library list vs cover-grid view mode
+        val LIBRARY_VIEW_MODE = stringPreferencesKey("library_view_mode")
+        // v21 Haptic feel profile
+        val HAPTIC_FEEL_PROFILE = stringPreferencesKey("haptic_feel_profile")
+        // v22 Zen deck style, ambient bass glow, practice loops, export history
+        val ZEN_DECK_STYLE = stringPreferencesKey("zen_deck_style")
+        val AMBIENT_BASS_GLOW_ENABLED = booleanPreferencesKey("ambient_bass_glow_enabled")
+        val SAVED_PHRASE_LOOPS_JSON = stringPreferencesKey("saved_phrase_loops_json")
+        val EXPORT_HISTORY_JSON = stringPreferencesKey("export_history_json")
+        // v23 Quick Pin Bar tools
+        val PINNED_TOOLS_CSV = stringPreferencesKey("pinned_tools_csv")
     }
 
     val appearance: Flow<AppearanceMode> = context.dataStore.data.map { prefs ->
@@ -310,7 +330,15 @@ class SettingsRepository(private val context: Context) {
             playerArtworkStyle = PlayerArtworkStyle.entries.firstOrNull { it.name == prefs[Keys.PLAYER_ARTWORK_STYLE] }
                 ?: PlayerArtworkStyle.VINYL_DISC,
             showStereoVuMeter = prefs[Keys.SHOW_STEREO_VU_METER] ?: true,
-            glassShimmerEnabled = prefs[Keys.GLASS_SHIMMER_ENABLED] ?: true
+            glassShimmerEnabled = prefs[Keys.GLASS_SHIMMER_ENABLED] ?: true,
+            simpleMode = prefs[Keys.SIMPLE_MODE] ?: false,
+            libraryViewMode = LibraryViewMode.entries.firstOrNull { it.name == prefs[Keys.LIBRARY_VIEW_MODE] }
+                ?: LibraryViewMode.LIST,
+            hapticFeelProfile = HapticFeelProfile.entries.firstOrNull { it.name == prefs[Keys.HAPTIC_FEEL_PROFILE] }
+                ?: HapticFeelProfile.CRISP,
+            zenDeckStyle = ZenDeckStyle.entries.firstOrNull { it.name == prefs[Keys.ZEN_DECK_STYLE] }
+                ?: ZenDeckStyle.VINYL,
+            ambientBassGlowEnabled = prefs[Keys.AMBIENT_BASS_GLOW_ENABLED] ?: true
         )
     }
 
@@ -501,7 +529,15 @@ class SettingsRepository(private val context: Context) {
                 playerArtworkStyle = PlayerArtworkStyle.entries.firstOrNull { it.name == prefs[Keys.PLAYER_ARTWORK_STYLE] }
                     ?: PlayerArtworkStyle.VINYL_DISC,
                 showStereoVuMeter = prefs[Keys.SHOW_STEREO_VU_METER] ?: true,
-                glassShimmerEnabled = prefs[Keys.GLASS_SHIMMER_ENABLED] ?: true
+                glassShimmerEnabled = prefs[Keys.GLASS_SHIMMER_ENABLED] ?: true,
+                simpleMode = prefs[Keys.SIMPLE_MODE] ?: false,
+                libraryViewMode = LibraryViewMode.entries.firstOrNull { it.name == prefs[Keys.LIBRARY_VIEW_MODE] }
+                    ?: LibraryViewMode.LIST,
+                hapticFeelProfile = HapticFeelProfile.entries.firstOrNull { it.name == prefs[Keys.HAPTIC_FEEL_PROFILE] }
+                    ?: HapticFeelProfile.CRISP,
+                zenDeckStyle = ZenDeckStyle.entries.firstOrNull { it.name == prefs[Keys.ZEN_DECK_STYLE] }
+                    ?: ZenDeckStyle.VINYL,
+                ambientBassGlowEnabled = prefs[Keys.AMBIENT_BASS_GLOW_ENABLED] ?: true
             )
             val next = transform(current)
             if (next.customAccentHex == null) {
@@ -536,6 +572,11 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.PLAYER_ARTWORK_STYLE] = next.playerArtworkStyle.name
             prefs[Keys.SHOW_STEREO_VU_METER] = next.showStereoVuMeter
             prefs[Keys.GLASS_SHIMMER_ENABLED] = next.glassShimmerEnabled
+            prefs[Keys.SIMPLE_MODE] = next.simpleMode
+            prefs[Keys.LIBRARY_VIEW_MODE] = next.libraryViewMode.name
+            prefs[Keys.HAPTIC_FEEL_PROFILE] = next.hapticFeelProfile.name
+            prefs[Keys.ZEN_DECK_STYLE] = next.zenDeckStyle.name
+            prefs[Keys.AMBIENT_BASS_GLOW_ENABLED] = next.ambientBassGlowEnabled
         }
     }
 
@@ -657,6 +698,55 @@ class SettingsRepository(private val context: Context) {
             val clean = tag.trim()
             if (clean.isEmpty()) current.remove(recordId) else current[recordId] = clean
             prefs[Keys.TRACK_VERSION_TAGS_JSON] = TrackStateCodecs.encodeStringMap(current)
+        }
+    }
+
+    val savedPhraseLoops: Flow<List<SavedPhraseLoop>> = context.dataStore.data.map { prefs ->
+        PhraseLoopCodec.decode(prefs[Keys.SAVED_PHRASE_LOOPS_JSON].orEmpty())
+    }
+
+    suspend fun savePhraseLoop(loop: SavedPhraseLoop) {
+        context.dataStore.edit { prefs ->
+            val existing = PhraseLoopCodec.decode(prefs[Keys.SAVED_PHRASE_LOOPS_JSON].orEmpty())
+                .filterNot { it.id == loop.id }
+            prefs[Keys.SAVED_PHRASE_LOOPS_JSON] = PhraseLoopCodec.encode(existing + loop)
+        }
+    }
+
+    suspend fun deletePhraseLoop(loopId: String) {
+        context.dataStore.edit { prefs ->
+            val next = PhraseLoopCodec.decode(prefs[Keys.SAVED_PHRASE_LOOPS_JSON].orEmpty())
+                .filterNot { it.id == loopId }
+            prefs[Keys.SAVED_PHRASE_LOOPS_JSON] = PhraseLoopCodec.encode(next)
+        }
+    }
+
+    val exportHistory: Flow<List<ExportHistoryEntry>> = context.dataStore.data.map { prefs ->
+        ExportHistoryCodec.decode(prefs[Keys.EXPORT_HISTORY_JSON].orEmpty())
+    }
+
+    suspend fun appendExportHistory(entry: ExportHistoryEntry) {
+        context.dataStore.edit { prefs ->
+            val existing = ExportHistoryCodec.decode(prefs[Keys.EXPORT_HISTORY_JSON].orEmpty())
+            prefs[Keys.EXPORT_HISTORY_JSON] = ExportHistoryCodec.encode(
+                ExportHistoryCodec.prepend(existing, entry)
+            )
+        }
+    }
+
+    suspend fun clearExportHistory() {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.EXPORT_HISTORY_JSON] = ""
+        }
+    }
+
+    val pinnedTools: Flow<List<com.example.domain.PinnedToolKey>> = context.dataStore.data.map { prefs ->
+        com.example.domain.PinnedToolsCodec.decode(prefs[Keys.PINNED_TOOLS_CSV])
+    }
+
+    suspend fun setPinnedTools(pins: List<com.example.domain.PinnedToolKey>) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.PINNED_TOOLS_CSV] = com.example.domain.PinnedToolsCodec.encode(pins)
         }
     }
 }

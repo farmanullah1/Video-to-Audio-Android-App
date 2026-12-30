@@ -3,8 +3,12 @@ package com.example.ui.convert
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Dp
+import com.example.data.AudioEntity
 import com.example.domain.MediaProbe
 import com.example.domain.OutputFormat
+import com.example.domain.PinnedToolKey
+import com.example.domain.PinnedToolsCodec
+import com.example.domain.StudioWorkflowRecipe
 import com.example.ui.ErrorBannerState
 
 @Composable
@@ -44,6 +48,16 @@ fun ConvertScreen(
     lastConvertedLoudness: com.example.dsp.LoudnessReport? = null,
     lastConvertedTitle: String? = null,
     onDismissLastConvertedLoudness: () -> Unit = {},
+    resumeRecord: AudioEntity? = null,
+    isResumePlaying: Boolean = false,
+    resumeProgress: Float = 0f,
+    onOpenResumeRecord: (AudioEntity) -> Unit = {},
+    onTogglePlayResumeRecord: (AudioEntity) -> Unit = {},
+    onOpenCommandPalette: (() -> Unit)? = null,
+    onApplyWorkflowRecipe: (StudioWorkflowRecipe) -> Unit = {},
+    pinnedTools: List<PinnedToolKey> = PinnedToolsCodec.DEFAULT_PINS,
+    onPinnedToolClick: (PinnedToolKey) -> Unit = {},
+    onEditPinnedTools: (() -> Unit)? = null,
     isWideLayout: Boolean = false,
     modifier: Modifier = Modifier
 ) {
@@ -68,6 +82,16 @@ fun ConvertScreen(
             lastConvertedLoudness = lastConvertedLoudness,
             lastConvertedTitle = lastConvertedTitle,
             onDismissLastConvertedLoudness = onDismissLastConvertedLoudness,
+            resumeRecord = resumeRecord,
+            isResumePlaying = isResumePlaying,
+            resumeProgress = resumeProgress,
+            onOpenResumeRecord = onOpenResumeRecord,
+            onTogglePlayResumeRecord = onTogglePlayResumeRecord,
+            onOpenCommandPalette = onOpenCommandPalette,
+            onApplyWorkflowRecipe = onApplyWorkflowRecipe,
+            pinnedTools = pinnedTools,
+            onPinnedToolClick = onPinnedToolClick,
+            onEditPinnedTools = onEditPinnedTools,
             modifier = modifier
         )
     } else {

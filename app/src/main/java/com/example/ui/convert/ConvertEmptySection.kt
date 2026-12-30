@@ -23,6 +23,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -33,7 +35,10 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PlayCircleOutline
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.VideoFile
 import androidx.compose.material3.CircularProgressIndicator
@@ -66,12 +71,20 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.R
+import com.example.data.AudioEntity
+import com.example.data.AudioRepository
 import com.example.domain.OutputFormat
+import com.example.domain.PinnedToolKey
+import com.example.domain.PinnedToolsCodec
+import com.example.domain.StudioWorkflowRecipe
 import com.example.ui.ErrorBannerState
+import com.example.ui.components.AlbumCoverArt
 import com.example.ui.components.GroupedCard
 import com.example.ui.components.PrimaryButton
 import com.example.ui.components.SecondaryButton
+import com.example.ui.components.StudioCollapsibleCard
 import com.example.ui.components.StudioErrorBanner
+import com.example.ui.components.StudioProgress
 import com.example.ui.components.StudioScreenHeader
 import com.example.ui.theme.LocalReduceMotion
 import com.example.ui.theme.Studio
@@ -99,6 +112,16 @@ internal fun EmptyConvertState(
     lastConvertedLoudness: com.example.dsp.LoudnessReport? = null,
     lastConvertedTitle: String? = null,
     onDismissLastConvertedLoudness: () -> Unit = {},
+    resumeRecord: AudioEntity? = null,
+    isResumePlaying: Boolean = false,
+    resumeProgress: Float = 0f,
+    onOpenResumeRecord: (AudioEntity) -> Unit = {},
+    onTogglePlayResumeRecord: (AudioEntity) -> Unit = {},
+    onOpenCommandPalette: (() -> Unit)? = null,
+    onApplyWorkflowRecipe: (StudioWorkflowRecipe) -> Unit = {},
+    pinnedTools: List<PinnedToolKey> = PinnedToolsCodec.DEFAULT_PINS,
+    onPinnedToolClick: (PinnedToolKey) -> Unit = {},
+    onEditPinnedTools: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val c = Studio.colors
@@ -140,6 +163,20 @@ internal fun EmptyConvertState(
                 title = "Studio",
                 subtitle = "On-device audio extraction & mastering",
                 actions = {
+                    if (onOpenCommandPalette != null) {
+                        IconButton(
+                            onClick = onOpenCommandPalette,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("header_command_palette_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Search,
+                                contentDescription = "Open Quick Command Palette",
+                                tint = c.labelSecondary
+                            )
+                        }
+                    }
                     IconButton(
                         onClick = onOpenOptions,
                         modifier = Modifier
@@ -331,14 +368,211 @@ internal fun EmptyConvertState(
                 }
             }
 
-            // Calm, scannable 3-tile Quick Tools strip
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            // Compact one-tap resume strip when the library has a track
+            if (resumeRecord != null) {
+                GroupedCard(
+                    accentTint = if (isResumePlaying) c.accent else null,
+                    elevated = isResumePlaying,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onOpenResumeRecord(resumeRecord) }
+                        .testTag("studio_resume_card")
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            AlbumCoverArt(
+                                albumArtUri = resumeRecord.albumArtUri,
+                                title = resumeRecord.title,
+                                size = 46.dp,
+                                cornerRadius = 12.dp
+                            )
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = if (isResumePlaying) "NOW PLAYING" else "CONTINUE LISTENING",
+                                    style = StudioType.mono,
+                                    color = c.accent,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = resumeRecord.title,
+                                    style = StudioType.subhead,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = c.label,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "${resumeRecord.format.uppercase()} · ${AudioRepository.formatDuration(resumeRecord.durationMs)}",
+                                    style = StudioType.mono,
+                                    color = c.labelSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            IconButton(
+                                onClick = { onTogglePlayResumeRecord(resumeRecord) },
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("studio_resume_play_button")
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(CircleShape)
+                                        .background(c.accent),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = if (isResumePlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                        contentDescription = if (isResumePlaying) "Pause ${resumeRecord.title}" else "Play ${resumeRecord.title}",
+                                        tint = Studio.onAccent,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                        }
+                        if (resumeProgress > 0f) {
+                            StudioProgress(fraction = resumeProgress.coerceIn(0f, 1f))
+                        }
+                    }
+                }
+            }
+
+            // One-tap Studio Workflow Recipes strip
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 Text(
-                    text = "QUICK TOOLS",
+                    text = "ONE-TAP RECIPES",
                     style = StudioType.sectionLabel,
                     color = c.labelSecondary,
-                    modifier = Modifier.padding(horizontal = 4.dp)
+                    modifier = Modifier.padding(horizontal = 2.dp)
                 )
+                val activeRecipeId = androidx.compose.runtime.remember {
+                    androidx.compose.runtime.mutableStateOf<String?>(null)
+                }
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("studio_recipe_strip")
+                ) {
+                    items(StudioWorkflowRecipe.entries, key = { it.id }) { recipe ->
+                        StudioRecipeChip(
+                            recipe = recipe,
+                            selected = activeRecipeId.value == recipe.id,
+                            enabled = !busy,
+                            onClick = {
+                                activeRecipeId.value = recipe.id
+                                onApplyWorkflowRecipe(recipe)
+                            }
+                        )
+                    }
+                }
+            }
+
+            // v23 Quick Pin Bar (top 3 user-pinned studio utilities)
+            if (pinnedTools.isNotEmpty()) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "QUICK PINS",
+                            style = StudioType.sectionLabel,
+                            color = c.labelSecondary,
+                            modifier = Modifier.padding(horizontal = 2.dp)
+                        )
+                        if (onEditPinnedTools != null) {
+                            Box(
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .clip(Studio.pill)
+                                    .clickable(role = Role.Button, onClick = onEditPinnedTools)
+                                    .padding(horizontal = 12.dp)
+                                    .testTag("quick_pins_edit_button"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "Edit",
+                                    style = StudioType.caption,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = c.accent
+                                )
+                            }
+                        }
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("studio_quick_pin_bar"),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        pinnedTools.take(PinnedToolsCodec.MAX_PINS).forEach { tool ->
+                            GroupedCard(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 52.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .clickable(role = Role.Button) { onPinnedToolClick(tool) }
+                                    .testTag("quick_pin_${tool.name.lowercase()}")
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 10.dp, vertical = 10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Text(
+                                        text = tool.label,
+                                        style = StudioType.caption,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = c.label,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = tool.shortHint,
+                                        style = StudioType.mono,
+                                        color = c.accent,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Secondary creation tools tucked cleanly inside a collapsible card
+            StudioCollapsibleCard(
+                title = "Audio Creation Tools",
+                subtitle = "Record voice, duck voiceovers & mix tracks",
+                icon = Icons.Default.Tune,
+                testTag = "studio_tools_toggle",
+                initiallyExpanded = false
+            ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -565,6 +799,65 @@ private fun StudioToolTile(
                 textAlign = TextAlign.Center,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun StudioRecipeChip(
+    recipe: StudioWorkflowRecipe,
+    selected: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit
+) {
+    val c = Studio.colors
+    val haptic = LocalHapticFeedback.current
+    val reduceMotion = LocalReduceMotion.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed && enabled && !reduceMotion) 0.96f else 1f,
+        animationSpec = if (reduceMotion) tween(0) else spring(stiffness = Spring.StiffnessMediumLow),
+        label = "recipe_chip_scale"
+    )
+    val shape = remember { RoundedCornerShape(16.dp) }
+    GroupedCard(
+        accentTint = if (selected) c.accent else null,
+        modifier = Modifier
+            .heightIn(min = 58.dp)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .clip(shape)
+            .clickable(
+                enabled = enabled,
+                interactionSource = interactionSource,
+                indication = androidx.compose.material3.ripple(),
+                role = Role.Button
+            ) {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onClick()
+            }
+            .testTag("studio_recipe_${recipe.id}")
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = recipe.title,
+                style = StudioType.subhead,
+                fontWeight = FontWeight.SemiBold,
+                color = if (enabled) c.label else c.labelTertiary,
+                maxLines = 1
+            )
+            Text(
+                text = recipe.subtitle,
+                style = StudioType.mono,
+                color = c.accent,
+                maxLines = 1
             )
         }
     }

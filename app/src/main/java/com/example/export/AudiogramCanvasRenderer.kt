@@ -37,7 +37,8 @@ internal class AudiogramFrameRenderer(
     private val backgroundBitmap: Bitmap?,
     private val waveform: List<Float>,
     private val accentColor: Int,
-    private val styleConfig: AudiogramStyleConfig
+    private val styleConfig: AudiogramStyleConfig,
+    private val chapterMarkers: List<com.example.domain.AudiogramChapterMarker> = emptyList()
 ) {
     private val theme = styleConfig.theme
     private val baseTypeface: Typeface = run {
@@ -224,9 +225,15 @@ internal class AudiogramFrameRenderer(
         canvas.drawRoundRect(cardRect, 42f, 42f, borderPaint)
 
         val isCircularArt = theme == AudiogramTheme.STUDIO_VINYL || styleConfig.waveStyle == AudiogramWaveStyle.RING
-        val artSize = minOf(width, height) * (if (height > width) 0.32f else 0.28f)
-        val artLeft = (width - artSize) / 2f
-        val artTop = cardRect.top + cardRect.height() * 0.08f
+        val isSplitLayout = styleConfig.frameLayout == AudiogramFrameLayout.EDITORIAL_SPLIT
+        val artSize = minOf(width, height) * when {
+            isSplitLayout && height > width -> 0.25f
+            isSplitLayout -> 0.26f
+            height > width -> 0.32f
+            else -> 0.28f
+        }
+        val artLeft = if (isSplitLayout) cardRect.left + 44f else (width - artSize) / 2f
+        val artTop = cardRect.top + cardRect.height() * (if (isSplitLayout) 0.14f else 0.08f)
         val artRect = RectF(artLeft, artTop, artLeft + artSize, artTop + artSize)
         val artCenterX = artRect.centerX()
         val artCenterY = artRect.centerY()
@@ -271,11 +278,24 @@ internal class AudiogramFrameRenderer(
             canvas.drawRoundRect(artRect, cornerRad, cornerRad, barActivePaint)
         }
 
-        val titleY = artRect.bottom + height * (if (styleConfig.waveStyle == AudiogramWaveStyle.RING) 0.075f else 0.055f)
         val cleanTitle = if (record.title.length > 34) record.title.take(32) + "..." else record.title
-        canvas.drawText(cleanTitle, width / 2f, titleY, titlePaint)
         val artistLine = listOf(record.artist, record.format.uppercase()).filter { it.isNotBlank() }.joinToString(" • ")
-        canvas.drawText(artistLine, width / 2f, titleY + subtitlePaint.textSize * 1.4f, subtitlePaint)
+        if (isSplitLayout) {
+            val textX = artRect.right + 36f
+            val prevTitleAlign = titlePaint.textAlign
+            val prevSubAlign = subtitlePaint.textAlign
+            titlePaint.textAlign = Paint.Align.LEFT
+            subtitlePaint.textAlign = Paint.Align.LEFT
+            val splitTitleY = artRect.centerY() - subtitlePaint.textSize * 0.2f
+            canvas.drawText(cleanTitle, textX, splitTitleY, titlePaint)
+            canvas.drawText(artistLine, textX, splitTitleY + subtitlePaint.textSize * 1.45f, subtitlePaint)
+            titlePaint.textAlign = prevTitleAlign
+            subtitlePaint.textAlign = prevSubAlign
+        } else {
+            val titleY = artRect.bottom + height * (if (styleConfig.waveStyle == AudiogramWaveStyle.RING) 0.075f else 0.055f)
+            canvas.drawText(cleanTitle, width / 2f, titleY, titlePaint)
+            canvas.drawText(artistLine, width / 2f, titleY + subtitlePaint.textSize * 1.4f, subtitlePaint)
+        }
 
         val waveLeft = cardRect.left + 44f
         val waveRight = cardRect.right - 44f
@@ -363,6 +383,35 @@ internal class AudiogramFrameRenderer(
                     watermarkPaint.textAlign = Paint.Align.CENTER
                     canvas.drawText(wm, width / 2f, cardRect.bottom - 18f, watermarkPaint)
                 }
+            }
+        }
+        val activeChapter = com.example.domain.AudiogramChapterTimeline.resolveAt(chapterMarkers, timeMs)
+        if (activeChapter != null && activeChapter.crossfadeAlpha > 0.05f) {
+            val chLabel = "${activeChapter.chapterIndex}/${activeChapter.totalChapters} · ${activeChapter.activeTitle.take(28)}"
+            val savedAlign = watermarkPaint.textAlign
+            val savedAlpha = watermarkPaint.alpha
+            watermarkPaint.textAlign = Paint.Align.LEFT
+            watermarkPaint.alpha = (230f * activeChapter.crossfadeAlpha).toInt().coerceIn(0, 255)
+            val textW = watermarkPaint.measureText(chLabel)
+            val pillLeft = cardRect.left + 26f
+            val pillTop = cardRect.top + 18f
+            val pillRect = RectF(pillLeft, pillTop, pillLeft + textW + 28f, pillTop + 34f)
+            val savedPillAlpha = captionPillPaint.alpha
+            captionPillPaint.alpha = (200f * activeChapter.crossfadeAlpha).toInt().coerceIn(0, 220)
+            canvas.drawRoundRect(pillRect, 17f, 17f, captionPillPaint)
+            captionPillPaint.alpha = savedPillAlpha
+            canvas.drawText(chLabel, pillLeft + 14f, pillTop + 23f, watermarkPaint)
+            watermarkPaint.textAlign = savedAlign
+            watermarkPaint.alpha = savedAlpha
+        }
+        if (styleConfig.showFilmGrain) {
+            val specks = AudiogramGrainPattern.sampleSpecks(count = 240, seed = 7331)
+            specks.forEach { sp ->
+                particlePaint.color = if (sp.isBright) Color.WHITE else Color.BLACK
+                particlePaint.alpha = (sp.alpha * 255f * (if (theme.isLightSurface) 0.9f else 1.4f)).toInt().coerceIn(4, 34)
+                val gx = sp.xFraction * width
+                val gy = sp.yFraction * height
+                canvas.drawRect(gx, gy, gx + 3f, gy + 3f, particlePaint)
             }
         }
     }

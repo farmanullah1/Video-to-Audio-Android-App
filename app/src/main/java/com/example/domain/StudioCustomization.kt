@@ -31,6 +31,11 @@ enum class LibraryDensity(val label: String) {
     COMPACT("Compact")
 }
 
+enum class LibraryViewMode(val label: String) {
+    LIST("List"),
+    GRID("Grid")
+}
+
 enum class TrackCardBadge(val label: String) {
     FORMAT("Format"),
     DURATION("Duration"),
@@ -74,6 +79,18 @@ enum class HapticIntensity(val label: String) {
     FULL("Full")
 }
 
+enum class HapticFeelProfile(val label: String, val subtitle: String) {
+    CRISP("Crisp", "Snappy detents"),
+    SOFT("Soft", "Gentle taps"),
+    MECHANICAL("Mechanical", "Strong click feel")
+}
+
+enum class ZenDeckStyle(val label: String, val subtitle: String) {
+    VINYL("Vinyl", "Spinning LP disc"),
+    CASSETTE("Cassette", "Dual-reel tape deck"),
+    MINIMAL_GLASS("Glass", "Clean floating cover")
+}
+
 enum class VisualizerStyle(val label: String) {
     BARS("Bars"),
     MIRROR("Mirror"),
@@ -98,7 +115,8 @@ enum class WaveformColorTheme(
     OCEAN("Ocean", 0xFF06B6D4, 0xFF2563EB),
     SUNSET("Sunset", 0xFFF97316, 0xFFEC4899),
     MONO("Mono", 0xFF94A3B8, 0xFFF8FAFC),
-    ADAPTIVE("Theme", 0L, 0L)
+    ADAPTIVE("Theme", 0L, 0L),
+    HEATMAP("Heatmap", 0xFF94A3B8, 0xFFEF4444)
 }
 
 data class StudioCustomizationConfig(
@@ -127,7 +145,12 @@ data class StudioCustomizationConfig(
     val auroraAmbientEnabled: Boolean = true,
     val playerArtworkStyle: PlayerArtworkStyle = PlayerArtworkStyle.VINYL_DISC,
     val showStereoVuMeter: Boolean = true,
-    val glassShimmerEnabled: Boolean = true
+    val glassShimmerEnabled: Boolean = true,
+    val simpleMode: Boolean = false,
+    val libraryViewMode: LibraryViewMode = LibraryViewMode.LIST,
+    val hapticFeelProfile: HapticFeelProfile = HapticFeelProfile.CRISP,
+    val zenDeckStyle: ZenDeckStyle = ZenDeckStyle.VINYL,
+    val ambientBassGlowEnabled: Boolean = true
 ) {
     val clampedTextScale: Float
         get() = textScaleMultiplier.coerceIn(MIN_TEXT_SCALE, MAX_TEXT_SCALE)

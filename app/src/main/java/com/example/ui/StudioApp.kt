@@ -102,6 +102,8 @@ fun StudioApp(
     var pendingImportState by remember { mutableStateOf<Pair<Long, TextImportTarget>?>(null) }
     var pendingExportContent by remember { mutableStateOf("") }
     var pendingErrorExportEntries by remember { mutableStateOf<List<ErrorLogEntity>>(emptyList()) }
+    var showZenPlayer by remember { mutableStateOf(false) }
+    var showCommandPalette by remember { mutableStateOf(false) }
 
     LaunchedEffect(uiState.toastId, uiState.toastMessage) {
         uiState.toastMessage?.let { msg ->
@@ -360,7 +362,14 @@ fun StudioApp(
                 .focusRequester(rootFocusRequester)
                 .focusable()
                 .onPreviewKeyEvent { event ->
-                    handleStudioKeyboardShortcut(event, localView, uiState, libraryRecords, viewModel)
+                    handleStudioKeyboardShortcut(
+                        event = event,
+                        localView = localView,
+                        uiState = uiState,
+                        libraryRecords = libraryRecords,
+                        viewModel = viewModel,
+                        onOpenCommandPalette = { showCommandPalette = true }
+                    )
                 }
         ) {
             val ambientEnergy = remember(uiState.spectrumBands, uiState.isPlaying) {
@@ -369,7 +378,7 @@ fun StudioApp(
             StudioAmbientBackground(
                 opaque = uiState.reduceTransparency,
                 isPlaying = uiState.isPlaying,
-                audioEnergy = ambientEnergy
+                audioEnergy = if (uiState.customizationConfig.ambientBassGlowEnabled) ambientEnergy else 0f
             )
 
             val isMediumOrExpanded = maxWidth >= 600.dp
@@ -464,11 +473,14 @@ fun StudioApp(
                                                     spectrumBands = uiState.spectrumBands,
                                                     sleepTimerRemainingSeconds = uiState.sleepTimerRemainingSeconds,
                                                     reduceTransparency = uiState.reduceTransparency,
+                                                    canSkipPrevious = canMiniSkipPrev,
                                                     canSkipNext = canMiniSkipNext,
                                                     onTogglePlay = { viewModel.togglePlayRecord(record) },
+                                                    onSkipPrevious = { viewModel.skipToPrevious() },
                                                     onSkipNext = { viewModel.skipToNext() },
                                                     onOpenQueue = { viewModel.setQueueSheetVisible(true) },
                                                     onOpenDetail = { viewModel.openDetailRecord(record) },
+                                                    onOpenZenPlayer = { showZenPlayer = true },
                                                     onOpenSleepTimer = { viewModel.setSleepTimerDialogVisible(true) },
                                                     onClose = { viewModel.stopPlayback() }
                                                 )
@@ -555,7 +567,8 @@ fun StudioApp(
                                             bottomClearance = bottomClearance,
                                             textActions = launchDetailCallbacks(selectedDetailRecord),
                                             viewModel = viewModel,
-                                            onSafeStartChooser = safeStartChooser
+                                            onSafeStartChooser = safeStartChooser,
+                                            onOpenZenPlayer = { showZenPlayer = true }
                                         )
                                     }
 
@@ -606,7 +619,26 @@ fun StudioApp(
                                         onDismissErrorBanner = { viewModel.dismissErrorBanner() },
                                         lastConvertedLoudness = uiState.lastConvertedLoudness,
                                         lastConvertedTitle = uiState.lastConvertedTitle,
-                                        onDismissLastConvertedLoudness = { viewModel.dismissLastConvertedLoudness() }
+                                        onDismissLastConvertedLoudness = { viewModel.dismissLastConvertedLoudness() },
+                                        resumeRecord = uiState.currentlyPlayingRecord ?: libraryRecords.maxByOrNull { it.timestamp },
+                                        isResumePlaying = uiState.currentlyPlayingRecord != null && uiState.isPlaying,
+                                        resumeProgress = if (uiState.currentlyPlayingRecord != null) uiState.playbackProgress else 0f,
+                                        onOpenResumeRecord = { rec -> viewModel.openDetailRecord(rec) },
+                                        onTogglePlayResumeRecord = { rec -> viewModel.togglePlayRecord(rec) },
+                                        onOpenCommandPalette = { showCommandPalette = true },
+                                        onApplyWorkflowRecipe = { recipe -> viewModel.applyWorkflowRecipe(recipe) },
+                                        pinnedTools = uiState.pinnedTools,
+                                        onPinnedToolClick = { tool ->
+                                            when (tool) {
+                                                com.example.domain.PinnedToolKey.RECORD -> openRecorderWithPermissionCheck()
+                                                com.example.domain.PinnedToolKey.SOUNDSCAPE -> viewModel.setAmbientSheetVisible(true)
+                                                com.example.domain.PinnedToolKey.TUNER -> viewModel.setToneTunerSheetVisible(true)
+                                                com.example.domain.PinnedToolKey.MIXER -> viewModel.setMultiTrackMixerSheetVisible(true)
+                                                com.example.domain.PinnedToolKey.DUCK -> viewModel.setVoiceoverDuckSheetVisible(true)
+                                                com.example.domain.PinnedToolKey.SAMPLE -> viewModel.loadSampleVideo()
+                                            }
+                                        },
+                                        onEditPinnedTools = { viewModel.setQuickPinsEditorSheetVisible(true) }
                                     )
                                 }
 
@@ -641,7 +673,8 @@ fun StudioApp(
                                                     bottomClearance = bottomClearance,
                                                     textActions = launchDetailCallbacks(activeDetail),
                                                     viewModel = viewModel,
-                                                    onSafeStartChooser = safeStartChooser
+                                                    onSafeStartChooser = safeStartChooser,
+                                                    onOpenZenPlayer = { showZenPlayer = true }
                                                 )
                                             } else {
                                                 EmptyDetailPanePlaceholder(
@@ -721,7 +754,43 @@ fun StudioApp(
                                         customizationConfig = uiState.customizationConfig,
                                         onUpdateCustomization = viewModel::updateCustomization,
                                         onSetCustomAccentHex = viewModel::setCustomAccentHex,
-                                        onSaveExportFolders = viewModel::saveExportFolderTemplates
+                                        onSaveExportFolders = viewModel::saveExportFolderTemplates,
+                                        libraryRecords = libraryRecords,
+                                        exportHistory = uiState.exportHistory,
+                                        onReShareExport = { entry ->
+                                            val matchingRecord = libraryRecords.firstOrNull { it.id == entry.recordId }
+                                            when {
+                                                entry.uriString.isNotBlank() -> {
+                                                    runCatching {
+                                                        val uri = android.net.Uri.parse(entry.uriString)
+                                                        val mimeType = when {
+                                                            entry.formatLabel.equals("PNG", ignoreCase = true) -> "image/png"
+                                                            entry.kind == com.example.domain.ExportHistoryKind.AUDIOGRAM -> "video/mp4"
+                                                            else -> "*/*"
+                                                        }
+                                                        val share = Intent(Intent.ACTION_SEND).apply {
+                                                            type = mimeType
+                                                            putExtra(Intent.EXTRA_STREAM, uri)
+                                                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                                        }
+                                                        safeStartChooser(share, "Re-share ${entry.title}")
+                                                    }.onFailure {
+                                                        viewModel.showToast("Export file is no longer available.")
+                                                    }
+                                                }
+                                                matchingRecord != null -> {
+                                                    viewModel.createShareIntentSafe(matchingRecord).onSuccess { intent ->
+                                                        safeStartChooser(intent, "Share ${matchingRecord.title}")
+                                                    }.onFailure {
+                                                        viewModel.showToast("Track file is no longer available.")
+                                                    }
+                                                }
+                                                else -> viewModel.showToast("Export file is no longer available.")
+                                            }
+                                        },
+                                        onClearExportHistory = { viewModel.clearExportHistory() },
+                                        pinnedTools = uiState.pinnedTools,
+                                        onCustomizeQuickPins = { viewModel.setQuickPinsEditorSheetVisible(true) }
                                     )
                                 }
                             }
@@ -754,6 +823,109 @@ fun StudioApp(
                                 uiState = uiState,
                                 viewModel = viewModel
                             )
+
+                            val exportedMp4 = uiState.audiogramExportedFile
+                            LaunchedEffect(exportedMp4?.absolutePath) {
+                                val file = exportedMp4 ?: return@LaunchedEffect
+                                val target = uiState.audiogramTargetRecord ?: uiState.selectedDetailRecord
+                                val uriStr = runCatching {
+                                    androidx.core.content.FileProvider.getUriForFile(
+                                        context,
+                                        "${context.packageName}.fileprovider",
+                                        file
+                                    ).toString()
+                                }.getOrDefault("")
+                                viewModel.appendExportHistory(
+                                    com.example.domain.ExportHistoryEntry(
+                                        id = "aud_${file.name}_${file.lastModified()}",
+                                        recordId = target?.id ?: -1L,
+                                        title = target?.title ?: file.nameWithoutExtension,
+                                        kind = com.example.domain.ExportHistoryKind.AUDIOGRAM,
+                                        formatLabel = "MP4",
+                                        fileSizeBytes = file.length().coerceAtLeast(0L),
+                                        timestampMs = System.currentTimeMillis(),
+                                        uriString = uriStr
+                                    )
+                                )
+                            }
+
+                            val zenRecord = uiState.selectedDetailRecord ?: uiState.currentlyPlayingRecord
+                            androidx.compose.animation.AnimatedVisibility(
+                                visible = showZenPlayer && zenRecord != null,
+                                enter = if (reduceMotion) fadeIn(tween(0)) else fadeIn(tween(220)) + slideInVertically(tween(240)) { it / 6 },
+                                exit = if (reduceMotion) fadeOut(tween(0)) else fadeOut(tween(180)) + slideOutVertically(tween(200)) { it / 6 }
+                            ) {
+                                zenRecord?.let { rec ->
+                                    val isCurrentZen = uiState.currentlyPlayingRecord?.id == rec.id
+                                    val queueIds = if (uiState.playbackQueueIds.isNotEmpty()) uiState.playbackQueueIds else libraryRecords.map { it.id }
+                                    val idx = queueIds.indexOf(rec.id)
+                                    val canPrev = idx > 0 || (uiState.repeatMode == RepeatMode.ALL && queueIds.size > 1) || (isCurrentZen && uiState.currentPositionMs > 3000L)
+                                    val canNext = (idx in 0 until queueIds.lastIndex) || (uiState.repeatMode == RepeatMode.ALL && queueIds.size > 1)
+                                    com.example.ui.library.ZenTurntablePlayerOverlay(
+                                        record = rec,
+                                        isPlaying = isCurrentZen && uiState.isPlaying,
+                                        playbackProgress = if (isCurrentZen) uiState.playbackProgress else 0f,
+                                        currentPositionMs = if (isCurrentZen) uiState.currentPositionMs else 0L,
+                                        spectrumBands = uiState.spectrumBands,
+                                        bookmarks = uiState.activeRecordBookmarks.filter { it.recordId == rec.id },
+                                        canSkipPrevious = canPrev,
+                                        canSkipNext = canNext,
+                                        onTogglePlay = { viewModel.togglePlayRecord(rec) },
+                                        onSeek = { frac ->
+                                            if (isCurrentZen) viewModel.seekPlayback(frac)
+                                            else viewModel.togglePlayRecord(rec)
+                                        },
+                                        onSkip = { delta -> viewModel.skipPlayback(delta) },
+                                        onSkipPrevious = { viewModel.skipToPrevious() },
+                                        onSkipNext = { viewModel.skipToNext() },
+                                        onSelectDeckStyle = { deck ->
+                                            viewModel.updateCustomization { it.copy(zenDeckStyle = deck) }
+                                        },
+                                        onOpenAmbientSoundscapes = { viewModel.setAmbientSheetVisible(true) },
+                                        onDismiss = { showZenPlayer = false }
+                                    )
+                                }
+                            }
+
+                            if (showCommandPalette) {
+                                com.example.ui.components.StudioCommandPaletteSheet(
+                                    records = libraryRecords,
+                                    playlists = playlists,
+                                    simpleMode = uiState.customizationConfig.simpleMode,
+                                    isGridView = uiState.customizationConfig.libraryViewMode == com.example.domain.LibraryViewMode.GRID,
+                                    onDismiss = { showCommandPalette = false },
+                                    onExecuteAction = { key ->
+                                        when (key) {
+                                            com.example.domain.SpotlightIndex.ACTION_RECORD_VOICE -> openRecorderWithPermissionCheck()
+                                            com.example.domain.SpotlightIndex.ACTION_VOICEOVER_DUCK -> viewModel.setVoiceoverDuckSheetVisible(true)
+                                            com.example.domain.SpotlightIndex.ACTION_MULTI_TRACK_MIXER -> viewModel.setMultiTrackMixerSheetVisible(true)
+                                            com.example.domain.SpotlightIndex.ACTION_SAMPLE_CLIP -> viewModel.loadSampleVideo()
+                                            com.example.domain.SpotlightIndex.ACTION_OPEN_OPTIONS -> viewModel.setOptionsSheetVisible(true)
+                                            com.example.domain.SpotlightIndex.ACTION_OPEN_EQUALIZER -> viewModel.setEqualizerSheetVisible(true)
+                                            com.example.domain.SpotlightIndex.ACTION_TOGGLE_SIMPLE_MODE ->
+                                                viewModel.updateCustomization { it.copy(simpleMode = !it.simpleMode) }
+                                            com.example.domain.SpotlightIndex.ACTION_TOGGLE_LIBRARY_VIEW ->
+                                                viewModel.updateCustomization {
+                                                    it.copy(
+                                                        libraryViewMode = if (it.libraryViewMode == com.example.domain.LibraryViewMode.GRID) {
+                                                            com.example.domain.LibraryViewMode.LIST
+                                                        } else com.example.domain.LibraryViewMode.GRID
+                                                    )
+                                                }
+                                            com.example.domain.SpotlightIndex.ACTION_OPEN_LIBRARY -> viewModel.setActiveTab(Tab.LIBRARY)
+                                            com.example.domain.SpotlightIndex.ACTION_OPEN_SETTINGS -> viewModel.setActiveTab(Tab.SETTINGS)
+                                            com.example.domain.SpotlightIndex.ACTION_OPEN_SOUNDSCAPE -> viewModel.setAmbientSheetVisible(true)
+                                            com.example.domain.SpotlightIndex.ACTION_OPEN_TONE_TUNER -> viewModel.setToneTunerSheetVisible(true)
+                                            com.example.domain.SpotlightIndex.ACTION_OPEN_CROSSFADE_DECK -> viewModel.setCrossfadeDeckSheetVisible(true)
+                                        }
+                                    },
+                                    onSelectTrack = { rec -> viewModel.openDetailRecord(rec) },
+                                    onSelectPlaylist = { pl ->
+                                        viewModel.playTracks(pl.tracks, false)
+                                        viewModel.setActiveTab(Tab.LIBRARY)
+                                    }
+                                )
+                            }
                         }
                     }
                 }

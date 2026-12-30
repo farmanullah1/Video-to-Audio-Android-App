@@ -19,11 +19,16 @@ internal fun handleStudioKeyboardShortcut(
     localView: View,
     uiState: StudioUiState,
     libraryRecords: List<AudioEntity>,
-    viewModel: ExtractionViewModel
+    viewModel: ExtractionViewModel,
+    onOpenCommandPalette: (() -> Unit)? = null
 ): Boolean {
     if (event.type != KeyEventType.KeyDown) return false
     val isTextInputFocused = localView.findFocus()?.onCheckIsTextEditor() == true
     val hasPrimaryMod = event.isCtrlPressed || event.isMetaPressed
+    if (hasPrimaryMod && event.key == Key.K && onOpenCommandPalette != null) {
+        onOpenCommandPalette()
+        return true
+    }
     if (hasPrimaryMod && event.key == Key.F) {
         viewModel.bumpLibrarySearchFocus()
         return true

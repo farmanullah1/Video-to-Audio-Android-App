@@ -25,6 +25,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.FastRewind
+import androidx.compose.material.icons.filled.OpenInFull
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SkipNext
@@ -41,7 +42,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -65,11 +68,13 @@ import com.example.ui.components.AlbumCoverArt
 import com.example.ui.components.GroupedCard
 import com.example.domain.AudioQualityScorer
 import com.example.domain.VisualizerStyle
+import com.example.domain.WaveformCuePinClassifier
 import com.example.ui.components.LiveDynamicsMeter
 import com.example.ui.components.SpectrumVisualizer
 import com.example.ui.components.StereoVuMeter
 import com.example.ui.components.WaveformScrubber
 import com.example.ui.theme.LocalReduceMotion
+import com.example.ui.theme.LocalReduceTransparency
 import com.example.ui.theme.LocalStudioCustomization
 import com.example.ui.theme.Studio
 import com.example.ui.theme.StudioType
@@ -112,16 +117,20 @@ internal fun DetailPlayerSection(
     onAddBookmark: (String) -> Unit,
     onDeleteBookmark: (Long) -> Unit,
     hasActiveFx: Boolean = false,
+    masteringBypassActive: Boolean = false,
+    onToggleMasteringBypass: () -> Unit = {},
     equalizerState: EqualizerState = EqualizerState(),
     masteringCompress: Boolean = false,
     scrubAuditionEnabled: Boolean = false,
     onToggleScrubAudition: (Boolean) -> Unit = {},
     onScrubAudition: ((Float) -> Unit)? = null,
     onScrubEnd: (() -> Unit)? = null,
+    onOpenZenPlayer: (() -> Unit)? = null,
     onShowMessage: (String) -> Unit = {}
 ) {
     val c = Studio.colors
     val reduceMotion = LocalReduceMotion.current
+    val reduceTransparency = LocalReduceTransparency.current
     val haptic = LocalHapticFeedback.current
 
     GroupedCard {
@@ -133,10 +142,30 @@ internal fun DetailPlayerSection(
             verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
             val custom = LocalStudioCustomization.current
+            val isSimpleMode = custom.simpleMode
             val isRadial = custom.visualizerStyle == VisualizerStyle.RADIAL
+            val haloAlpha = when {
+                reduceTransparency -> 0f
+                isPlaying -> if (c.isDark) 0.22f else 0.14f
+                else -> if (c.isDark) 0.12f else 0.08f
+            }
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .then(
+                        if (haloAlpha > 0f) {
+                            Modifier.drawWithCache {
+                                val haloBrush = Brush.radialGradient(
+                                    colors = listOf(c.accent.copy(alpha = haloAlpha), Color.Transparent),
+                                    center = Offset(size.width / 2f, (size.height * 0.42f).coerceAtLeast(1f)),
+                                    radius = (size.width * 0.56f).coerceAtLeast(1f)
+                                )
+                                onDrawBehind {
+                                    drawRect(brush = haloBrush)
+                                }
+                            }
+                        } else Modifier
+                    )
                     .padding(vertical = 4.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -147,15 +176,50 @@ internal fun DetailPlayerSection(
                     isPlaying = isPlaying,
                     spectrumBands = spectrumBands,
                     style = custom.playerArtworkStyle,
-                    showRadialVisualizer = isRadial
+                    showRadialVisualizer = isRadial,
+                    modifier = if (onOpenZenPlayer != null) {
+                        Modifier.clickable(role = Role.Button) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onOpenZenPlayer()
+                        }
+                    } else Modifier
                 )
+                if (onOpenZenPlayer != null) {
+                    Row(
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .clip(Studio.pill)
+                            .background(c.surfaceHighlight.copy(alpha = if (c.isDark) 0.72f else 0.86f))
+                            .border(0.75.dp, c.glassStroke, Studio.pill)
+                            .clickable(role = Role.Button) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onOpenZenPlayer()
+                            }
+                            .padding(horizontal = 14.dp, vertical = 8.dp)
+                            .testTag("detail_open_zen_player"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.OpenInFull,
+                            contentDescription = null,
+                            tint = c.accent,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = "Zen Turntable Mode",
+                            style = StudioType.caption,
+                            color = c.label
+                        )
+                    }
+                }
                 if (!isRadial) {
                     SpectrumVisualizer(
                         isPlaying = isPlaying,
                         bands = spectrumBands
                     )
                 }
-                if (custom.showStereoVuMeter) {
+                if (custom.showStereoVuMeter && !isSimpleMode) {
                     StereoVuMeter(
                         isPlaying = isPlaying,
                         bands = spectrumBands
@@ -213,7 +277,7 @@ internal fun DetailPlayerSection(
                             color = c.accent
                         )
                     }
-                    if (quality.crestFactorDb != null) {
+                    if (!isSimpleMode && quality.crestFactorDb != null) {
                         Box(
                             modifier = Modifier
                                 .clip(Studio.pill)
@@ -248,6 +312,38 @@ internal fun DetailPlayerSection(
                             modifier = Modifier
                                 .heightIn(min = 48.dp)
                                 .clip(Studio.pill)
+                                .background(if (masteringBypassActive) c.surfaceHighlight else c.accentSoft)
+                                .border(
+                                    0.75.dp,
+                                    if (masteringBypassActive) c.warning.copy(alpha = 0.55f) else c.accent.copy(alpha = 0.4f),
+                                    Studio.pill
+                                )
+                                .semantics(mergeDescendants = true) {
+                                    role = Role.Button
+                                    contentDescription = if (masteringBypassActive) {
+                                        "Dry bypassed audio active, tap to enable audio effects"
+                                    } else {
+                                        "Processed audio effects active, tap to compare dry original"
+                                    }
+                                }
+                                .clickable {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onToggleMasteringBypass()
+                                }
+                                .padding(horizontal = 12.dp, vertical = 8.dp)
+                                .testTag("detail_ab_fx_toggle"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = if (masteringBypassActive) "A/B: Dry" else "A/B: FX On",
+                                style = StudioType.mono,
+                                color = if (masteringBypassActive) c.warning else c.accent
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .clip(Studio.pill)
                                 .background(c.accent)
                                 .semantics(mergeDescendants = true) {
                                     role = Role.Button
@@ -261,16 +357,31 @@ internal fun DetailPlayerSection(
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
-                                text = "FX Active",
+                                text = "FX Tune",
                                 style = StudioType.mono,
                                 color = Studio.onAccent
                             )
                         }
                     }
                 }
+                if (!isSimpleMode) {
+                    quality.acousticReadout?.let { readout ->
+                        Text(
+                            text = readout,
+                            style = StudioType.mono,
+                            color = c.labelTertiary,
+                            textAlign = TextAlign.Center,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .padding(top = 2.dp)
+                                .testTag("detail_acoustic_readout")
+                        )
+                    }
+                }
             }
 
-            if (hasActiveFx || masteringCompress) {
+            if ((hasActiveFx || masteringCompress) && !isSimpleMode) {
                 LiveDynamicsMeter(
                     spectrumBands = spectrumBands,
                     isPlaying = isPlaying,
@@ -280,10 +391,10 @@ internal fun DetailPlayerSection(
             }
 
             Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                val bookmarkFractions = remember(bookmarks, record.durationMs) {
-                    if (record.durationMs <= 0L) emptyList()
-                    else bookmarks.map { (it.positionMs.toFloat() / record.durationMs.toFloat()).coerceIn(0f, 1f) }
+                val cuePins = remember(bookmarks, record.durationMs) {
+                    WaveformCuePinClassifier.buildPins(bookmarks, record.durationMs)
                 }
+                val bookmarkFractions = remember(cuePins) { cuePins.map { it.fraction } }
                 val loopRangeFractions = remember(abLoopStartMs, abLoopEndMs, record.durationMs) {
                     val start = abLoopStartMs
                     val end = abLoopEndMs
@@ -299,10 +410,81 @@ internal fun DetailPlayerSection(
                     onSeek = onSeek,
                     loopRangeFractions = loopRangeFractions,
                     markerFractions = bookmarkFractions,
+                    cuePins = cuePins,
+                    lyricsText = record.lyricsText,
+                    transcriptText = record.transcriptText,
                     enableZoom = true,
                     onScrubAudition = if (scrubAuditionEnabled) onScrubAudition else null,
                     onScrubEnd = if (scrubAuditionEnabled) onScrubEnd else null
                 )
+                if (!isSimpleMode) {
+                    LoudnessHeatStripBar(waveform = record.waveformList)
+                }
+                if (cuePins.isNotEmpty() && record.durationMs > 0L) {
+                    val prevCue = remember(bookmarks, currentPositionMs) {
+                        WaveformCuePinClassifier.findPreviousCue(bookmarks, currentPositionMs)
+                    }
+                    val nextCue = remember(bookmarks, currentPositionMs) {
+                        WaveformCuePinClassifier.findNextCue(bookmarks, currentPositionMs)
+                    }
+                    val studioHaptics = com.example.ui.theme.rememberStudioHaptics()
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .clip(Studio.pill)
+                                .background(c.surfaceHighlight.copy(alpha = if (prevCue != null) 0.85f else 0.4f))
+                                .border(0.65.dp, if (prevCue != null) c.accent.copy(alpha = 0.3f) else c.separator, Studio.pill)
+                                .clickable(enabled = prevCue != null, role = Role.Button) {
+                                    prevCue?.let {
+                                        studioHaptics.tick()
+                                        onSeek((it.positionMs.toFloat() / record.durationMs.toFloat()).coerceIn(0f, 1f))
+                                    }
+                                }
+                                .padding(horizontal = 12.dp)
+                                .testTag("cue_jump_prev"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = prevCue?.let { "◀ ${it.label.ifBlank { "Cue" }}" } ?: "◀ Prev Cue",
+                                style = StudioType.mono,
+                                color = if (prevCue != null) c.label else c.labelTertiary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .clip(Studio.pill)
+                                .background(c.surfaceHighlight.copy(alpha = if (nextCue != null) 0.85f else 0.4f))
+                                .border(0.65.dp, if (nextCue != null) c.accent.copy(alpha = 0.3f) else c.separator, Studio.pill)
+                                .clickable(enabled = nextCue != null, role = Role.Button) {
+                                    nextCue?.let {
+                                        studioHaptics.tick()
+                                        onSeek((it.positionMs.toFloat() / record.durationMs.toFloat()).coerceIn(0f, 1f))
+                                    }
+                                }
+                                .padding(horizontal = 12.dp)
+                                .testTag("cue_jump_next"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = nextCue?.let { "${it.label.ifBlank { "Cue" }} ▶" } ?: "Next Cue ▶",
+                                style = StudioType.mono,
+                                color = if (nextCue != null) c.label else c.labelTertiary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,

@@ -22,12 +22,22 @@ data class TrackQualityReport(
     val sampleRateLabel: String?,
     val channelLabel: String?,
     val crestFactorDb: Float?,
-    val clippingRiskCount: Int
+    val clippingRiskCount: Int,
+    val peakDbfs: Float? = null,
+    val rmsDbfs: Float? = null,
+    val estimatedLufs: Float? = null
 ) {
     val hasPeakWarning: Boolean get() = clippingRiskCount >= 3
 
     val shortSpec: String
         get() = listOfNotNull(sampleRateLabel, channelLabel).joinToString(" · ")
+
+    val acousticReadout: String?
+        get() = buildList {
+            estimatedLufs?.let { add(String.format(Locale.US, "~%.1f LUFS", it)) }
+            peakDbfs?.let { add(String.format(Locale.US, "%.1f dBpk", it)) }
+            rmsDbfs?.let { add(String.format(Locale.US, "%.1f dBFS RMS", it)) }
+        }.takeIf { it.isNotEmpty() }?.joinToString(" · ")
 }
 
 data class LibraryInsightsSummary(
@@ -36,7 +46,8 @@ data class LibraryInsightsSummary(
     val totalBytes: Long,
     val losslessCount: Int,
     val hiResCount: Int,
-    val averageBitrateKbps: Int
+    val averageBitrateKbps: Int,
+    val peakWarningCount: Int = 0
 ) {
     val formattedDuration: String
         get() {
@@ -102,36 +113,52 @@ object AudioQualityScorer {
         val crestDb = if (peak > 0.001f && rms > 0.001f) {
             (20.0 * log10((peak / rms).toDouble())).toFloat().coerceIn(0f, 36f)
         } else null
+        val peakDbfs = if (peak > 0.0001f) {
+            (20.0 * log10(peak.toDouble())).toFloat().coerceIn(-60f, 0f)
+        } else null
+        val rmsDbfs = if (rms > 0.0001f) {
+            (20.0 * log10(rms.toDouble())).toFloat().coerceIn(-60f, 0f)
+        } else null
+        // Approximate integrated LUFS offset from envelope RMS (-0.691 dB ITU-R BS.1770 baseline).
+        val estimatedLufs = rmsDbfs?.let { (it - 0.691f).coerceIn(-60f, 0f) }
 
         return TrackQualityReport(
             tier = tier,
             sampleRateLabel = formatSampleRate(record.sampleRateHz),
             channelLabel = formatChannels(record.channels),
             crestFactorDb = crestDb,
-            clippingRiskCount = clipCount
+            clippingRiskCount = clipCount,
+            peakDbfs = peakDbfs,
+            rmsDbfs = rmsDbfs,
+            estimatedLufs = estimatedLufs
         )
     }
 
     fun summarizeLibrary(records: List<AudioEntity>): LibraryInsightsSummary {
         if (records.isEmpty()) {
-            return LibraryInsightsSummary(0, 0L, 0L, 0, 0, 0)
+            return LibraryInsightsSummary(0, 0L, 0L, 0, 0, 0, 0)
         }
         var totalDur = 0L
         var totalBytes = 0L
         var lossless = 0
         var hiRes = 0
+        var peakWarnings = 0
         var bitrateSum = 0L
         var bitrateCount = 0
         for (r in records) {
             totalDur += r.durationMs.coerceAtLeast(0L)
             totalBytes += r.fileSizeBytes.coerceAtLeast(0L)
-            when (classifyTier(r.format, r.sampleRateHz, r.bitrateKbps)) {
+            val report = analyzeTrack(r)
+            when (report.tier) {
                 AudioQualityTier.HI_RES -> {
                     hiRes++
                     lossless++
                 }
                 AudioQualityTier.LOSSLESS -> lossless++
                 else -> Unit
+            }
+            if (report.hasPeakWarning) {
+                peakWarnings++
             }
             if (r.bitrateKbps > 0) {
                 bitrateSum += r.bitrateKbps
@@ -145,7 +172,8 @@ object AudioQualityScorer {
             totalBytes = totalBytes,
             losslessCount = lossless,
             hiResCount = hiRes,
-            averageBitrateKbps = avgBr
+            averageBitrateKbps = avgBr,
+            peakWarningCount = peakWarnings
         )
     }
 }

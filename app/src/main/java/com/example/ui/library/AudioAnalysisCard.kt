@@ -129,6 +129,13 @@ internal fun AudioAnalysisCard(
                         modifier = Modifier.testTag("analysis_phase_warning")
                     )
                 }
+                result.stereoMetrics?.let { sm ->
+                    StereoGoniometerPanel(
+                        waveform = waveform,
+                        balance = sm.balance,
+                        phaseCorrelation = sm.phaseCorrelation
+                    )
+                }
 
                 val (semitones, shiftedKey) = AudioKeyAndStatsAnalyzer.shiftedKeyLabel(
                     root = result.key.root,

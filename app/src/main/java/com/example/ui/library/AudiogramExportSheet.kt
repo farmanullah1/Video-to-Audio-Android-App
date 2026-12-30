@@ -77,6 +77,7 @@ fun AudiogramExportSheet(
     record: AudioEntity,
     progress: Float?,
     exportedFile: File?,
+    highlightRangeMs: Pair<Long, Long>? = null,
     brandTemplates: List<AudiogramBrandTemplate> = emptyList(),
     onSaveBrandTemplate: (name: String, aspect: AudiogramAspect, includeCaptions: Boolean, styleConfig: AudiogramStyleConfig) -> Unit = { _, _, _, _ -> },
     onDeleteBrandTemplate: (String) -> Unit = {},
@@ -108,6 +109,8 @@ fun AudiogramExportSheet(
     var showParticles by remember { mutableStateOf(true) }
     var showRadialGlow by remember { mutableStateOf(true) }
     var showVignette by remember { mutableStateOf(true) }
+    var selectedFrameLayout by remember { mutableStateOf(com.example.export.AudiogramFrameLayout.CENTERED_CARD) }
+    var showFilmGrain by remember { mutableStateOf(false) }
 
     val styleConfig = remember(
         selectedTheme,
@@ -124,7 +127,9 @@ fun AudiogramExportSheet(
         bgDimAlpha,
         showParticles,
         showRadialGlow,
-        showVignette
+        showVignette,
+        selectedFrameLayout,
+        showFilmGrain
     ) {
         AudiogramStyleConfig(
             theme = selectedTheme,
@@ -141,7 +146,9 @@ fun AudiogramExportSheet(
             backgroundDimAlpha = bgDimAlpha,
             showParticles = showParticles,
             showRadialGlow = showRadialGlow,
-            showVignette = showVignette
+            showVignette = showVignette,
+            frameLayout = selectedFrameLayout,
+            showFilmGrain = showFilmGrain
         )
     }
 
@@ -181,6 +188,26 @@ fun AudiogramExportSheet(
                     modifier = Modifier.size(48.dp)
                 ) {
                     Icon(Icons.Default.Close, contentDescription = "Close audiogram sheet", tint = c.labelSecondary)
+                }
+            }
+
+            if (highlightRangeMs != null) {
+                Row(
+                    modifier = Modifier
+                        .clip(Studio.pill)
+                        .background(c.accentSoft)
+                        .border(0.75.dp, c.accent.copy(alpha = 0.45f), Studio.pill)
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                        .testTag("audiogram_selected_range_badge"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "Highlight clip: ${com.example.data.AudioRepository.formatDuration(highlightRangeMs.first)} – ${com.example.data.AudioRepository.formatDuration(highlightRangeMs.second)}",
+                        style = StudioType.mono,
+                        fontWeight = FontWeight.SemiBold,
+                        color = c.accent
+                    )
                 }
             }
 
@@ -227,6 +254,8 @@ fun AudiogramExportSheet(
                                 showParticles = tpl.styleConfig.showParticles
                                 showRadialGlow = tpl.styleConfig.showRadialGlow
                                 showVignette = tpl.styleConfig.showVignette
+                                selectedFrameLayout = tpl.styleConfig.frameLayout
+                                showFilmGrain = tpl.styleConfig.showFilmGrain
                             }
                         },
                         onDelete = onDeleteBrandTemplate
@@ -410,6 +439,42 @@ fun AudiogramExportSheet(
 
                     Hairline()
 
+                    Text(text = "FRAME LAYOUT", style = StudioType.sectionLabel, color = c.labelSecondary)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        com.example.export.AudiogramFrameLayout.entries.forEach { layout ->
+                            val active = selectedFrameLayout == layout
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .clip(Studio.pill)
+                                    .background(if (active) c.accent else c.surfaceElevated)
+                                    .border(0.75.dp, if (active) c.accent else c.separator, Studio.pill)
+                                    .clickable(enabled = !isRendering) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        selectedFrameLayout = layout
+                                    }
+                                    .padding(horizontal = 8.dp)
+                                    .testTag("audiogram_layout_${layout.name.lowercase()}"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = layout.label,
+                                    style = StudioType.caption,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (active) Studio.onAccent else c.label,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+
+                    Hairline()
+
                     Text(text = "ATMOSPHERIC EFFECTS", style = StudioType.sectionLabel, color = c.labelSecondary)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -418,7 +483,8 @@ fun AudiogramExportSheet(
                         listOf(
                             Triple("Particles", showParticles) { showParticles = !showParticles },
                             Triple("Glow", showRadialGlow) { showRadialGlow = !showRadialGlow },
-                            Triple("Vignette", showVignette) { showVignette = !showVignette }
+                            Triple("Vignette", showVignette) { showVignette = !showVignette },
+                            Triple("Grain", showFilmGrain) { showFilmGrain = !showFilmGrain }
                         ).forEach { (label, active, toggle) ->
                             Box(
                                 modifier = Modifier
@@ -431,7 +497,7 @@ fun AudiogramExportSheet(
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         toggle()
                                     }
-                                    .padding(horizontal = 8.dp)
+                                    .padding(horizontal = 6.dp)
                                     .testTag("audiogram_fx_${label.lowercase()}"),
                                 contentAlignment = Alignment.Center
                             ) {

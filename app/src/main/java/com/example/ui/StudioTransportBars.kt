@@ -1,18 +1,34 @@
 package com.example.ui
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntOffset
+import kotlin.math.roundToInt
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Bedtime
@@ -59,11 +75,14 @@ internal fun FloatingMiniPlayerPill(
     spectrumBands: List<Float>,
     sleepTimerRemainingSeconds: Long?,
     reduceTransparency: Boolean,
+    canSkipPrevious: Boolean = false,
     canSkipNext: Boolean = false,
     onTogglePlay: () -> Unit,
+    onSkipPrevious: () -> Unit = {},
     onSkipNext: () -> Unit = {},
     onOpenQueue: () -> Unit = {},
     onOpenDetail: () -> Unit,
+    onOpenZenPlayer: (() -> Unit)? = null,
     onOpenSleepTimer: () -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier
@@ -71,6 +90,14 @@ internal fun FloatingMiniPlayerPill(
     val c = Studio.colors
     val haptic = LocalHapticFeedback.current
     val pillShape = Studio.pill
+    val density = LocalDensity.current
+    val swipeThresholdPx = with(density) { 60.dp.toPx() }
+    var dragOffsetPx by remember { mutableFloatStateOf(0f) }
+    val animatedOffsetPx by animateFloatAsState(
+        targetValue = dragOffsetPx,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
+        label = "mini_player_swipe"
+    )
 
     BoxWithConstraints(
         modifier = modifier
@@ -84,6 +111,30 @@ internal fun FloatingMiniPlayerPill(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .offset { IntOffset(animatedOffsetPx.roundToInt(), 0) }
+                .pointerInput(canSkipPrevious, canSkipNext) {
+                    detectHorizontalDragGestures(
+                        onDragEnd = {
+                            if (dragOffsetPx < -swipeThresholdPx && canSkipNext) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSkipNext()
+                            } else if (dragOffsetPx > swipeThresholdPx && canSkipPrevious) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSkipPrevious()
+                            }
+                            dragOffsetPx = 0f
+                        },
+                        onDragCancel = { dragOffsetPx = 0f },
+                        onHorizontalDrag = { _, delta ->
+                            val next = (dragOffsetPx + delta * 0.55f).coerceIn(-swipeThresholdPx * 1.4f, swipeThresholdPx * 1.4f)
+                            dragOffsetPx = when {
+                                next < 0f && !canSkipNext -> next * 0.25f
+                                next > 0f && !canSkipPrevious -> next * 0.25f
+                                else -> next
+                            }
+                        }
+                    )
+                }
                 .shadow(
                     elevation = if (c.isDark) 12.dp else 8.dp,
                     shape = pillShape,
@@ -97,6 +148,7 @@ internal fun FloatingMiniPlayerPill(
                 )
                 .clickable { onOpenDetail() }
                 .padding(horizontal = 14.dp, vertical = 8.dp)
+                .testTag("floating_mini_player_pill")
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -108,12 +160,44 @@ internal fun FloatingMiniPlayerPill(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    AlbumCoverArt(
-                        albumArtUri = record.albumArtUri,
-                        title = record.title,
-                        size = 40.dp,
-                        cornerRadius = 11.dp
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .clickable(
+                                role = Role.Button,
+                                enabled = onOpenZenPlayer != null
+                            ) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onOpenZenPlayer?.invoke()
+                            }
+                            .testTag("mini_player_zen_art_btn"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Canvas(modifier = Modifier.size(46.dp)) {
+                            val strokeW = 2.4.dp.toPx()
+                            drawArc(
+                                color = c.separator.copy(alpha = 0.65f),
+                                startAngle = -90f,
+                                sweepAngle = 360f,
+                                useCenter = false,
+                                style = Stroke(width = strokeW)
+                            )
+                            drawArc(
+                                color = c.accent,
+                                startAngle = -90f,
+                                sweepAngle = 360f * progress.coerceIn(0f, 1f),
+                                useCenter = false,
+                                style = Stroke(width = strokeW, cap = StrokeCap.Round)
+                            )
+                        }
+                        AlbumCoverArt(
+                            albumArtUri = record.albumArtUri,
+                            title = record.title,
+                            size = 38.dp,
+                            cornerRadius = 19.dp
+                        )
+                    }
 
                     Column(
                         modifier = Modifier

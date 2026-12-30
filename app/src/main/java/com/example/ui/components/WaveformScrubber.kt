@@ -50,8 +50,11 @@ import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.style.TextOverflow
 import com.example.data.AudioRepository
+import com.example.domain.ScrubberPreviewHelper
 import com.example.domain.WaveformColorTheme
+import com.example.domain.WaveformCuePin
 import com.example.domain.WaveformStyle
 import com.example.ui.theme.LocalStudioCustomization
 import com.example.ui.theme.Studio
@@ -94,6 +97,21 @@ internal fun fractionFromCanvasX(
     return (viewport.startFraction + local * viewport.span).coerceIn(0f, 1f)
 }
 
+internal fun heatmapColorForAmplitude(
+    amp: Float,
+    quietColor: Color,
+    accentColor: Color,
+    warningColor: Color,
+    dangerColor: Color
+): Color {
+    val a = abs(amp).coerceIn(0f, 1f)
+    return when {
+        a < 0.48f -> lerp(quietColor, accentColor, (a / 0.48f).coerceIn(0f, 1f))
+        a < 0.85f -> lerp(accentColor, warningColor, ((a - 0.48f) / 0.37f).coerceIn(0f, 1f))
+        else -> lerp(warningColor, dangerColor, ((a - 0.85f) / 0.15f).coerceIn(0f, 1f))
+    }
+}
+
 @Composable
 fun WaveformScrubber(
     waveform: List<Float>,
@@ -104,6 +122,9 @@ fun WaveformScrubber(
     trimEndFraction: Float? = null,
     loopRangeFractions: Pair<Float, Float>? = null,
     markerFractions: List<Float> = emptyList(),
+    cuePins: List<WaveformCuePin> = emptyList(),
+    lyricsText: String = "",
+    transcriptText: String = "",
     enableZoom: Boolean = false,
     onScrubAudition: ((Float) -> Unit)? = null,
     onScrubEnd: (() -> Unit)? = null,
@@ -142,23 +163,40 @@ fun WaveformScrubber(
 
     Column(modifier = modifier.fillMaxWidth()) {
         if (isDragging && durationMs > 0L) {
+            val previewMs = (durationMs * activeProgress).toLong()
+            val snippet = remember(previewMs / 400L, lyricsText, transcriptText) {
+                ScrubberPreviewHelper.snippetAt(previewMs, lyricsText, transcriptText)
+            }
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(bottom = 6.dp),
                 contentAlignment = Alignment.Center
             ) {
-                Box(
+                Column(
                     modifier = Modifier
                         .glass(Studio.pill, accentTint = c.accent, elevated = true)
-                        .padding(horizontal = 10.dp, vertical = 3.dp)
+                        .padding(horizontal = 12.dp, vertical = 5.dp)
+                        .testTag("waveform_scrub_bubble"),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     Text(
-                        text = AudioRepository.formatDuration((durationMs * activeProgress).toLong()) +
+                        text = AudioRepository.formatDuration(previewMs) +
                             if (zoomScale > 1.05f) "  ·  ${formatZoomLabel(zoomScale)}" else "",
                         style = StudioType.mono,
                         color = c.accent
                     )
+                    if (!snippet.isNullOrBlank()) {
+                        Text(
+                            text = snippet,
+                            style = StudioType.caption,
+                            color = c.labelSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.testTag("waveform_scrub_snippet")
+                        )
+                    }
                 }
             }
         }
@@ -298,12 +336,19 @@ fun WaveformScrubber(
                 }
             }
 
-            fun playedColorAt(frac: Float): Color = when (waveTheme) {
+            fun playedColorAt(frac: Float, amp: Float = 0.5f): Color = when (waveTheme) {
                 WaveformColorTheme.ACCENT -> c.accent
                 WaveformColorTheme.OCEAN -> lerp(Color(waveTheme.startArgb), Color(waveTheme.endArgb), frac.coerceIn(0f, 1f))
                 WaveformColorTheme.SUNSET -> lerp(Color(waveTheme.startArgb), Color(waveTheme.endArgb), frac.coerceIn(0f, 1f))
                 WaveformColorTheme.MONO -> lerp(c.labelSecondary, c.label, frac.coerceIn(0f, 1f))
                 WaveformColorTheme.ADAPTIVE -> lerp(c.accent, c.thirdParty, frac.coerceIn(0f, 1f))
+                WaveformColorTheme.HEATMAP -> heatmapColorForAmplitude(
+                    amp = amp,
+                    quietColor = c.labelTertiary,
+                    accentColor = c.accent,
+                    warningColor = c.warning,
+                    dangerColor = c.danger
+                )
             }
 
             val virtualWidth = totalWidth * vp.zoomScale
@@ -325,7 +370,9 @@ fun WaveformScrubber(
                         val x = toX(barFraction)
                         val y = (canvasHeight - barHeight) / 2f
                         val barColor = when {
-                            isPlayed && inTrimRange -> playedColorAt(barFraction)
+                            isPlayed && inTrimRange -> playedColorAt(barFraction, amp)
+                            inTrimRange && waveTheme == WaveformColorTheme.HEATMAP && abs(amp) >= 0.90f ->
+                                c.danger.copy(alpha = if (c.isDark) 0.58f else 0.45f)
                             inTrimRange -> c.labelTertiary.copy(alpha = if (c.isDark) 0.72f else 0.55f)
                             else -> c.labelTertiary.copy(alpha = if (c.isDark) 0.30f else 0.22f)
                         }
@@ -367,11 +414,11 @@ fun WaveformScrubber(
                         val x = toX(frac)
                         val halfH = canvasHeight * 0.40f * amp.coerceIn(0.08f, 1f)
                         val isPlayed = frac <= activeProgress
-                        val col = if (isPlayed) playedColorAt(frac).copy(alpha = 0.28f) else c.labelTertiary.copy(alpha = 0.16f)
+                        val col = if (isPlayed) playedColorAt(frac, amp).copy(alpha = 0.28f) else c.labelTertiary.copy(alpha = 0.16f)
                         drawLine(col, Offset(x, midY - halfH), Offset(x, midY + halfH), strokeWidth = 2.2f)
                     }
                     drawPath(unplayedPath, color = c.labelTertiary.copy(alpha = 0.65f), style = Stroke(2.2f, cap = StrokeCap.Round, join = StrokeJoin.Round))
-                    drawPath(playedPath, color = playedColorAt(activeProgress), style = Stroke(2.6f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                    drawPath(playedPath, color = playedColorAt(activeProgress, 0.7f), style = Stroke(2.6f, cap = StrokeCap.Round, join = StrokeJoin.Round))
                 }
                 WaveformStyle.STEP -> {
                     val midY = canvasHeight / 2f
@@ -381,7 +428,7 @@ fun WaveformScrubber(
                         if (frac < vp.startFraction - (1f / count) || frac > vp.endFraction + (1f / count)) return@forEachIndexed
                         val x = toX(frac)
                         val h = canvasHeight * 0.78f * amp.coerceIn(0.10f, 1f)
-                        val col = if (frac <= activeProgress) playedColorAt(frac) else c.labelTertiary.copy(alpha = 0.48f)
+                        val col = if (frac <= activeProgress) playedColorAt(frac, amp) else c.labelTertiary.copy(alpha = 0.48f)
                         drawRect(color = col, topLeft = Offset(x, midY - h / 2f), size = Size(stepW, h))
                     }
                 }
@@ -391,7 +438,7 @@ fun WaveformScrubber(
                     val trackEnd = toX(1f).coerceIn(0f, totalWidth)
                     drawLine(c.labelTertiary.copy(alpha = 0.35f), Offset(trackStart, midY), Offset(trackEnd, midY), strokeWidth = 6f, cap = StrokeCap.Round)
                     val progX = toX(activeProgress).coerceIn(trackStart, trackEnd)
-                    drawLine(playedColorAt(activeProgress), Offset(trackStart, midY), Offset(progX, midY), strokeWidth = 6f, cap = StrokeCap.Round)
+                    drawLine(playedColorAt(activeProgress, 0.6f), Offset(trackStart, midY), Offset(progX, midY), strokeWidth = 6f, cap = StrokeCap.Round)
                     // Subtle amplitude ticks along track
                     points.forEachIndexed { i, amp ->
                         if (i % 3 != 0) return@forEachIndexed
@@ -399,17 +446,43 @@ fun WaveformScrubber(
                         if (frac !in vp.startFraction..vp.endFraction) return@forEachIndexed
                         val x = toX(frac)
                         val tickH = 4f + amp * (canvasHeight * 0.30f)
-                        val col = if (frac <= activeProgress) playedColorAt(frac).copy(alpha = 0.75f) else c.labelTertiary.copy(alpha = 0.25f)
+                        val col = if (frac <= activeProgress) playedColorAt(frac, amp).copy(alpha = 0.75f) else c.labelTertiary.copy(alpha = 0.25f)
                         drawLine(col, Offset(x, midY - tickH / 2f), Offset(x, midY + tickH / 2f), strokeWidth = 2f, cap = StrokeCap.Round)
                     }
                 }
             }
 
-            markerFractions.forEach { markerFrac ->
-                val clamped = markerFrac.coerceIn(0f, 1f)
-                if (clamped in vp.startFraction..vp.endFraction) {
-                    val mx = toX(clamped).coerceIn(3f, maxOf(3f, totalWidth - 3f))
-                    drawCircle(color = c.warning, radius = 3.5f, center = Offset(mx, canvasHeight - 5f))
+            if (cuePins.isNotEmpty()) {
+                cuePins.forEach { pin ->
+                    val clamped = pin.fraction.coerceIn(0f, 1f)
+                    if (clamped in vp.startFraction..vp.endFraction) {
+                        val mx = toX(clamped).coerceIn(5f, maxOf(5f, totalWidth - 5f))
+                        val pinColor = if (pin.category.tintArgb != 0L) Color(pin.category.tintArgb) else c.accent
+                        drawLine(
+                            color = pinColor.copy(alpha = 0.65f),
+                            start = Offset(mx, 8f),
+                            end = Offset(mx, canvasHeight - 4f),
+                            strokeWidth = 1.6f
+                        )
+                        drawCircle(
+                            color = pinColor,
+                            radius = 4.6f,
+                            center = Offset(mx, 8f)
+                        )
+                        drawCircle(
+                            color = c.surfaceElevated,
+                            radius = 1.6f,
+                            center = Offset(mx, 8f)
+                        )
+                    }
+                }
+            } else {
+                markerFractions.forEach { markerFrac ->
+                    val clamped = markerFrac.coerceIn(0f, 1f)
+                    if (clamped in vp.startFraction..vp.endFraction) {
+                        val mx = toX(clamped).coerceIn(3f, maxOf(3f, totalWidth - 3f))
+                        drawCircle(color = c.warning, radius = 3.5f, center = Offset(mx, canvasHeight - 5f))
+                    }
                 }
             }
 

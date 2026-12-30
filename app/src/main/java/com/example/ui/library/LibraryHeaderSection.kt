@@ -7,8 +7,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Sort
+import androidx.compose.material.icons.automirrored.filled.ViewList
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -22,6 +24,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import com.example.domain.LibraryViewMode
 import com.example.search.SearchScope
 import com.example.ui.components.StudioScreenHeader
 import com.example.ui.components.TextAction
@@ -42,7 +45,9 @@ internal fun LibraryHeaderControls(
     onSelectSortOrder: (LibrarySortOrder) -> Unit,
     onToggleSelectionMode: () -> Unit,
     onSearchQueryChange: (String) -> Unit,
-    onSelectSearchScope: (SearchScope) -> Unit
+    onSelectSearchScope: (SearchScope) -> Unit,
+    viewMode: LibraryViewMode = LibraryViewMode.LIST,
+    onToggleViewMode: () -> Unit = {}
 ) {
     val c = Studio.colors
 
@@ -51,6 +56,26 @@ internal fun LibraryHeaderControls(
         subtitle = "$recordCount audio track${if (recordCount == 1) "" else "s"} • ${sortOrder.label}",
         actions = {
             if (recordCount > 0) {
+                IconButton(
+                    onClick = onToggleViewMode,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("library_view_mode_toggle")
+                ) {
+                    Icon(
+                        imageVector = if (viewMode == LibraryViewMode.GRID) {
+                            Icons.AutoMirrored.Filled.ViewList
+                        } else {
+                            Icons.Default.GridView
+                        },
+                        contentDescription = if (viewMode == LibraryViewMode.GRID) {
+                            "Switch to list view"
+                        } else {
+                            "Switch to cover grid view"
+                        },
+                        tint = if (viewMode == LibraryViewMode.GRID) c.accent else c.label
+                    )
+                }
                 Box {
                     IconButton(
                         onClick = { onToggleSortMenu(true) },

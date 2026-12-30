@@ -53,6 +53,8 @@ object AudiogramTemplateCodec {
                     put("showParticles", s.showParticles)
                     put("showRadialGlow", s.showRadialGlow)
                     put("showVignette", s.showVignette)
+                    put("frameLayout", s.frameLayout.name)
+                    put("showFilmGrain", s.showFilmGrain)
                     put("createdAtMs", tpl.createdAtMs.coerceAtLeast(0L))
                 }
             )
@@ -98,7 +100,9 @@ object AudiogramTemplateCodec {
                         backgroundDimAlpha = obj.optDouble("backgroundDimAlpha", AudiogramStyleConfig.DEFAULT_DIM_ALPHA.toDouble()).toFloat(),
                         showParticles = obj.optBoolean("showParticles", true),
                         showRadialGlow = obj.optBoolean("showRadialGlow", true),
-                        showVignette = obj.optBoolean("showVignette", true)
+                        showVignette = obj.optBoolean("showVignette", true),
+                        frameLayoutName = obj.optString("frameLayout", com.example.export.AudiogramFrameLayout.CENTERED_CARD.name),
+                        showFilmGrain = obj.optBoolean("showFilmGrain", false)
                     )
                     add(
                         AudiogramBrandTemplate(

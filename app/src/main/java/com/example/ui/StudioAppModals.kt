@@ -19,10 +19,13 @@ import com.example.data.AudioEntity
 import com.example.data.AudioRepository
 import com.example.data.ErrorLogEntity
 import com.example.diagnostics.ErrorExportFormat
+import com.example.ui.components.AmbientSoundscapeSheet
 import com.example.ui.components.AudioRecorderSheet
 import com.example.ui.components.CustomPresetsSheet
 import com.example.ui.components.EqualizerSheet
 import com.example.ui.components.PlaybackQueueSheet
+import com.example.ui.components.QuickPinsEditorSheet
+import com.example.ui.components.ReferenceToneSheet
 import com.example.ui.components.SleepTimerDialog
 import com.example.ui.components.StudioConfirmDialog
 import com.example.ui.components.WifiShareDialog
@@ -36,7 +39,9 @@ import com.example.ui.convert.VoiceoverDuckSheet
 import com.example.ui.library.AudiogramExportSheet
 import com.example.ui.library.BatchSplitSheet
 import com.example.ui.library.BatchTranscodeSheet
+import com.example.ui.library.LiveCrossfadeDeckSheet
 import com.example.ui.library.PodcastRssDialog
+import com.example.ui.library.QuoteCardExportSheet
 import com.example.ui.library.TrackCompareSheet
 import com.example.ui.settings.ErrorLogSheet
 import com.example.ui.theme.Studio
@@ -129,6 +134,10 @@ internal fun StudioModalSheetsHost(
         TrackCompareSheet(
             trackA = left,
             trackB = right,
+            onOpenCrossfadeDeck = {
+                viewModel.dismissTrackCompare()
+                viewModel.setCrossfadeDeckSheetVisible(true)
+            },
             onDismiss = { viewModel.dismissTrackCompare() }
         )
     }
@@ -293,6 +302,7 @@ internal fun StudioModalSheetsHost(
             record = targetRecord,
             progress = uiState.audiogramProgress,
             exportedFile = uiState.audiogramExportedFile,
+            highlightRangeMs = uiState.audiogramHighlightRangeMs,
             brandTemplates = uiState.audiogramTemplates,
             onSaveBrandTemplate = { name, aspect, captions, style ->
                 viewModel.saveAudiogramBrandTemplate(name, aspect, captions, style)
@@ -329,6 +339,82 @@ internal fun StudioModalSheetsHost(
             onSaveLogsToFile = onExportErrorLogsToFile,
             onCopiedTrace = { viewModel.showToast("Redacted stack trace copied.") },
             onDismiss = { viewModel.setErrorLogSheetVisible(false) }
+        )
+    }
+
+    if (uiState.showAmbientSheet) {
+        AmbientSoundscapeSheet(
+            selectedSoundscape = uiState.ambientSoundscape,
+            mixLevel = uiState.ambientMixLevel,
+            sleepTimerRemainingSeconds = uiState.sleepTimerRemainingSeconds,
+            onSelectSoundscape = { viewModel.setAmbientSoundscape(it) },
+            onMixLevelChange = { viewModel.setAmbientMixLevel(it) },
+            onOpenSleepTimer = { viewModel.setSleepTimerDialogVisible(true) },
+            onDismiss = { viewModel.setAmbientSheetVisible(false) }
+        )
+    }
+
+    if (uiState.showQuickPinsEditorSheet) {
+        QuickPinsEditorSheet(
+            currentPins = uiState.pinnedTools,
+            onSavePins = { pins -> viewModel.setPinnedTools(pins) },
+            onDismiss = { viewModel.setQuickPinsEditorSheetVisible(false) }
+        )
+    }
+
+    if (uiState.showToneTunerSheet) {
+        ReferenceToneSheet(
+            onDismiss = { viewModel.setToneTunerSheetVisible(false) }
+        )
+    }
+
+    if (uiState.showCrossfadeDeckSheet) {
+        LiveCrossfadeDeckSheet(
+            records = libraryRecords,
+            initialTrackA = uiState.compareTracksPair?.first ?: uiState.currentlyPlayingRecord,
+            initialTrackB = uiState.compareTracksPair?.second,
+            onPlayTrack = { rec -> viewModel.togglePlayRecord(rec) },
+            onDismiss = { viewModel.setCrossfadeDeckSheetVisible(false) }
+        )
+    }
+
+    uiState.quoteCardTargetRecord?.let { target ->
+        val ctx = androidx.compose.ui.platform.LocalContext.current
+        QuoteCardExportSheet(
+            record = target,
+            onExportedAndShare = { file, theme, aspect ->
+                val uri = runCatching {
+                    androidx.core.content.FileProvider.getUriForFile(
+                        ctx,
+                        "${ctx.packageName}.fileprovider",
+                        file
+                    )
+                }.getOrNull()
+                if (uri != null) {
+                    viewModel.appendExportHistory(
+                        com.example.domain.ExportHistoryEntry(
+                            id = "qc_${file.name}_${file.lastModified()}",
+                            recordId = target.id,
+                            title = "${target.title} (${theme.label} ${aspect.label})",
+                            kind = com.example.domain.ExportHistoryKind.AUDIOGRAM,
+                            formatLabel = "PNG",
+                            fileSizeBytes = file.length().coerceAtLeast(0L),
+                            timestampMs = System.currentTimeMillis(),
+                            uriString = uri.toString()
+                        )
+                    )
+                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                        type = "image/png"
+                        putExtra(Intent.EXTRA_STREAM, uri)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    onSafeStartChooser(shareIntent, "Share Quote Card PNG")
+                } else {
+                    viewModel.showToast("Quote card saved, but share URI unavailable.")
+                }
+                viewModel.closeQuoteCardSheet()
+            },
+            onDismiss = { viewModel.closeQuoteCardSheet() }
         )
     }
 }

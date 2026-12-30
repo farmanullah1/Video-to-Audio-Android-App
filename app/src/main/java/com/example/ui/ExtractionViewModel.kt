@@ -78,7 +78,9 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -417,6 +419,42 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
             settingsRepository.customSmartRules.collect { rules ->
                 _uiState.update { it.copy(customSmartRules = rules) }
             }
+        }
+        viewModelScope.launch {
+            settingsRepository.savedPhraseLoops.collect { loops ->
+                _uiState.update { it.copy(savedPhraseLoops = loops) }
+            }
+        }
+        viewModelScope.launch {
+            settingsRepository.exportHistory.collect { history ->
+                _uiState.update { it.copy(exportHistory = history) }
+            }
+        }
+        viewModelScope.launch {
+            settingsRepository.pinnedTools.collect { pins ->
+                _uiState.update { it.copy(pinnedTools = pins) }
+            }
+        }
+        // Automatically fade down and silence ambient soundscape as sleep timer ends
+        viewModelScope.launch {
+            _uiState
+                .map { Triple(it.ambientSoundscape, it.ambientMixLevel, it.sleepTimerRemainingSeconds) }
+                .distinctUntilChanged()
+                .collect { (active, mixLevel, rem) ->
+                    if (active != com.example.domain.AmbientSoundscape.OFF) {
+                        val fade = when {
+                            rem == null -> 1f
+                            rem <= 0L -> 0f
+                            rem <= 15L -> (rem.toFloat() / 15f).coerceIn(0f, 1f)
+                            else -> 1f
+                        }
+                        if (fade <= 0f) {
+                            com.example.dsp.AmbientSoundscapePlayer.stop()
+                        } else {
+                            com.example.dsp.AmbientSoundscapePlayer.update(active, mixLevel * fade)
+                        }
+                    }
+                }
         }
         viewModelScope.launch {
             settingsRepository.trackNotes.collect { notes ->
@@ -832,6 +870,140 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
         emitToast("Clean Podcast preset applied (Mono, Noise Gate, -16 LUFS).")
     }
 
+    fun applyWorkflowRecipe(recipe: com.example.domain.StudioWorkflowRecipe) {
+        hasUserEditedGlobalOptions = true
+        val caps = CapabilityProber.probe()
+        val resolvedFormat = when (recipe.format) {
+            OutputFormat.MP3 -> if (caps.hasMp3) OutputFormat.MP3 else OutputFormat.M4A
+            OutputFormat.FLAC -> if (caps.hasFlac) OutputFormat.FLAC else OutputFormat.WAV
+            else -> recipe.format
+        }
+        data class RecipeAudioParams(
+            val bitrateKbps: Int,
+            val sampleRateHz: Int,
+            val channels: Int,
+            val normalizeLoudness: Boolean,
+            val noiseReduction: Boolean,
+            val trimSilence: Boolean
+        )
+        val params = when (recipe.preset) {
+            Preset.CLEAN_PODCAST -> RecipeAudioParams(96, 44100, 1, normalizeLoudness = true, noiseReduction = true, trimSilence = true)
+            Preset.RINGTONE -> RecipeAudioParams(128, 44100, 2, normalizeLoudness = true, noiseReduction = false, trimSilence = false)
+            Preset.LOSSLESS -> RecipeAudioParams(0, 48000, 2, normalizeLoudness = false, noiseReduction = false, trimSilence = false)
+            Preset.VOICE -> RecipeAudioParams(64, 44100, 1, normalizeLoudness = true, noiseReduction = true, trimSilence = false)
+            else -> RecipeAudioParams(192, 44100, 2, normalizeLoudness = false, noiseReduction = false, trimSilence = false)
+        }
+        _uiState.update { state ->
+            state.copy(
+                globalOptions = state.globalOptions.copy(
+                    preset = recipe.preset,
+                    format = resolvedFormat,
+                    bitrateKbps = params.bitrateKbps,
+                    sampleRateHz = params.sampleRateHz,
+                    channels = params.channels,
+                    normalizeLoudness = params.normalizeLoudness,
+                    noiseReduction = params.noiseReduction,
+                    trimSilence = params.trimSilence
+                )
+            )
+        }
+        setNamingTemplate(recipe.namingTemplate)
+        emitToast("${recipe.title} ready (${resolvedFormat.label}).")
+    }
+
+    fun savePhraseLoop(loop: com.example.domain.SavedPhraseLoop) {
+        viewModelScope.launch {
+            settingsRepository.savePhraseLoop(loop)
+            emitToast("Saved loop \"${loop.label}\".")
+        }
+    }
+
+    fun deletePhraseLoop(loopId: String) {
+        viewModelScope.launch {
+            settingsRepository.deletePhraseLoop(loopId)
+        }
+    }
+
+    fun applyPracticeLoop(startMs: Long, endMs: Long, speed: Float) {
+        val safeStart = startMs.coerceAtLeast(0L)
+        val safeEnd = endMs.coerceAtLeast(safeStart + 500L)
+        _uiState.update {
+            it.copy(
+                abLoopStartMs = safeStart,
+                abLoopEndMs = safeEnd,
+                isAbLoopEnabled = true
+            )
+        }
+        setPlaybackSpeed(speed)
+        val rec = _uiState.value.selectedDetailRecord ?: _uiState.value.currentlyPlayingRecord
+        if (rec != null && rec.durationMs > 0L) {
+            seekPlayback((safeStart.toFloat() / rec.durationMs.toFloat()).coerceIn(0f, 1f))
+        }
+    }
+
+    fun appendExportHistory(entry: com.example.domain.ExportHistoryEntry) {
+        viewModelScope.launch {
+            settingsRepository.appendExportHistory(entry)
+        }
+    }
+
+    fun clearExportHistory() {
+        viewModelScope.launch {
+            settingsRepository.clearExportHistory()
+            emitToast("Export history cleared.")
+        }
+    }
+
+    // v23 Quick Pin Bar, Ambient Soundscapes, Reference Tone Tuner, Crossfade Deck & Quote Card
+    fun setPinnedTools(pins: List<com.example.domain.PinnedToolKey>) {
+        viewModelScope.launch {
+            settingsRepository.setPinnedTools(pins)
+        }
+    }
+
+    fun setQuickPinsEditorSheetVisible(visible: Boolean) {
+        _uiState.update { it.copy(showQuickPinsEditorSheet = visible) }
+    }
+
+    fun setAmbientSheetVisible(visible: Boolean) {
+        _uiState.update { it.copy(showAmbientSheet = visible) }
+    }
+
+    fun setAmbientSoundscape(soundscape: com.example.domain.AmbientSoundscape) {
+        _uiState.update { it.copy(ambientSoundscape = soundscape) }
+        if (soundscape == com.example.domain.AmbientSoundscape.OFF) {
+            com.example.dsp.AmbientSoundscapePlayer.stop()
+        } else {
+            com.example.dsp.AmbientSoundscapePlayer.update(soundscape, _uiState.value.ambientMixLevel)
+        }
+    }
+
+    fun setAmbientMixLevel(level: Float) {
+        val clamped = level.coerceIn(0f, 1f)
+        _uiState.update { it.copy(ambientMixLevel = clamped) }
+        val active = _uiState.value.ambientSoundscape
+        if (active != com.example.domain.AmbientSoundscape.OFF) {
+            com.example.dsp.AmbientSoundscapePlayer.update(active, clamped)
+        }
+    }
+
+    fun setToneTunerSheetVisible(visible: Boolean) {
+        _uiState.update { it.copy(showToneTunerSheet = visible) }
+        if (!visible) com.example.dsp.ReferenceTonePlayer.stop()
+    }
+
+    fun setCrossfadeDeckSheetVisible(visible: Boolean) {
+        _uiState.update { it.copy(showCrossfadeDeckSheet = visible) }
+    }
+
+    fun openQuoteCardSheet(record: AudioEntity) {
+        _uiState.update { it.copy(quoteCardTargetRecord = record) }
+    }
+
+    fun closeQuoteCardSheet() {
+        _uiState.update { it.copy(quoteCardTargetRecord = null) }
+    }
+
     fun setReviewSheetVisible(visible: Boolean) {
         _uiState.update { it.copy(showReviewSheet = visible) }
     }
@@ -1097,7 +1269,22 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
         loopBed = loopBed
     )
     fun openAudiogramSheet(record: AudioEntity) = exportController.openAudiogramSheet(record)
-    fun closeAudiogramSheet() = exportController.closeAudiogramSheet()
+    fun openAudiogramSheetWithRange(record: AudioEntity, startMs: Long, endMs: Long) {
+        val safeStart = startMs.coerceAtLeast(0L)
+        val safeEnd = endMs.coerceAtLeast(safeStart)
+        _uiState.update { it.copy(audiogramHighlightRangeMs = safeStart to safeEnd) }
+        exportController.openAudiogramSheet(record)
+        if (record.durationMs > 0L) {
+            emitToast(
+                "Clip ready: ${AudioRepository.formatDuration(safeStart)} – ${AudioRepository.formatDuration(safeEnd)}",
+                false
+            )
+        }
+    }
+    fun closeAudiogramSheet() {
+        _uiState.update { it.copy(audiogramHighlightRangeMs = null) }
+        exportController.closeAudiogramSheet()
+    }
     fun exportAudiogram(
         record: AudioEntity,
         aspect: AudiogramAspect,
@@ -1171,5 +1358,7 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
         aiController.release()
         exportController.release()
         playbackController.release()
+        com.example.dsp.AmbientSoundscapePlayer.stop()
+        com.example.dsp.ReferenceTonePlayer.stop()
     }
 }

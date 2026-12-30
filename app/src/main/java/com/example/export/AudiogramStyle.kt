@@ -66,6 +66,33 @@ enum class AudiogramTheme(
         captionBoxArgb = 0x22181715,
         inactiveWaveArgb = 0x42181715,
         isLightSurface = true
+    ),
+    SUNLIT_PEARL(
+        label = "Pearl",
+        bgTopArgb = 0xFFFFFFFF.toInt(),
+        bgMidArgb = 0xFFFFF8E8.toInt(),
+        bgBottomArgb = 0xFFF8EED5.toInt(),
+        cardArgb = 0xEBFFFFFF.toInt(),
+        strokeArgb = 0x33C67F00,
+        titleArgb = 0xFF14110B.toInt(),
+        subtitleArgb = 0xFF6B5A3A.toInt(),
+        captionTextArgb = 0xFF14110B.toInt(),
+        captionBoxArgb = 0x1EC67F00,
+        inactiveWaveArgb = 0x40C67F00,
+        isLightSurface = true
+    ),
+    AMBER_OLED(
+        label = "Amber",
+        bgTopArgb = 0xFF000000.toInt(),
+        bgMidArgb = 0xFF110C02.toInt(),
+        bgBottomArgb = 0xFF000000.toInt(),
+        cardArgb = 0xCC120E06.toInt(),
+        strokeArgb = 0x59FFBE1A,
+        titleArgb = 0xFFFFF8E6.toInt(),
+        subtitleArgb = 0xFFE0C580.toInt(),
+        captionTextArgb = 0xFFFFF8E6.toInt(),
+        captionBoxArgb = 0x800B0802.toInt(),
+        inactiveWaveArgb = 0x5CFFBE1A
     )
 }
 
@@ -104,6 +131,38 @@ enum class AudiogramBackgroundMode(val label: String) {
     CUSTOM_PHOTO("Photo")
 }
 
+enum class AudiogramFrameLayout(val label: String) {
+    CENTERED_CARD("Centered"),
+    EDITORIAL_SPLIT("Editorial Split")
+}
+
+object AudiogramGrainPattern {
+    data class GrainSpeck(
+        val xFraction: Float,
+        val yFraction: Float,
+        val alpha: Float,
+        val isBright: Boolean
+    )
+
+    fun sampleSpecks(count: Int = 180, seed: Int = 7331): List<GrainSpeck> {
+        var state = seed.toLong() and 0xFFFFFFFFL
+        return List(count.coerceIn(0, 600)) {
+            state = (state * 1664525L + 1013904223L) and 0xFFFFFFFFL
+            val x = (state and 0xFFFFL).toFloat() / 65535f
+            state = (state * 1664525L + 1013904223L) and 0xFFFFFFFFL
+            val y = (state and 0xFFFFL).toFloat() / 65535f
+            state = (state * 1664525L + 1013904223L) and 0xFFFFFFFFL
+            val a = 0.025f + ((state and 0xFFL).toFloat() / 255f) * 0.06f
+            GrainSpeck(
+                xFraction = x,
+                yFraction = y,
+                alpha = a,
+                isBright = (state and 1L) == 0L
+            )
+        }
+    }
+}
+
 data class AudiogramStyleConfig(
     val theme: AudiogramTheme = AudiogramTheme.MIDNIGHT_GLASS,
     val waveStyle: AudiogramWaveStyle = AudiogramWaveStyle.BARS,
@@ -119,7 +178,9 @@ data class AudiogramStyleConfig(
     val backgroundDimAlpha: Float = DEFAULT_DIM_ALPHA,
     val showParticles: Boolean = true,
     val showRadialGlow: Boolean = true,
-    val showVignette: Boolean = true
+    val showVignette: Boolean = true,
+    val frameLayout: AudiogramFrameLayout = AudiogramFrameLayout.CENTERED_CARD,
+    val showFilmGrain: Boolean = false
 ) {
     val sanitizedWatermark: String
         get() = watermarkText.trim().take(MAX_WATERMARK_LENGTH)
@@ -154,7 +215,9 @@ data class AudiogramStyleConfig(
             backgroundDimAlpha: Float = DEFAULT_DIM_ALPHA,
             showParticles: Boolean = true,
             showRadialGlow: Boolean = true,
-            showVignette: Boolean = true
+            showVignette: Boolean = true,
+            frameLayoutName: String? = null,
+            showFilmGrain: Boolean = false
         ): AudiogramStyleConfig = AudiogramStyleConfig(
             theme = themeName?.let { runCatching { AudiogramTheme.valueOf(it) }.getOrNull() }
                 ?: AudiogramTheme.MIDNIGHT_GLASS,
@@ -177,7 +240,10 @@ data class AudiogramStyleConfig(
             backgroundDimAlpha = backgroundDimAlpha.coerceIn(MIN_DIM_ALPHA, MAX_DIM_ALPHA),
             showParticles = showParticles,
             showRadialGlow = showRadialGlow,
-            showVignette = showVignette
+            showVignette = showVignette,
+            frameLayout = frameLayoutName?.let { runCatching { AudiogramFrameLayout.valueOf(it) }.getOrNull() }
+                ?: AudiogramFrameLayout.CENTERED_CARD,
+            showFilmGrain = showFilmGrain
         )
     }
 }

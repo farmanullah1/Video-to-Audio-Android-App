@@ -147,6 +147,58 @@ fun BatchCleanupWizardSheet(
                     }
                 }
 
+                // v23 Quick Rename Presets
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    val numberedActive = rules.patternTemplate.startsWith("{index}")
+                    StudioFilterChip(
+                        label = "01 - Number",
+                        selected = numberedActive,
+                        onClick = {
+                            aiSuggestions = null
+                            val digits = if (records.size >= 100) 3 else 2
+                            rules = rules.copy(
+                                patternTemplate = if (numberedActive) "{title}" else "{index} - {title}",
+                                padDigits = digits
+                            )
+                        },
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("batch_preset_number")
+                    )
+                    StudioFilterChip(
+                        label = "Strip [Tags]",
+                        selected = rules.stripBracketedTags,
+                        onClick = {
+                            aiSuggestions = null
+                            rules = rules.copy(stripBracketedTags = !rules.stripBracketedTags)
+                        },
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("batch_preset_strip_tags")
+                    )
+                    StudioFilterChip(
+                        label = "Clean All",
+                        selected = numberedActive && rules.stripBracketedTags && rules.stripUnderscoresAndDots,
+                        onClick = {
+                            aiSuggestions = null
+                            val digits = if (records.size >= 100) 3 else 2
+                            rules = rules.copy(
+                                patternTemplate = "{index} - {title}",
+                                padDigits = digits,
+                                stripBracketedTags = true,
+                                stripUnderscoresAndDots = true
+                            )
+                        },
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("batch_preset_clean_all")
+                    )
+                }
+
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                     OutlinedTextField(
                         value = rules.findText,
