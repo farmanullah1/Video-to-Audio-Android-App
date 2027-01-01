@@ -22,7 +22,10 @@ Turn any video into audio locally — no upload, no cloud required. Extract, cle
 ## Table of Contents
 
 - [Overview](#overview)
+- [Description](#description)
+- [Topics](#topics)
 - [Highlights](#highlights)
+- [Screenshots](#screenshots)
 - [Feature Set](#feature-set)
 - [UI / UX](#ui--ux)
 - [Tech Stack](#tech-stack)
@@ -52,6 +55,63 @@ The app targets creators, podcasters, students, and anyone who needs a fast, pri
 
 ---
 
+## Description
+
+**Video to Audio Tool** is a comprehensive, privacy-first Android media studio that turns video files into polished audio. It combines a fast, local extraction pipeline with a deep set of post-processing and creative tools, all wrapped in an iOS-inspired Liquid Glass interface.
+
+At its core, the app lets you:
+
+- **Extract audio from video** — pull the audio track out of any video file, or convert audio between formats, using the fastest safe engine the device supports (stream copy when lossless and possible, re-encode otherwise).
+- **Clean and master audio** — trim, split into chapters, remove silence, normalize loudness, apply EQ and compression, remove vocals, bake effects, and produce a one-tap "Clean Podcast Master" aimed at −16 LUFS speech.
+- **Record and mix** — capture voice memos live and duck them over background music beds with automatic envelope ducking.
+- **Organize a library** — browse, search, filter, sort, favorite, deduplicate, and manage playlists, collections, and smart auto-playlists.
+- **Play and inspect** — enjoy a full-featured player with interactive waveforms, a live spectrum, visual EQ, A–B looping, speed/pitch, bookmarks, chapters, a sleep timer, and lock-screen/widget controls.
+- **Understand and enrich content** — generate transcripts, synced lyrics, AI summaries, smart tags, chapter markers, and custom album cover art using Gemini / Firebase AI Logic.
+- **Share and back up** — export shareable files, ZIP bundles, ringtones, styled MP4 audiograms, Wi-Fi transfers (QR + PIN), and full studio backups/restores.
+
+The app is designed around three principles:
+
+1. **Privacy by default** — media never leaves the device unless you explicitly choose to sync metadata to Firebase.
+2. **Control and craft** — professional-grade DSP and labeling tools are exposed through a clean, responsive UI.
+3. **Accessibility and polish** — 48.dp touch targets, reduce-motion/transparency options, and a responsive layout from compact phones to expanded tablets.
+
+### App Metadata
+
+| Field | Value |
+| :--- | :--- |
+| Display name | Video to Audio Tool |
+| Package name | `com.aistudio.auraextract.kxvqr` |
+| Version | 1.0 (versionCode 1) |
+| Minimum SDK | 24 (Android 7.0) |
+| Target SDK | 36 (Android 16) |
+| Language | Kotlin |
+| UI | Jetpack Compose + Material 3 |
+| Storage | Room (SQLite) + DataStore |
+| Optional backend | Firebase AI Logic, Firebase Auth, Firestore, App Check |
+
+---
+
+## Topics
+
+Topics describe what the project is about and help discovery on GitHub. This repository is tagged with:
+
+| Topic | Why it applies |
+| :--- | :--- |
+| `android` | Native Android application built with the Android SDK and Gradle. |
+| `kotlin` | Primary programming language for all app code. |
+| `jetpack-compose` | Declarative UI toolkit used for every screen and component. |
+| `media` | Media extraction, encoding, playback, and processing. |
+| `audio` | Audio recording, conversion, mastering, and playback. |
+| `ffmpeg`-style processing | On-device media pipeline using platform `MediaCodec`/`MediaMuxer` APIs (and FFmpeg-oriented concepts). |
+| `firebase` | Optional Firebase AI Logic, Auth, Firestore, and App Check integration. |
+| `gemini` | Gemini models for transcription, lyrics, insights, and cover art. |
+| `ai` | AI-powered media understanding and generation. |
+| `audio-editor` | An audio editing and mastering toolkit inside a mobile app. |
+
+> The `ffmpeg`-style topic reflects the app's media-processing scope; the implementation uses Android platform media APIs rather than a bundled FFmpeg binary.
+
+---
+
 ## Highlights
 
 - **100% on-device processing** — no audio ever leaves the phone for extraction, conversion, trimming, or tagging.
@@ -63,6 +123,31 @@ The app targets creators, podcasters, students, and anyone who needs a fast, pri
 - **Rich sharing** — share files, ZIP bundles, ringtone assignment, LAN Wi-Fi HTTP transfer with a QR code + PIN, and full ZIP backup/restore.
 - **Beautiful UI** — iOS-inspired Liquid Glass aesthetic with light/dark themes, 6 accent palettes, dynamic artwork tinting, and tablet-optimized two-pane layouts.
 - **Built-in diagnostics** — local crash capture and non-fatal error logging with privacy redaction and redacted exports.
+
+---
+
+## Screenshots
+
+> The images below are app previews included with this repository. Replace or regenerate them with real device/emulator captures if you want to reflect the exact current build.
+
+### Convert / Studio
+
+![Convert screen](screenshots/video-to-audio-1.jpg)
+
+### Library & Player
+
+![Library screen](screenshots/video-to-audio-2.jpg)
+
+### Adding Your Own Media
+
+You can add media in several ways:
+
+- **Gallery / Photo Picker** — choose one or more videos or audio files.
+- **Files / SAF** — browse documents and pick `video/*` or `audio/*`.
+- **Share sheet** — share a video/audio directly into the app.
+- **Sample Clip** — generate an offline synthetic clip to try the pipeline instantly.
+
+Once a file is queued, tap it to open the editor where you can choose an output format, preset, trim, track, and metadata before converting.
 
 ---
 

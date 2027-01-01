@@ -1,6 +1,6 @@
 {
   "name": "Video to Audio Tool",
-  "description": "Secure on-device video-to-audio converter with iOS Liquid Glass design, stream-copy, studio presets, tap-to-sync lyrics, and waveform trimming.",
+  "description": "Secure, privacy-first on-device video-to-audio converter and audio studio for Android. Extract audio from video, convert formats, trim/chapter/clean and master audio, record and duck voiceovers, organize a smart library with playlists and duplicates, and play back with visual EQ, waveforms, and a full-featured player. Adds Gemini AI transcription, synced lyrics, smart insights/chapters, and Nano Banana cover art, plus metadata tagging, styled MP4 audiograms, ZIP/ringtone exports, PIN-protected Wi-Fi transfer, full backup/restore, and optional Firebase cloud sync with an iOS-inspired Liquid Glass UI.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }
