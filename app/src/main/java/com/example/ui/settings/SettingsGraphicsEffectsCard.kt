@@ -58,8 +58,8 @@ internal fun SettingsGraphicsEffectsCard(
                     modifier = Modifier.size(18.dp)
                 )
                 Text(
-                    text = "GRAPHICS & VISUAL STAGE",
-                    style = StudioType.sectionLabel,
+                    text = Studio.formatSectionLabel("GRAPHICS & VISUAL STAGE"),
+                    style = Studio.type.sectionLabel,
                     color = c.labelSecondary
                 )
             }

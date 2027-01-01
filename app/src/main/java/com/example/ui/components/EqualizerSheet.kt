@@ -173,7 +173,7 @@ fun EqualizerSheet(
 
             GroupedCard {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(text = "ACOUSTIC PRESETS", style = StudioType.sectionLabel, color = c.labelSecondary)
+                    Text(text = Studio.formatSectionLabel("ACOUSTIC PRESETS"), style = StudioType.sectionLabel, color = c.labelSecondary)
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)

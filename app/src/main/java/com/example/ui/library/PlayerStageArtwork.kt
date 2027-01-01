@@ -135,11 +135,13 @@ internal fun PlayerCenterpieceArtwork(
     spectrumBands: List<Float>,
     style: PlayerArtworkStyle,
     showRadialVisualizer: Boolean,
+    accentRingGlowOverride: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val c = Studio.colors
     val reduceMotion = LocalReduceMotion.current
-    val showPeakHold = LocalStudioCustomization.current.visualizerPeakHold
+    val custom = LocalStudioCustomization.current
+    val showPeakHold = custom.visualizerPeakHold
     val energy = remember(spectrumBands, isPlaying) {
         AudioEnergyMeter.computeEnergy(spectrumBands, isPlaying)
     }
@@ -205,18 +207,20 @@ internal fun PlayerCenterpieceArtwork(
         )
 
         // Beat-reactive soft radial halo behind the centerpiece
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val haloAlpha = (if (c.isDark) 0.28f else 0.16f) * (0.65f + smoothEnergy * 0.9f)
-            val haloRadius = (size.minDimension * 0.46f) * (0.95f + smoothEnergy * 0.14f)
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(c.accent.copy(alpha = haloAlpha.coerceIn(0f, 0.55f)), Color.Transparent),
-                    center = center,
-                    radius = haloRadius
-                ),
-                radius = haloRadius,
-                center = center
-            )
+        if (accentRingGlowOverride) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val haloAlpha = (if (c.isDark) 0.28f else 0.16f) * (0.65f + smoothEnergy * 0.9f)
+                val haloRadius = (size.minDimension * 0.46f) * (0.95f + smoothEnergy * 0.14f)
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(c.accent.copy(alpha = haloAlpha.coerceIn(0f, 0.55f)), Color.Transparent),
+                        center = center,
+                        radius = haloRadius
+                    ),
+                    radius = haloRadius,
+                    center = center
+                )
+            }
         }
 
         if (showRadialVisualizer) {
@@ -271,16 +275,18 @@ private fun VinylDiscPlayerArt(
     size: androidx.compose.ui.unit.Dp
 ) {
     val c = Studio.colors
+    val rpm = LocalStudioCustomization.current.zenTurntableRpm
     var rotationDeg by remember { mutableFloatStateOf(0f) }
 
-    LaunchedEffect(isPlaying, reduceMotion) {
-        if (!isPlaying || reduceMotion) return@LaunchedEffect
+    LaunchedEffect(isPlaying, reduceMotion, rpm) {
+        if (!isPlaying || reduceMotion || rpm.rotationDurationMs <= 0) return@LaunchedEffect
+        val degPerSec = 360f / (rpm.rotationDurationMs / 1000f)
         var lastMs = 0L
         while (isActive) {
             withFrameMillis { nowMs ->
                 val dt = if (lastMs == 0L) 0.016f else ((nowMs - lastMs).coerceIn(1L, 64L) / 1000f)
                 lastMs = nowMs
-                rotationDeg = (rotationDeg + dt * 36f) % 360f
+                rotationDeg = (rotationDeg + dt * degPerSec) % 360f
             }
         }
     }

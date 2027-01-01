@@ -79,8 +79,8 @@ fun DiagnosticsCard(
                         modifier = Modifier.size(18.dp)
                     )
                     Text(
-                        text = "DIAGNOSTICS & ERROR LOG",
-                        style = StudioType.sectionLabel,
+                        text = Studio.formatSectionLabel("DIAGNOSTICS & ERROR LOG"),
+                        style = Studio.type.sectionLabel,
                         color = c.labelSecondary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis

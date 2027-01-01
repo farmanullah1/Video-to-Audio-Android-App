@@ -67,7 +67,7 @@ internal fun SettingsAppearanceCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Icon(imageVector = Icons.Default.Palette, contentDescription = null, tint = c.accent, modifier = Modifier.size(18.dp))
-                Text(text = "APPEARANCE & THEME", style = StudioType.sectionLabel, color = c.labelSecondary)
+                Text(text = Studio.formatSectionLabel("APPEARANCE & THEME"), style = Studio.type.sectionLabel, color = c.labelSecondary)
             }
 
             Row(
@@ -110,7 +110,7 @@ internal fun SettingsAppearanceCard(
 
             Hairline()
 
-            Text(text = "STUDIO ACCENT PALETTE", style = StudioType.sectionLabel, color = c.labelSecondary)
+            Text(text = Studio.formatSectionLabel("STUDIO ACCENT PALETTE"), style = Studio.type.sectionLabel, color = c.labelSecondary)
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)

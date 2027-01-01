@@ -112,8 +112,8 @@ internal fun SettingsVisualCustomCard(
                     modifier = Modifier.size(18.dp)
                 )
                 Text(
-                    text = "VISUAL PERSONALIZATION",
-                    style = StudioType.sectionLabel,
+                    text = Studio.formatSectionLabel("VISUAL PERSONALIZATION"),
+                    style = Studio.type.sectionLabel,
                     color = c.labelSecondary
                 )
             }
@@ -299,7 +299,7 @@ internal fun SettingsVisualCustomCard(
             Hairline()
 
             // App Font Pairing
-            Text(text = "FONT PAIRING", style = StudioType.sectionLabel, color = c.labelSecondary)
+            Text(text = Studio.formatSectionLabel("FONT PAIRING"), style = Studio.type.sectionLabel, color = c.labelSecondary)
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -433,7 +433,7 @@ internal fun SettingsVisualCustomCard(
             Hairline()
 
             // Corner Style
-            Text(text = "CORNER STYLE", style = StudioType.sectionLabel, color = c.labelSecondary)
+            Text(text = Studio.formatSectionLabel("CORNER STYLE"), style = Studio.type.sectionLabel, color = c.labelSecondary)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)

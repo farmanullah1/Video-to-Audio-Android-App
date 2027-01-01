@@ -88,8 +88,15 @@ internal fun FloatingMiniPlayerPill(
     modifier: Modifier = Modifier
 ) {
     val c = Studio.colors
+    val custom = LocalStudioCustomization.current
     val haptic = LocalHapticFeedback.current
-    val pillShape = Studio.pill
+    val miniStyle = custom.miniPlayerStyle
+    val hiddenBtns = custom.miniPlayerHiddenButtons
+    val pillShape = when (miniStyle) {
+        com.example.domain.MiniPlayerStyle.FULL_WIDTH -> RoundedCornerShape(14.dp)
+        com.example.domain.MiniPlayerStyle.COMPACT_STRIP -> RoundedCornerShape(16.dp)
+        com.example.domain.MiniPlayerStyle.FLOATING_PILL -> Studio.pill
+    }
     val density = LocalDensity.current
     val swipeThresholdPx = with(density) { 60.dp.toPx() }
     var dragOffsetPx by remember { mutableFloatStateOf(0f) }
@@ -102,7 +109,10 @@ internal fun FloatingMiniPlayerPill(
     BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = Studio.screenPadding, vertical = 4.dp),
+            .padding(
+                horizontal = if (miniStyle == com.example.domain.MiniPlayerStyle.FULL_WIDTH) 0.dp else Studio.screenPadding,
+                vertical = if (miniStyle == com.example.domain.MiniPlayerStyle.COMPACT_STRIP) 2.dp else 4.dp
+            ),
         contentAlignment = Alignment.Center
     ) {
         val compactPill = maxWidth < 380.dp
@@ -160,13 +170,14 @@ internal fun FloatingMiniPlayerPill(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    val canTapZen = onOpenZenPlayer != null && com.example.domain.MiniPlayerButtonKey.ZEN !in hiddenBtns
                     Box(
                         modifier = Modifier
                             .size(48.dp)
                             .clip(CircleShape)
                             .clickable(
                                 role = Role.Button,
-                                enabled = onOpenZenPlayer != null
+                                enabled = canTapZen
                             ) {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 onOpenZenPlayer?.invoke()
@@ -256,13 +267,14 @@ internal fun FloatingMiniPlayerPill(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(0.dp)
                 ) {
-                    if (!compactPill && activeSleepTimerSeconds != null) {
+                    val showSleep = activeSleepTimerSeconds != null && com.example.domain.MiniPlayerButtonKey.SLEEP !in hiddenBtns
+                    if (!compactPill && miniStyle != com.example.domain.MiniPlayerStyle.COMPACT_STRIP && showSleep) {
                         SleepTimerChip(
-                            remainingSeconds = activeSleepTimerSeconds,
+                            remainingSeconds = activeSleepTimerSeconds!!,
                             onClick = onOpenSleepTimer
                         )
                     }
-                    if (!compactPill) {
+                    if (!compactPill && miniStyle != com.example.domain.MiniPlayerStyle.COMPACT_STRIP && com.example.domain.MiniPlayerButtonKey.QUEUE !in hiddenBtns) {
                         IconButton(
                             onClick = onOpenQueue,
                             modifier = Modifier.size(48.dp)
@@ -272,6 +284,22 @@ internal fun FloatingMiniPlayerPill(
                                 contentDescription = "Open Playback Queue",
                                 tint = c.labelSecondary,
                                 modifier = Modifier.size(19.dp)
+                            )
+                        }
+                    }
+                    if (!compactPill && miniStyle != com.example.domain.MiniPlayerStyle.COMPACT_STRIP && canSkipPrevious && com.example.domain.MiniPlayerButtonKey.PREV !in hiddenBtns) {
+                        IconButton(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSkipPrevious()
+                            },
+                            modifier = Modifier.size(48.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.SkipPrevious,
+                                contentDescription = "Previous Track",
+                                tint = c.label,
+                                modifier = Modifier.size(20.dp)
                             )
                         }
                     }
@@ -289,7 +317,7 @@ internal fun FloatingMiniPlayerPill(
                             modifier = Modifier.size(22.dp)
                         )
                     }
-                    if (!compactPill && canSkipNext) {
+                    if (!compactPill && canSkipNext && com.example.domain.MiniPlayerButtonKey.NEXT !in hiddenBtns) {
                         IconButton(
                             onClick = {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -305,34 +333,38 @@ internal fun FloatingMiniPlayerPill(
                             )
                         }
                     }
-                    IconButton(
-                        onClick = onClose,
-                        modifier = Modifier.size(48.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Close,
-                            contentDescription = "Dismiss player",
-                            tint = c.labelTertiary,
-                            modifier = Modifier.size(18.dp)
-                        )
+                    if (com.example.domain.MiniPlayerButtonKey.CLOSE !in hiddenBtns) {
+                        IconButton(
+                            onClick = onClose,
+                            modifier = Modifier.size(48.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Dismiss player",
+                                tint = c.labelTertiary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                     }
                 }
             }
 
-            if (isPlaying) {
-                SpectrumVisualizer(
-                    isPlaying = true,
-                    bands = spectrumBands,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(16.dp)
-                        .padding(horizontal = 6.dp, vertical = 2.dp)
-                )
-            } else {
-                StudioProgress(
-                    fraction = progress,
-                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                )
+            if (miniStyle != com.example.domain.MiniPlayerStyle.COMPACT_STRIP) {
+                if (isPlaying && custom.miniPlayerShowSpectrum) {
+                    SpectrumVisualizer(
+                        isPlaying = true,
+                        bands = spectrumBands,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(16.dp)
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                } else {
+                    StudioProgress(
+                        fraction = progress,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
             }
         }
     }

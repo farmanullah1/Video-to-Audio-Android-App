@@ -116,7 +116,7 @@ internal fun SettingsLayoutAndPlayerCard(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Icon(Icons.Default.ViewAgenda, contentDescription = null, tint = c.accent, modifier = Modifier.size(18.dp))
-                    Text("LIBRARY & INTERACTION", style = StudioType.sectionLabel, color = c.labelSecondary)
+                    Text(Studio.formatSectionLabel("LIBRARY & INTERACTION"), style = Studio.type.sectionLabel, color = c.labelSecondary)
                 }
 
                 Text("Card Density", style = StudioType.body, color = c.label)
@@ -255,7 +255,7 @@ internal fun SettingsLayoutAndPlayerCard(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Icon(Icons.Default.GraphicEq, contentDescription = null, tint = c.accent, modifier = Modifier.size(18.dp))
-                    Text("PLAYER & VISUALIZER", style = StudioType.sectionLabel, color = c.labelSecondary)
+                    Text(Studio.formatSectionLabel("PLAYER & VISUALIZER"), style = Studio.type.sectionLabel, color = c.labelSecondary)
                 }
 
                 Box(
@@ -443,7 +443,7 @@ internal fun SettingsLayoutAndPlayerCard(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Icon(Icons.Default.FolderOpen, contentDescription = null, tint = c.accent, modifier = Modifier.size(18.dp))
-                    Text("EXPORT FOLDER RULES", style = StudioType.sectionLabel, color = c.labelSecondary)
+                    Text(Studio.formatSectionLabel("EXPORT FOLDER RULES"), style = Studio.type.sectionLabel, color = c.labelSecondary)
                 }
 
                 OutlinedTextField(

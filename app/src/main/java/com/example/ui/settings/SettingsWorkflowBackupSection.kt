@@ -62,7 +62,7 @@ internal fun SettingsWorkflowCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Icon(imageVector = Icons.AutoMirrored.Filled.AltRoute, contentDescription = null, tint = c.accent, modifier = Modifier.size(18.dp))
-                Text(text = "WORKFLOW ROUTING", style = StudioType.sectionLabel, color = c.labelSecondary)
+                Text(text = Studio.formatSectionLabel("WORKFLOW ROUTING"), style = Studio.type.sectionLabel, color = c.labelSecondary)
             }
 
             Text(text = "After Voice Recording", style = StudioType.subhead, fontWeight = FontWeight.SemiBold, color = c.label)
@@ -182,7 +182,7 @@ internal fun SettingsStorageCard(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Icon(imageVector = Icons.Default.Storage, contentDescription = null, tint = c.accent, modifier = Modifier.size(18.dp))
-                    Text(text = "STORAGE BREAKDOWN", style = StudioType.sectionLabel, color = c.labelSecondary)
+                    Text(text = Studio.formatSectionLabel("STORAGE BREAKDOWN"), style = Studio.type.sectionLabel, color = c.labelSecondary)
                 }
                 Box(
                     modifier = Modifier
@@ -271,7 +271,7 @@ internal fun SettingsBackupCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Icon(imageVector = Icons.Default.Archive, contentDescription = null, tint = c.accent, modifier = Modifier.size(18.dp))
-                Text(text = "FULL STUDIO BACKUP (.ZIP)", style = StudioType.sectionLabel, color = c.labelSecondary)
+                Text(text = Studio.formatSectionLabel("FULL STUDIO BACKUP (.ZIP)"), style = Studio.type.sectionLabel, color = c.labelSecondary)
             }
             Text(
                 text = "Export all extracted audio files, cover art, transcripts, bookmarks, playlists, and settings into one portable ZIP archive.",

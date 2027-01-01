@@ -45,16 +45,18 @@ fun SpectrumVisualizer(
     val custom = LocalStudioCustomization.current
     val style = styleOverride ?: custom.visualizerStyle
     val showPeakHold = peakHoldOverride ?: custom.visualizerPeakHold
-    val barCount = 28
-    val smoothedBars = remember { FloatArray(barCount) { 0.08f } }
-    val peakTracker = remember { PeakHoldTracker(barCount) }
+    val barCount = custom.clampedSpectrumBarCount
+    val sensitivity = custom.clampedSpectrumSensitivity
+    val smoothingPref = custom.clampedSpectrumSmoothing
+    val smoothedBars = remember(barCount) { FloatArray(barCount) { 0.08f } }
+    val peakTracker = remember(barCount) { PeakHoldTracker(barCount) }
     val latestBands by rememberUpdatedState(bands)
     var frameTick by remember { mutableLongStateOf(0L) }
 
-    LaunchedEffect(isPlaying, reduceMotion) {
+    LaunchedEffect(isPlaying, reduceMotion, barCount, sensitivity, smoothingPref) {
         if (reduceMotion) {
             for (i in 0 until barCount) {
-                smoothedBars[i] = if (!isPlaying) 0.08f else 0.34f
+                smoothedBars[i] = if (!isPlaying) 0.08f else (0.34f * sensitivity).coerceIn(0.08f, 1f)
             }
             peakTracker.reset()
             frameTick++
@@ -70,7 +72,8 @@ fun SpectrumVisualizer(
                 phase = (phase + dtSec * 5.2) % (Math.PI * 2.0)
 
                 val source = latestBands
-                val smoothing = (dtSec * 14.0).toFloat().coerceIn(0.12f, 0.45f)
+                val responsiveness = (1.1f - smoothingPref).coerceIn(0.15f, 0.95f)
+                val smoothing = (dtSec * (8.0 + responsiveness * 18.0)).toFloat().coerceIn(0.06f, 0.65f)
                 var maxDelta = 0f
 
                 for (i in 0 until barCount) {
@@ -78,12 +81,12 @@ fun SpectrumVisualizer(
                         0.08f
                     } else if (source.isNotEmpty()) {
                         val mappedIdx = (i * source.size / barCount).coerceIn(0, source.lastIndex)
-                        source[mappedIdx].coerceIn(0.06f, 1.0f)
+                        (source[mappedIdx] * sensitivity).coerceIn(0.06f, 1.0f)
                     } else {
                         val normalizedIdx = i / barCount.toFloat()
                         val wave1 = (sin(phase + normalizedIdx * 4.5) + 1.0) * 0.5
                         val wave2 = (sin(phase * 1.5 - normalizedIdx * 3.0) + 1.0) * 0.5
-                        ((wave1 * 0.6 + wave2 * 0.4).toFloat() * 0.75f + 0.15f).coerceIn(0.12f, 0.95f)
+                        (((wave1 * 0.6 + wave2 * 0.4).toFloat() * 0.75f + 0.15f) * sensitivity).coerceIn(0.10f, 1.0f)
                     }
                     val delta = target - smoothedBars[i]
                     smoothedBars[i] += delta * smoothing

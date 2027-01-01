@@ -62,6 +62,9 @@ internal fun DetailInfoExportSection(
     onHumNotchPresetChange: (com.example.dsp.HumNotchPreset) -> Unit = {},
     onRemoveDeadAir: () -> Unit = {},
     onSnapLoopToBpm: ((Int) -> Unit)? = null,
+    currentPositionMs: Long = 0L,
+    onRunQuickMaster: (com.example.domain.QuickMasterPreset) -> Unit = {},
+    onCreateRingtoneClip: (startMs: Long, endMs: Long, applyFade: Boolean, setAsRingtone: Boolean) -> Unit = { _, _, _, _ -> },
     onShowMessage: (String) -> Unit = {}
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -82,6 +85,14 @@ internal fun DetailInfoExportSection(
         DetailMetadataTagCard(
             record = record,
             onUpdateMetadata = onUpdateMetadata
+        )
+
+        QuickMasterRingtoneCard(
+            record = record,
+            currentPositionMs = currentPositionMs,
+            isBusy = isBusy,
+            onRunQuickMaster = onRunQuickMaster,
+            onCreateRingtoneClip = onCreateRingtoneClip
         )
 
         StudioCollapsibleCard(

@@ -166,6 +166,8 @@ fun AudioDetailScreen(
     onMasteringCompressChange: (Boolean) -> Unit = {},
     onMasteringVocalRemoverChange: (Boolean) -> Unit = {},
     onMasterCleanPodcast: () -> Unit = {},
+    onRunQuickMaster: (com.example.domain.QuickMasterPreset) -> Unit = {},
+    onCreateRingtoneClip: (startMs: Long, endMs: Long, applyFade: Boolean, setAsRingtone: Boolean) -> Unit = { _, _, _, _ -> },
     aiBusyTrackId: Long? = null,
     aiStreamingTranscript: String? = null,
     aiStatusMessage: String? = null,
@@ -683,6 +685,9 @@ fun AudioDetailScreen(
                                 onHumNotchPresetChange = onHumNotchPresetChange,
                                 onRemoveDeadAir = onRemoveDeadAir,
                                 onSnapLoopToBpm = onSnapLoopToBpm,
+                                currentPositionMs = currentPositionMs,
+                                onRunQuickMaster = onRunQuickMaster,
+                                onCreateRingtoneClip = onCreateRingtoneClip,
                                 onShowMessage = onShowMessage
                             )
                         }

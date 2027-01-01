@@ -64,7 +64,7 @@ internal fun DetailAiSummaryTagsCard(record: AudioEntity) {
                     tint = c.accent,
                     modifier = Modifier.size(16.dp)
                 )
-                Text(text = "AI SUMMARY & TAGS", style = StudioType.sectionLabel, color = c.labelSecondary)
+                Text(text = Studio.formatSectionLabel("AI SUMMARY & TAGS"), style = StudioType.sectionLabel, color = c.labelSecondary)
             }
             if (record.aiSummary.isNotBlank()) {
                 Text(text = record.aiSummary, style = StudioType.footnote, color = c.label)
@@ -114,7 +114,7 @@ internal fun DetailExportShareCard(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Text(text = "EXPORT & SHARING", style = StudioType.sectionLabel, color = c.labelSecondary)
+            Text(text = Studio.formatSectionLabel("EXPORT & SHARING"), style = StudioType.sectionLabel, color = c.labelSecondary)
 
             ExportActionTile(
                 icon = Icons.Default.Movie,

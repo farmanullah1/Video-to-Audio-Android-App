@@ -129,6 +129,10 @@ internal fun StudioAudioDetailPane(
         onMasteringCompressChange = { viewModel.setMasteringCompress(it) },
         onMasteringVocalRemoverChange = { viewModel.setMasteringVocalRemover(it) },
         onMasterCleanPodcast = { viewModel.masterCleanPodcast(record) },
+        onRunQuickMaster = { preset -> viewModel.runQuickMaster(record, preset) },
+        onCreateRingtoneClip = { startMs, endMs, applyFade, setAsRingtone ->
+            viewModel.createRingtoneClip(record, startMs, endMs, applyFade, setAsRingtone)
+        },
         onTogglePlay = { viewModel.togglePlayRecord(record) },
         onSeek = { viewModel.seekPlayback(it) },
         onSkip = { viewModel.skipPlayback(it) },
@@ -320,6 +324,7 @@ internal fun StudioLibraryPane(
     selectedRecordId: Long? = null,
     viewModel: ExtractionViewModel,
     onSafeStartChooser: (Intent, String) -> Unit,
+    onOpenZenPlayerForRecord: (AudioEntity) -> Unit = { viewModel.openDetailRecord(it) },
     modifier: Modifier = Modifier
 ) {
     val allBookmarks by viewModel.allBookmarks.collectAsStateWithLifecycle()
@@ -398,6 +403,7 @@ internal fun StudioLibraryPane(
         onSetLibraryViewMode = { mode ->
             viewModel.updateCustomization { it.copy(libraryViewMode = mode) }
         },
+        onOpenZenPlayerForRecord = onOpenZenPlayerForRecord,
         modifier = modifier
     )
 }

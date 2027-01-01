@@ -98,6 +98,7 @@ data class StudioUiState(
     val customizationConfig: StudioCustomizationConfig = StudioCustomizationConfig(),
     val audiogramTemplates: List<AudiogramBrandTemplate> = emptyList(),
     val customEqPresets: List<CustomEqPreset> = emptyList(),
+    val workspaceProfiles: List<com.example.domain.WorkspaceProfile> = emptyList(),
     val onboardingDismissed: Boolean = false,
     val lastCloudSyncMs: Long = 0L,
     val reduceTransparency: Boolean = false,

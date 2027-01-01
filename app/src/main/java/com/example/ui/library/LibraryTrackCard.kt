@@ -1,9 +1,11 @@
 package com.example.ui.library
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -83,7 +85,7 @@ import com.example.ui.theme.LocalStudioCustomization
 import com.example.ui.theme.Studio
 import com.example.ui.theme.StudioType
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
 internal fun LibraryTrackCard(
     record: AudioEntity,
@@ -104,7 +106,9 @@ internal fun LibraryTrackCard(
     onShare: () -> Unit,
     onExportToMusic: () -> Unit,
     onDelete: () -> Unit,
-    versionTag: String = ""
+    versionTag: String = "",
+    onCardDoubleClick: (() -> Unit)? = null,
+    onCardLongClick: (() -> Unit)? = null
 ) {
     val c = Studio.colors
     val custom = LocalStudioCustomization.current
@@ -129,7 +133,17 @@ internal fun LibraryTrackCard(
             .semantics {
                 contentDescription = "${record.title}, ${record.format.uppercase()}, ${AudioRepository.formatDuration(record.durationMs)}"
             }
-            .clickable(onClick = onCardClick)
+            .then(
+                if (onCardDoubleClick != null || onCardLongClick != null) {
+                    Modifier.combinedClickable(
+                        onClick = onCardClick,
+                        onDoubleClick = onCardDoubleClick,
+                        onLongClick = onCardLongClick
+                    )
+                } else {
+                    Modifier.clickable(onClick = onCardClick)
+                }
+            )
             .testTag("audio_card_${record.id}")
     ) {
         Column(
@@ -164,27 +178,45 @@ internal fun LibraryTrackCard(
                             .testTag("library_play_${record.id}"),
                         contentAlignment = Alignment.Center
                     ) {
-                        AlbumCoverArt(
-                            albumArtUri = record.albumArtUri,
-                            title = record.title,
-                            size = artSize,
-                            cornerRadius = artCorner
-                        )
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(
-                                    if (isThisPlaying) c.accent.copy(alpha = 0.68f)
-                                    else Color.Black.copy(alpha = 0.24f)
-                                ),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = if (isThisPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                                contentDescription = if (isThisPlaying) "Pause" else "Play",
-                                tint = if (isThisPlaying) Studio.onAccent else Color.White,
-                                modifier = Modifier.size(22.dp)
+                        if (custom.showLibraryAlbumArt) {
+                            AlbumCoverArt(
+                                albumArtUri = record.albumArtUri,
+                                title = record.title,
+                                size = artSize,
+                                cornerRadius = artCorner
                             )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(
+                                        if (isThisPlaying) c.accent.copy(alpha = 0.68f)
+                                        else Color.Black.copy(alpha = 0.24f)
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = if (isThisPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                    contentDescription = if (isThisPlaying) "Pause" else "Play",
+                                    tint = if (isThisPlaying) Studio.onAccent else Color.White,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .size(if (compact) 38.dp else 42.dp)
+                                    .clip(CircleShape)
+                                    .background(if (isThisPlaying) c.accent else c.accentSoft)
+                                    .border(0.75.dp, c.accent.copy(alpha = 0.35f), CircleShape),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = if (isThisPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                    contentDescription = if (isThisPlaying) "Pause" else "Play",
+                                    tint = if (isThisPlaying) Studio.onAccent else c.accent,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -215,12 +247,25 @@ internal fun LibraryTrackCard(
                             modifier = Modifier.weight(1f, fill = false)
                         )
                     }
+                    if (custom.showLibraryArtistLine && record.artist.isNotBlank() && !record.artist.equals("Unknown Artist", ignoreCase = true)) {
+                        Text(
+                            text = record.artist,
+                            style = StudioType.caption,
+                            color = c.labelSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.testTag("track_artist_${record.id}")
+                        )
+                    }
                     val showFormat = TrackCardBadge.FORMAT in badges
                     val showDuration = TrackCardBadge.DURATION in badges
                     val showSize = TrackCardBadge.SIZE in badges
-                    val showTags = TrackCardBadge.TAGS in badges
-                    val showTextDots = TrackCardBadge.TEXT_DOT in badges
-                    if (showFormat || showDuration || showSize || (showTags && record.collectionName.isNotBlank())) {
+                    val showTags = custom.showLibraryTagPills && TrackCardBadge.TAGS in badges
+                    val showTextDots = custom.showLibraryTagPills && TrackCardBadge.TEXT_DOT in badges
+                    val showBitrate = TrackCardBadge.BITRATE in badges && record.bitrateKbps > 0
+                    val showSampleRate = TrackCardBadge.SAMPLE_RATE in badges && record.sampleRateHz > 0
+                    val showChannels = TrackCardBadge.CHANNELS in badges && record.channels > 0
+                    if (showFormat || showDuration || showSize || showBitrate || showSampleRate || showChannels || (showTags && record.collectionName.isNotBlank())) {
                         FlowRow(
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -282,6 +327,35 @@ internal fun LibraryTrackCard(
                                     text = "• ${AudioRepository.formatFileSize(record.fileSizeBytes)}",
                                     style = StudioType.mono,
                                     color = c.labelSecondary
+                                )
+                            }
+                            if (showBitrate) {
+                                Text(
+                                    text = "${record.bitrateKbps} kbps",
+                                    style = StudioType.mono,
+                                    fontSize = 10.sp,
+                                    color = c.labelTertiary,
+                                    modifier = Modifier.align(Alignment.CenterVertically)
+                                )
+                            }
+                            if (showSampleRate) {
+                                val khz = record.sampleRateHz / 1000.0
+                                val label = if (khz % 1.0 == 0.0) "${khz.toInt()} kHz" else String.format(java.util.Locale.US, "%.1f kHz", khz)
+                                Text(
+                                    text = label,
+                                    style = StudioType.mono,
+                                    fontSize = 10.sp,
+                                    color = c.labelTertiary,
+                                    modifier = Modifier.align(Alignment.CenterVertically)
+                                )
+                            }
+                            if (showChannels) {
+                                Text(
+                                    text = if (record.channels == 1) "Mono" else if (record.channels == 2) "Stereo" else "${record.channels}ch",
+                                    style = StudioType.mono,
+                                    fontSize = 10.sp,
+                                    color = c.labelTertiary,
+                                    modifier = Modifier.align(Alignment.CenterVertically)
                                 )
                             }
                             if (showTags && record.collectionName.isNotBlank()) {

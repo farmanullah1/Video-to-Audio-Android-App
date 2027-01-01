@@ -131,7 +131,7 @@ internal fun ZenTurntablePlayerOverlay(
             .fillMaxSize()
             .background(c.background)
             .drawBehind {
-                if (custom.ambientBassGlowEnabled) {
+                if (custom.ambientBassGlowEnabled && custom.zenAccentRingGlow) {
                     drawRect(
                         brush = Brush.radialGradient(
                             colors = listOf(c.accent.copy(alpha = glowAlpha), Color.Transparent),
@@ -284,7 +284,8 @@ internal fun ZenTurntablePlayerOverlay(
                             isPlaying = isPlaying,
                             spectrumBands = spectrumBands,
                             style = PlayerArtworkStyle.VINYL_DISC,
-                            showRadialVisualizer = true
+                            showRadialVisualizer = true,
+                            accentRingGlowOverride = custom.zenAccentRingGlow
                         )
                         ZenDeckStyle.CASSETTE -> CassetteDeckArtwork(
                             title = record.title,
@@ -349,7 +350,10 @@ internal fun ZenTurntablePlayerOverlay(
                     ) {
                         Text(
                             text = activeLyricLine,
-                            style = StudioType.subhead,
+                            style = StudioType.subhead.copy(
+                                fontSize = (14f * custom.clampedZenLyricsScale).sp,
+                                lineHeight = (20f * custom.clampedZenLyricsScale).sp
+                            ),
                             fontWeight = FontWeight.Medium,
                             color = c.label,
                             textAlign = TextAlign.Center,

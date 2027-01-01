@@ -3,6 +3,7 @@ package com.example
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -53,16 +54,17 @@ class StudioV16Tests {
             }
         }
 
-        // Core Appearance & Defaults are visible right away
+        // Core Appearance & Defaults are visible right away (below Quick Themes gallery)
+        composeRule.onNodeWithTag("settings_list").performScrollToNode(hasText("APPEARANCE & THEME"))
         composeRule.onNodeWithText("APPEARANCE & THEME").assertIsDisplayed()
         // Secondary sections are calm and collapsed by default
-        composeRule.onNode(hasScrollToIndexAction()).performScrollToNode(hasTestTag("settings_expand_visuals_btn"))
+        composeRule.onNodeWithTag("settings_list").performScrollToNode(hasTestTag("settings_expand_visuals_btn"))
         composeRule.onNodeWithTag("settings_expand_visuals_btn").assertExists()
-        composeRule.onNode(hasScrollToIndexAction()).performScrollToNode(hasTestTag("settings_expand_workflows_btn"))
+        composeRule.onNodeWithTag("settings_list").performScrollToNode(hasTestTag("settings_expand_workflows_btn"))
         composeRule.onNodeWithTag("settings_expand_workflows_btn").assertExists()
-        composeRule.onNode(hasScrollToIndexAction()).performScrollToNode(hasTestTag("settings_expand_storage_btn"))
+        composeRule.onNodeWithTag("settings_list").performScrollToNode(hasTestTag("settings_expand_storage_btn"))
         composeRule.onNodeWithTag("settings_expand_storage_btn").assertExists()
-        composeRule.onNode(hasScrollToIndexAction()).performScrollToNode(hasTestTag("settings_expand_system_btn"))
+        composeRule.onNodeWithTag("settings_list").performScrollToNode(hasTestTag("settings_expand_system_btn"))
         composeRule.onNodeWithTag("settings_expand_system_btn").assertExists()
         composeRule.onNodeWithText("PRIVACY & SECURITY").assertDoesNotExist()
 

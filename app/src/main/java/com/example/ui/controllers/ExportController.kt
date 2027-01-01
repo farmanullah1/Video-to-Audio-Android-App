@@ -156,6 +156,15 @@ class ExportController(
     fun generateSpeechCues(record: AudioEntity) = transformDelegate.generateSpeechCues(record)
     fun bakePlaybackEffects(record: AudioEntity) = transformDelegate.bakePlaybackEffects(record)
     fun masterCleanPodcast(record: AudioEntity) = transformDelegate.masterCleanPodcast(record)
+    fun runQuickMaster(record: AudioEntity, preset: com.example.domain.QuickMasterPreset) =
+        transformDelegate.runQuickMaster(record, preset)
+    fun createRingtoneClip(
+        record: AudioEntity,
+        startMs: Long,
+        endMs: Long,
+        applyFade: Boolean,
+        setAsRingtone: Boolean
+    ) = transformDelegate.createRingtoneClip(record, startMs, endMs, applyFade, setAsRingtone)
     fun removeDeadAirAndSave(record: AudioEntity) = transformDelegate.removeDeadAirAndSave(record)
     fun batchMasterCleanPodcast(records: List<AudioEntity>) =
         batchJobsDelegate.batchMasterCleanPodcast(records)

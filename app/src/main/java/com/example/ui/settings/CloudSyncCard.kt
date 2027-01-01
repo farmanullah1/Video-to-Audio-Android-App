@@ -106,8 +106,8 @@ fun CloudSyncCard(
                     modifier = Modifier.size(18.dp)
                 )
                 Text(
-                    text = "CLOUD SYNC & PROFILE",
-                    style = StudioType.sectionLabel,
+                    text = Studio.formatSectionLabel("CLOUD SYNC & PROFILE"),
+                    style = Studio.type.sectionLabel,
                     color = c.labelSecondary
                 )
             }

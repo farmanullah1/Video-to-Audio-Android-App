@@ -41,10 +41,13 @@ enum class TrackCardBadge(val label: String) {
     DURATION("Duration"),
     TAGS("Tags"),
     TEXT_DOT("Lyrics/SRT"),
-    SIZE("File Size");
+    SIZE("File Size"),
+    BITRATE("Bitrate"),
+    SAMPLE_RATE("Sample Rate"),
+    CHANNELS("Channels");
 
     companion object {
-        val DEFAULT_SET: Set<TrackCardBadge> = entries.toSet()
+        val DEFAULT_SET: Set<TrackCardBadge> = setOf(FORMAT, DURATION, TAGS, TEXT_DOT, SIZE)
 
         fun encode(badges: Set<TrackCardBadge>): String =
             badges.joinToString(",") { it.name }
@@ -150,7 +153,72 @@ data class StudioCustomizationConfig(
     val libraryViewMode: LibraryViewMode = LibraryViewMode.LIST,
     val hapticFeelProfile: HapticFeelProfile = HapticFeelProfile.CRISP,
     val zenDeckStyle: ZenDeckStyle = ZenDeckStyle.VINYL,
-    val ambientBassGlowEnabled: Boolean = true
+    val ambientBassGlowEnabled: Boolean = true,
+    // v24 Studio Customization Hub
+    val secondaryAccentHex: Long? = null,
+    val backgroundMood: AmbientBackgroundMood = AmbientBackgroundMood.STUDIO,
+    val glassBorderIntensity: Float = DEFAULT_GLASS_BORDER_INTENSITY,
+    val ambientGlowIntensity: Float = DEFAULT_AMBIENT_GLOW_INTENSITY,
+    val surfaceTintOpacity: Float = DEFAULT_SURFACE_TINT_OPACITY,
+    val typographyRhythm: TypographyRhythm = TypographyRhythm.BALANCED,
+    val waveformBarThickness: WaveformBarThickness = WaveformBarThickness.BALANCED,
+    val waveformSymmetry: WaveformSymmetry = WaveformSymmetry.CENTERED,
+    val spectrumBarCount: Int = DEFAULT_SPECTRUM_BAR_COUNT,
+    val spectrumSensitivity: Float = DEFAULT_SPECTRUM_SENSITIVITY,
+    val spectrumSmoothing: Float = DEFAULT_SPECTRUM_SMOOTHING,
+    val quickSpeedPresets: List<Float> = DEFAULT_SPEED_PRESETS,
+    val defaultPlaybackSpeed: Float = 1.0f,
+    val transportControlOrder: List<TransportControlKey> = TransportControlKey.DEFAULT_ORDER,
+    val hiddenTransportControls: Set<TransportControlKey> = emptySet(),
+    val zenTurntableRpm: ZenTurntableRpm = ZenTurntableRpm.RPM_33,
+    val zenLyricsScale: Float = 1.0f,
+    val zenAccentRingGlow: Boolean = true,
+    val tabOrderCsv: String = CustomizationTabOrder.DEFAULT_CSV,
+    val homeSectionOrder: List<StudioHomeSection> = StudioHomeSection.DEFAULT_ORDER,
+    val hiddenHomeSections: Set<StudioHomeSection> = emptySet(),
+    val defaultLibrarySort: LibraryDefaultSort = LibraryDefaultSort.NEWEST,
+    val libraryDoubleTapAction: LibraryDoubleTapAction = LibraryDoubleTapAction.OFF,
+    val showLibraryAlbumArt: Boolean = true,
+    val showLibraryArtistLine: Boolean = true,
+    val showLibraryTagPills: Boolean = true,
+    val activeWorkspaceProfileId: String? = null,
+    // v25 Ultra Customization Studio
+    val tabBarStyle: TabBarStyle = TabBarStyle.FLOATING_PILL,
+    val tabLabelMode: TabLabelMode = TabLabelMode.ICON_AND_LABEL,
+    val tabLabelOverrides: Map<String, String> = emptyMap(),
+    val tabIconOverrides: Map<String, TabIconKey> = emptyMap(),
+    val tabBarCornerRadiusDp: Float = 50f,
+    val tabBarGlowEnabled: Boolean = true,
+    val tabQueueBadgeVisible: Boolean = true,
+    val surfacePreset: SurfacePreset = SurfacePreset.GLASS,
+    val customDarkBackgroundHex: Long? = null,
+    val customLightBackgroundHex: Long? = null,
+    val customDarkCardHex: Long? = null,
+    val customLightCardHex: Long? = null,
+    val perScreenAccentHex: Map<String, Long> = emptyMap(),
+    val blurStrengthMultiplier: Float = 1.0f,
+    val shadowIntensityMultiplier: Float = 1.0f,
+    val globalCornerRadiusScale: Float = 1.0f,
+    val headingFontWeight: StudioFontWeightOption = StudioFontWeightOption.BOLD,
+    val bodyFontWeight: StudioBodyWeightOption = StudioBodyWeightOption.NORMAL,
+    val monoNumberStyle: MonoNumberStyle = MonoNumberStyle.TABULAR,
+    val uppercaseSectionLabels: Boolean = true,
+    val miniPlayerStyle: MiniPlayerStyle = MiniPlayerStyle.FLOATING_PILL,
+    val miniPlayerPosition: MiniPlayerPosition = MiniPlayerPosition.BOTTOM,
+    val miniPlayerShowSpectrum: Boolean = true,
+    val miniPlayerHiddenButtons: Set<MiniPlayerButtonKey> = emptySet(),
+    val customHeaderTitles: Map<String, String> = emptyMap(),
+    val customHomeGreeting: String = "",
+    val convertQuickActionsLayout: ConvertQuickActionsLayout = ConvertQuickActionsLayout.ICON_GRID,
+    val showLibraryHeaderSubtitle: Boolean = true,
+    val showLibraryFavoritesStrip: Boolean = true,
+    val showLibraryPlaylistStrip: Boolean = true,
+    val libraryGridColumns: Int = 0, // 0 = Auto, or 2, 3, 4
+    val libraryLongPressAction: LibraryLongPressAction = LibraryLongPressAction.MULTI_SELECT,
+    val settingsSectionOrder: List<SettingsGroupKey> = SettingsGroupKey.DEFAULT_ORDER,
+    val pinnedSettingsCards: Set<String> = emptySet(),
+    val settingsDefaultCollapseMode: SettingsCollapseMode = SettingsCollapseMode.REMEMBER,
+    val settingsExpandedSections: Set<SettingsGroupKey> = emptySet()
 ) {
     val clampedTextScale: Float
         get() = textScaleMultiplier.coerceIn(MIN_TEXT_SCALE, MAX_TEXT_SCALE)
@@ -158,22 +226,73 @@ data class StudioCustomizationConfig(
     val clampedGlassIntensity: Float
         get() = glassIntensity.coerceIn(0f, 1f)
 
+    val clampedGlassBorderIntensity: Float
+        get() = glassBorderIntensity.coerceIn(0f, 1f)
+
+    val clampedAmbientGlowIntensity: Float
+        get() = ambientGlowIntensity.coerceIn(0f, 1f)
+
+    val clampedSurfaceTintOpacity: Float
+        get() = surfaceTintOpacity.coerceIn(0f, 1f)
+
+    val clampedSpectrumBarCount: Int
+        get() = ALLOWED_SPECTRUM_BAR_COUNTS.minByOrNull { abs(it - spectrumBarCount) } ?: DEFAULT_SPECTRUM_BAR_COUNT
+
+    val clampedSpectrumSensitivity: Float
+        get() = spectrumSensitivity.coerceIn(0.5f, 1.8f)
+
+    val clampedSpectrumSmoothing: Float
+        get() = spectrumSmoothing.coerceIn(0.1f, 0.9f)
+
+    val clampedDefaultSpeed: Float
+        get() = defaultPlaybackSpeed.coerceIn(0.5f, 2.0f)
+
+    val clampedZenLyricsScale: Float
+        get() = zenLyricsScale.coerceIn(0.85f, 1.4f)
+
     val clampedSkipIntervalSec: Int
         get() = ALLOWED_SKIP_INTERVALS.minByOrNull { abs(it - skipIntervalSec) } ?: DEFAULT_SKIP_INTERVAL_SEC
 
     val clampedCrossfadeSec: Int
         get() = crossfadeDurationSec.coerceIn(0, MAX_CROSSFADE_SEC)
 
+    val clampedTabBarCornerRadiusDp: Float
+        get() = tabBarCornerRadiusDp.coerceIn(0f, 50f)
+
+    val clampedBlurStrength: Float
+        get() = blurStrengthMultiplier.coerceIn(0f, 1.8f)
+
+    val clampedShadowIntensity: Float
+        get() = shadowIntensityMultiplier.coerceIn(0f, 1.8f)
+
+    val clampedCornerRadiusScale: Float
+        get() = globalCornerRadiusScale.coerceIn(0.4f, 1.5f)
+
+    val clampedLibraryGridColumns: Int
+        get() = if (libraryGridColumns in 2..4) libraryGridColumns else 0
+
+    fun resolvedAccentForScreen(screenKey: String): Long? =
+        perScreenAccentHex[screenKey.uppercase()]?.takeIf { it != 0L } ?: customAccentHex
+
     companion object {
         const val MIN_TEXT_SCALE = 0.85f
         const val MAX_TEXT_SCALE = 1.25f
         const val DEFAULT_TEXT_SCALE = 1.0f
         const val DEFAULT_GLASS_INTENSITY = 0.75f
+        const val DEFAULT_GLASS_BORDER_INTENSITY = 0.75f
+        const val DEFAULT_AMBIENT_GLOW_INTENSITY = 0.85f
+        const val DEFAULT_SURFACE_TINT_OPACITY = 0.75f
+        const val DEFAULT_SPECTRUM_BAR_COUNT = 28
+        const val DEFAULT_SPECTRUM_SENSITIVITY = 1.0f
+        const val DEFAULT_SPECTRUM_SMOOTHING = 0.45f
         const val DEFAULT_SKIP_INTERVAL_SEC = 10
         const val MAX_CROSSFADE_SEC = 8
         const val DEFAULT_MUSIC_FOLDER = "VideoToAudio"
         const val DEFAULT_MOVIES_FOLDER = "VideoToAudio"
         val ALLOWED_SKIP_INTERVALS = listOf(5, 10, 15, 30)
+        val ALLOWED_SPECTRUM_BAR_COUNTS = listOf(16, 28, 44)
+        val ALLOWED_SPEED_PRESETS = listOf(0.5f, 0.75f, 0.9f, 1.0f, 1.15f, 1.25f, 1.5f, 1.75f, 2.0f)
+        val DEFAULT_SPEED_PRESETS = listOf(0.75f, 1.0f, 1.25f, 1.5f)
     }
 }
 

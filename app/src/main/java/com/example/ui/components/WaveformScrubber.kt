@@ -53,9 +53,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.style.TextOverflow
 import com.example.data.AudioRepository
 import com.example.domain.ScrubberPreviewHelper
+import com.example.domain.WaveformBarThickness
 import com.example.domain.WaveformColorTheme
 import com.example.domain.WaveformCuePin
 import com.example.domain.WaveformStyle
+import com.example.domain.WaveformSymmetry
 import com.example.ui.theme.LocalStudioCustomization
 import com.example.ui.theme.Studio
 import com.example.ui.theme.StudioType
@@ -134,6 +136,8 @@ fun WaveformScrubber(
     val custom = LocalStudioCustomization.current
     val waveStyle = custom.waveformStyle
     val waveTheme = custom.waveformColorTheme
+    val barThickness = custom.waveformBarThickness
+    val waveSymmetry = custom.waveformSymmetry
     val haptic = LocalHapticFeedback.current
     var lastHapticDetent by remember { mutableFloatStateOf(0f) }
     var isDragging by remember { mutableStateOf(false) }
@@ -353,10 +357,12 @@ fun WaveformScrubber(
 
             val virtualWidth = totalWidth * vp.zoomScale
             val slotW = virtualWidth / count
-            val barWidth = (slotW * 0.62f).coerceIn(2f, 14f)
+            val barWidth = (slotW * barThickness.barFillRatio).coerceIn(1.5f, 16f)
+            val cornerPx = (barThickness.cornerDp * density).coerceAtMost(barWidth / 2f)
 
             when (waveStyle) {
                 WaveformStyle.BARS -> {
+                    val midY = canvasHeight / 2f
                     points.forEachIndexed { i, amp ->
                         val barFraction = i / count.toFloat()
                         if (barFraction < vp.startFraction - (1f / count) || barFraction > vp.endFraction + (1f / count)) {
@@ -366,9 +372,8 @@ fun WaveformScrubber(
                         val inTrimRange = if (trimStartFraction != null && trimEndFraction != null) {
                             barFraction in trimStartFraction..trimEndFraction
                         } else true
-                        val barHeight = canvasHeight * 0.86f * amp.coerceIn(0.14f, 1f)
+                        val clampedAmp = amp.coerceIn(0.14f, 1f)
                         val x = toX(barFraction)
-                        val y = (canvasHeight - barHeight) / 2f
                         val barColor = when {
                             isPlayed && inTrimRange -> playedColorAt(barFraction, amp)
                             inTrimRange && waveTheme == WaveformColorTheme.HEATMAP && abs(amp) >= 0.90f ->
@@ -376,12 +381,43 @@ fun WaveformScrubber(
                             inTrimRange -> c.labelTertiary.copy(alpha = if (c.isDark) 0.72f else 0.55f)
                             else -> c.labelTertiary.copy(alpha = if (c.isDark) 0.30f else 0.22f)
                         }
-                        drawRoundRect(
-                            color = barColor,
-                            topLeft = Offset(x, y),
-                            size = Size(barWidth, barHeight),
-                            cornerRadius = CornerRadius(barWidth / 2f, barWidth / 2f)
-                        )
+                        when (waveSymmetry) {
+                            WaveformSymmetry.CENTERED -> {
+                                val barHeight = canvasHeight * 0.86f * clampedAmp
+                                drawRoundRect(
+                                    color = barColor,
+                                    topLeft = Offset(x, (canvasHeight - barHeight) / 2f),
+                                    size = Size(barWidth, barHeight),
+                                    cornerRadius = CornerRadius(cornerPx, cornerPx)
+                                )
+                            }
+                            WaveformSymmetry.TOP -> {
+                                val barHeight = canvasHeight * 0.88f * clampedAmp
+                                drawRoundRect(
+                                    color = barColor,
+                                    topLeft = Offset(x, canvasHeight - barHeight),
+                                    size = Size(barWidth, barHeight),
+                                    cornerRadius = CornerRadius(cornerPx, cornerPx)
+                                )
+                            }
+                            WaveformSymmetry.MIRROR_SPLIT -> {
+                                val halfH = (canvasHeight * 0.42f * clampedAmp).coerceAtLeast(2f)
+                                val gapHalf = 1.5f
+                                drawRoundRect(
+                                    color = barColor,
+                                    topLeft = Offset(x, (midY - gapHalf - halfH).coerceAtLeast(0f)),
+                                    size = Size(barWidth, halfH),
+                                    cornerRadius = CornerRadius(cornerPx, cornerPx)
+                                )
+                                val reflH = (halfH * 0.72f).coerceAtLeast(1.5f)
+                                drawRoundRect(
+                                    color = barColor.copy(alpha = barColor.alpha * 0.58f),
+                                    topLeft = Offset(x, midY + gapHalf),
+                                    size = Size(barWidth, reflH),
+                                    cornerRadius = CornerRadius(cornerPx, cornerPx)
+                                )
+                            }
+                        }
                     }
                 }
                 WaveformStyle.MIRROR_LINE -> {
@@ -422,14 +458,21 @@ fun WaveformScrubber(
                 }
                 WaveformStyle.STEP -> {
                     val midY = canvasHeight / 2f
-                    val stepW = (slotW * 0.88f).coerceAtLeast(2f)
+                    val stepW = (slotW * barThickness.barFillRatio.coerceAtLeast(0.55f)).coerceAtLeast(2f)
                     points.forEachIndexed { i, amp ->
                         val frac = i / count.toFloat()
                         if (frac < vp.startFraction - (1f / count) || frac > vp.endFraction + (1f / count)) return@forEachIndexed
                         val x = toX(frac)
                         val h = canvasHeight * 0.78f * amp.coerceIn(0.10f, 1f)
                         val col = if (frac <= activeProgress) playedColorAt(frac, amp) else c.labelTertiary.copy(alpha = 0.48f)
-                        drawRect(color = col, topLeft = Offset(x, midY - h / 2f), size = Size(stepW, h))
+                        when (waveSymmetry) {
+                            WaveformSymmetry.CENTERED -> drawRect(color = col, topLeft = Offset(x, midY - h / 2f), size = Size(stepW, h))
+                            WaveformSymmetry.TOP -> drawRect(color = col, topLeft = Offset(x, canvasHeight - h), size = Size(stepW, h))
+                            WaveformSymmetry.MIRROR_SPLIT -> {
+                                drawRect(color = col, topLeft = Offset(x, midY - 1.5f - h * 0.52f), size = Size(stepW, h * 0.52f))
+                                drawRect(color = col.copy(alpha = col.alpha * 0.58f), topLeft = Offset(x, midY + 1.5f), size = Size(stepW, h * 0.38f))
+                            }
+                        }
                     }
                 }
                 WaveformStyle.MINIMAL -> {

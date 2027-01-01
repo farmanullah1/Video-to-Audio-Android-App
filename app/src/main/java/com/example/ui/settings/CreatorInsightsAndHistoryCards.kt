@@ -73,8 +73,8 @@ internal fun CreatorInsightsCard(
                     modifier = Modifier.size(18.dp)
                 )
                 Text(
-                    text = "CREATOR INSIGHTS",
-                    style = StudioType.sectionLabel,
+                    text = Studio.formatSectionLabel("CREATOR INSIGHTS"),
+                    style = Studio.type.sectionLabel,
                     color = c.labelSecondary
                 )
             }
@@ -103,8 +103,8 @@ internal fun CreatorInsightsCard(
             if (summary.formatShares.isNotEmpty()) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
-                        text = "FORMAT MIX",
-                        style = StudioType.sectionLabel,
+                        text = Studio.formatSectionLabel("FORMAT MIX"),
+                        style = Studio.type.sectionLabel,
                         fontSize = 10.sp,
                         color = c.labelTertiary
                     )
@@ -150,8 +150,8 @@ internal fun CreatorInsightsCard(
             // 7-day activity mini bar sparkline
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
-                    text = "LAST 7 DAYS",
-                    style = StudioType.sectionLabel,
+                    text = Studio.formatSectionLabel("LAST 7 DAYS"),
+                    style = Studio.type.sectionLabel,
                     fontSize = 10.sp,
                     color = c.labelTertiary
                 )
@@ -249,8 +249,8 @@ internal fun ExportHistoryCard(
                         modifier = Modifier.size(18.dp)
                     )
                     Text(
-                        text = "RECENT EXPORT HISTORY",
-                        style = StudioType.sectionLabel,
+                        text = Studio.formatSectionLabel("RECENT EXPORT HISTORY"),
+                        style = Studio.type.sectionLabel,
                         color = c.labelSecondary
                     )
                 }

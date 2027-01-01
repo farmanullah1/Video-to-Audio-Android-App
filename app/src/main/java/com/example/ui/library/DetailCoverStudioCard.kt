@@ -104,7 +104,7 @@ internal fun DetailCoverStudioCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(text = "COVER ARTWORK", style = StudioType.sectionLabel, color = c.labelSecondary)
+                Text(text = Studio.formatSectionLabel("COVER ARTWORK"), style = StudioType.sectionLabel, color = c.labelSecondary)
                 if (!record.albumArtUri.isNullOrBlank()) {
                     TextAction(text = "Reset", onClick = { onUpdateCoverArt(null) })
                 }

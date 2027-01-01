@@ -323,6 +323,11 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
             }
         }
         viewModelScope.launch {
+            settingsRepository.workspaceProfiles.collect { list ->
+                _uiState.update { it.copy(workspaceProfiles = list) }
+            }
+        }
+        viewModelScope.launch {
             settingsRepository.onboardingDismissed.collect { dismissed ->
                 _uiState.update { it.copy(onboardingDismissed = dismissed) }
             }
@@ -649,6 +654,21 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
     fun updateCustomization(transform: (StudioCustomizationConfig) -> StudioCustomizationConfig) =
         settingsAndPrefsDelegate.updateCustomization(transform)
     fun setCustomAccentHex(argb: Long?) = settingsAndPrefsDelegate.setCustomAccentHex(argb)
+    fun setSecondaryAccentHex(argb: Long?) = settingsAndPrefsDelegate.setSecondaryAccentHex(argb)
+    fun resetCustomizationSection(section: com.example.domain.CustomizationSection) =
+        settingsAndPrefsDelegate.resetCustomizationSection(section)
+    fun resetAllCustomizations() = settingsAndPrefsDelegate.resetAllCustomizations()
+    fun applyWorkspaceProfile(profile: com.example.domain.WorkspaceProfile) =
+        settingsAndPrefsDelegate.applyWorkspaceProfile(profile)
+    fun saveWorkspaceProfile(name: String, description: String = "Custom workspace setup") =
+        settingsAndPrefsDelegate.saveWorkspaceProfile(name, description)
+    fun renameWorkspaceProfile(id: String, newName: String) =
+        settingsAndPrefsDelegate.renameWorkspaceProfile(id, newName)
+    fun duplicateWorkspaceProfile(profile: com.example.domain.WorkspaceProfile) =
+        settingsAndPrefsDelegate.duplicateWorkspaceProfile(profile)
+    fun deleteWorkspaceProfile(id: String) = settingsAndPrefsDelegate.deleteWorkspaceProfile(id)
+    fun importCustomizationJson(rawJson: String) =
+        settingsAndPrefsDelegate.importCustomizationJson(rawJson)
     fun saveExportFolderTemplates(musicTemplate: String, moviesTemplate: String) =
         settingsAndPrefsDelegate.saveExportFolderTemplates(musicTemplate, moviesTemplate)
     fun saveShowNotesTemplate(template: String) = settingsAndPrefsDelegate.saveShowNotesTemplate(template)
@@ -1237,6 +1257,15 @@ class ExtractionViewModel(application: Application) : AndroidViewModel(applicati
     fun generateSpeechCues(record: AudioEntity) = exportController.generateSpeechCues(record)
     fun bakePlaybackEffects(record: AudioEntity) = exportController.bakePlaybackEffects(record)
     fun masterCleanPodcast(record: AudioEntity) = exportController.masterCleanPodcast(record)
+    fun runQuickMaster(record: AudioEntity, preset: com.example.domain.QuickMasterPreset) =
+        exportController.runQuickMaster(record, preset)
+    fun createRingtoneClip(
+        record: AudioEntity,
+        startMs: Long,
+        endMs: Long,
+        applyFade: Boolean,
+        setAsRingtone: Boolean
+    ) = exportController.createRingtoneClip(record, startMs, endMs, applyFade, setAsRingtone)
     fun removeDeadAirAndSave(record: AudioEntity) = exportController.removeDeadAirAndSave(record)
     fun trimAndSaveRecord(record: AudioEntity, startMs: Long, endMs: Long) =
         exportController.trimAndSaveRecord(record, startMs, endMs)

@@ -62,7 +62,7 @@ internal fun SettingsDefaultsCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Icon(imageVector = Icons.Default.Tune, contentDescription = null, tint = c.accent, modifier = Modifier.size(18.dp))
-                Text(text = "DEFAULT CONVERSION PRESET", style = StudioType.sectionLabel, color = c.labelSecondary)
+                Text(text = Studio.formatSectionLabel("DEFAULT CONVERSION PRESET"), style = Studio.type.sectionLabel, color = c.labelSecondary)
             }
 
             FlowRow(
@@ -97,7 +97,7 @@ internal fun SettingsDefaultsCard(
 
             Hairline()
 
-            Text(text = "DEFAULT OUTPUT FORMAT", style = StudioType.sectionLabel, color = c.labelSecondary)
+            Text(text = Studio.formatSectionLabel("DEFAULT OUTPUT FORMAT"), style = Studio.type.sectionLabel, color = c.labelSecondary)
 
             val capsForFormats = remember { CapabilityProber.probe() }
             FlowRow(
@@ -170,7 +170,7 @@ internal fun SettingsNamingCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(text = "FILE NAMING TEMPLATE", style = StudioType.sectionLabel, color = c.labelSecondary)
+                Text(text = Studio.formatSectionLabel("FILE NAMING TEMPLATE"), style = Studio.type.sectionLabel, color = c.labelSecondary)
                 if (templateField.text != NamingEngine.DEFAULT_TEMPLATE) {
                     Row(
                         modifier = Modifier

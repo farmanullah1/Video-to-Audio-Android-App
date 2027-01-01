@@ -50,10 +50,19 @@ internal fun LibraryHeaderControls(
     onToggleViewMode: () -> Unit = {}
 ) {
     val c = Studio.colors
+    val custom = com.example.ui.theme.LocalStudioCustomization.current
+    val headerTitle = com.example.domain.CustomizationTabMeta.effectiveHeaderTitle(
+        screenKey = "LIBRARY",
+        defaultTitle = "Library",
+        overrides = custom.customHeaderTitles
+    )
+    val headerSubtitle = if (custom.showLibraryHeaderSubtitle) {
+        "$recordCount audio track${if (recordCount == 1) "" else "s"} • ${sortOrder.label}"
+    } else null
 
     StudioScreenHeader(
-        title = "Library",
-        subtitle = "$recordCount audio track${if (recordCount == 1) "" else "s"} • ${sortOrder.label}",
+        title = headerTitle,
+        subtitle = headerSubtitle,
         actions = {
             if (recordCount > 0) {
                 IconButton(

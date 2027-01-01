@@ -12,12 +12,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -625,12 +627,11 @@ class ExampleRobolectricTest {
         }
 
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag("settings_theme_preview").performScrollTo().assertIsDisplayed()
-        composeTestRule.onNode(hasScrollToIndexAction()).performScrollToIndex(4)
+        composeTestRule.onNodeWithTag("settings_list").performScrollToNode(hasTestTag("settings_expand_workflows_btn"))
+        composeTestRule.onNodeWithTag("settings_expand_workflows_btn").performClick()
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag("settings_expand_workflows_btn").performScrollTo().performClick()
-        composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag("naming_token_artist").performScrollTo().performClick()
+        composeTestRule.onNodeWithTag("settings_list").performScrollToNode(hasTestTag("naming_token_artist"))
+        composeTestRule.onNodeWithTag("naming_token_artist").performClick()
         composeTestRule.waitForIdle()
         assertEquals("{source_name_clean}_{artist}", latestTemplate)
     }

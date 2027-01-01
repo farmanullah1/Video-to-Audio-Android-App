@@ -69,12 +69,14 @@ internal fun LibraryFilterChipsRow(
     selectedVersionFilter: String? = null,
     onToggleVersionFilter: (String) -> Unit = {}
 ) {
+    val showPlaylists = com.example.ui.theme.LocalStudioCustomization.current.showLibraryPlaylistStrip
     LazyRow(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         val visibleFilters = LibraryFilter.entries.filter { filter ->
             when (filter) {
+                LibraryFilter.PLAYLISTS -> showPlaylists || selectedFilter == filter
                 LibraryFilter.PEAK_HOT -> (filterCounts[filter] ?: 0) > 0 || selectedFilter == filter
                 LibraryFilter.LOSSLESS -> (filterCounts[filter] ?: 0) > 0 || selectedFilter == filter
                 else -> true

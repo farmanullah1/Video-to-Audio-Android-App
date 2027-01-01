@@ -184,7 +184,7 @@ internal fun DetailPlayerSection(
                         }
                     } else Modifier
                 )
-                if (onOpenZenPlayer != null) {
+                if (onOpenZenPlayer != null && com.example.domain.TransportControlKey.ZEN !in custom.hiddenTransportControls) {
                     Row(
                         modifier = Modifier
                             .heightIn(min = 48.dp)

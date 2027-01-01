@@ -140,7 +140,7 @@ internal fun DetailTrimChaptersSection(
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                Text(text = "PRECISION AUDIO CUTTER", style = StudioType.sectionLabel, color = c.labelSecondary)
+                Text(text = Studio.formatSectionLabel("PRECISION AUDIO CUTTER"), style = StudioType.sectionLabel, color = c.labelSecondary)
 
                 WaveformScrubber(
                     waveform = record.waveformList,

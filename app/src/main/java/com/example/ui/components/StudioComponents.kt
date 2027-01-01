@@ -433,12 +433,13 @@ fun StudioCollapsibleCard(
     icon: ImageVector,
     testTag: String,
     initiallyExpanded: Boolean = false,
+    onExpandedChange: ((Boolean) -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
     val c = Studio.colors
     val reduceMotion = LocalReduceMotion.current
     val haptic = LocalHapticFeedback.current
-    var expanded by rememberSaveable(testTag) { mutableStateOf(initiallyExpanded) }
+    var expanded by rememberSaveable(testTag, initiallyExpanded) { mutableStateOf(initiallyExpanded) }
     val chevronRotation by animateFloatAsState(
         targetValue = if (expanded) 180f else 0f,
         animationSpec = tween(durationMillis = if (reduceMotion) 0 else 220),
@@ -453,7 +454,9 @@ fun StudioCollapsibleCard(
                     .heightIn(min = 58.dp)
                     .clickable(role = Role.Button) {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        expanded = !expanded
+                        val next = !expanded
+                        expanded = next
+                        onExpandedChange?.invoke(next)
                     }
                     .padding(horizontal = 14.dp, vertical = 10.dp)
                     .testTag(testTag),

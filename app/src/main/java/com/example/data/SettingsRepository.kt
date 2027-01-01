@@ -144,6 +144,10 @@ class SettingsRepository(private val context: Context) {
         val EXPORT_HISTORY_JSON = stringPreferencesKey("export_history_json")
         // v23 Quick Pin Bar tools
         val PINNED_TOOLS_CSV = stringPreferencesKey("pinned_tools_csv")
+        // v24 Studio Customization Hub & Workspace Profiles
+        val CUSTOMIZATION_V24_JSON = stringPreferencesKey("customization_v24_json")
+        val WORKSPACE_PROFILES_JSON = stringPreferencesKey("workspace_profiles_json")
+        val ACTIVE_WORKSPACE_PROFILE_ID = stringPreferencesKey("active_workspace_profile_id")
     }
 
     val appearance: Flow<AppearanceMode> = context.dataStore.data.map { prefs ->
@@ -288,6 +292,12 @@ class SettingsRepository(private val context: Context) {
     val customizationConfig: Flow<StudioCustomizationConfig> = context.dataStore.data.map { prefs ->
         val hasCustom = prefs[Keys.HAS_CUSTOM_ACCENT] ?: false
         val customHex = if (hasCustom) prefs[Keys.CUSTOM_ACCENT_HEX] else null
+        val v24Raw = prefs[Keys.CUSTOMIZATION_V24_JSON].orEmpty()
+        val v24 = if (v24Raw.isNotBlank()) {
+            runCatching {
+                com.example.domain.StudioCustomizationJsonCodec.decodeConfigObject(org.json.JSONObject(v24Raw))
+            }.getOrNull()
+        } else null
         StudioCustomizationConfig(
             customAccentHex = customHex,
             pureOledBlack = prefs[Keys.PURE_OLED_BLACK] ?: true,
@@ -338,7 +348,34 @@ class SettingsRepository(private val context: Context) {
                 ?: HapticFeelProfile.CRISP,
             zenDeckStyle = ZenDeckStyle.entries.firstOrNull { it.name == prefs[Keys.ZEN_DECK_STYLE] }
                 ?: ZenDeckStyle.VINYL,
-            ambientBassGlowEnabled = prefs[Keys.AMBIENT_BASS_GLOW_ENABLED] ?: true
+            ambientBassGlowEnabled = prefs[Keys.AMBIENT_BASS_GLOW_ENABLED] ?: true,
+            secondaryAccentHex = v24?.secondaryAccentHex,
+            backgroundMood = v24?.backgroundMood ?: com.example.domain.AmbientBackgroundMood.STUDIO,
+            glassBorderIntensity = v24?.glassBorderIntensity ?: StudioCustomizationConfig.DEFAULT_GLASS_BORDER_INTENSITY,
+            ambientGlowIntensity = v24?.ambientGlowIntensity ?: StudioCustomizationConfig.DEFAULT_AMBIENT_GLOW_INTENSITY,
+            surfaceTintOpacity = v24?.surfaceTintOpacity ?: StudioCustomizationConfig.DEFAULT_SURFACE_TINT_OPACITY,
+            typographyRhythm = v24?.typographyRhythm ?: com.example.domain.TypographyRhythm.BALANCED,
+            waveformBarThickness = v24?.waveformBarThickness ?: com.example.domain.WaveformBarThickness.BALANCED,
+            waveformSymmetry = v24?.waveformSymmetry ?: com.example.domain.WaveformSymmetry.CENTERED,
+            spectrumBarCount = v24?.spectrumBarCount ?: StudioCustomizationConfig.DEFAULT_SPECTRUM_BAR_COUNT,
+            spectrumSensitivity = v24?.spectrumSensitivity ?: StudioCustomizationConfig.DEFAULT_SPECTRUM_SENSITIVITY,
+            spectrumSmoothing = v24?.spectrumSmoothing ?: StudioCustomizationConfig.DEFAULT_SPECTRUM_SMOOTHING,
+            quickSpeedPresets = v24?.quickSpeedPresets ?: StudioCustomizationConfig.DEFAULT_SPEED_PRESETS,
+            defaultPlaybackSpeed = v24?.defaultPlaybackSpeed ?: 1.0f,
+            transportControlOrder = v24?.transportControlOrder ?: com.example.domain.TransportControlKey.DEFAULT_ORDER,
+            hiddenTransportControls = v24?.hiddenTransportControls ?: emptySet(),
+            zenTurntableRpm = v24?.zenTurntableRpm ?: com.example.domain.ZenTurntableRpm.RPM_33,
+            zenLyricsScale = v24?.zenLyricsScale ?: 1.0f,
+            zenAccentRingGlow = v24?.zenAccentRingGlow ?: true,
+            tabOrderCsv = v24?.tabOrderCsv ?: com.example.domain.CustomizationTabOrder.DEFAULT_CSV,
+            homeSectionOrder = v24?.homeSectionOrder ?: com.example.domain.StudioHomeSection.DEFAULT_ORDER,
+            hiddenHomeSections = v24?.hiddenHomeSections ?: emptySet(),
+            defaultLibrarySort = v24?.defaultLibrarySort ?: com.example.domain.LibraryDefaultSort.NEWEST,
+            libraryDoubleTapAction = v24?.libraryDoubleTapAction ?: com.example.domain.LibraryDoubleTapAction.OFF,
+            showLibraryAlbumArt = v24?.showLibraryAlbumArt ?: true,
+            showLibraryArtistLine = v24?.showLibraryArtistLine ?: true,
+            showLibraryTagPills = v24?.showLibraryTagPills ?: true,
+            activeWorkspaceProfileId = prefs[Keys.ACTIVE_WORKSPACE_PROFILE_ID]?.takeIf { it.isNotBlank() }
         )
     }
 
@@ -577,6 +614,13 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.HAPTIC_FEEL_PROFILE] = next.hapticFeelProfile.name
             prefs[Keys.ZEN_DECK_STYLE] = next.zenDeckStyle.name
             prefs[Keys.AMBIENT_BASS_GLOW_ENABLED] = next.ambientBassGlowEnabled
+            prefs[Keys.CUSTOMIZATION_V24_JSON] =
+                com.example.domain.StudioCustomizationJsonCodec.encodeConfigObject(next).toString()
+            if (next.activeWorkspaceProfileId.isNullOrBlank()) {
+                prefs.remove(Keys.ACTIVE_WORKSPACE_PROFILE_ID)
+            } else {
+                prefs[Keys.ACTIVE_WORKSPACE_PROFILE_ID] = next.activeWorkspaceProfileId
+            }
         }
     }
 
@@ -747,6 +791,19 @@ class SettingsRepository(private val context: Context) {
     suspend fun setPinnedTools(pins: List<com.example.domain.PinnedToolKey>) {
         context.dataStore.edit { prefs ->
             prefs[Keys.PINNED_TOOLS_CSV] = com.example.domain.PinnedToolsCodec.encode(pins)
+        }
+    }
+
+    val workspaceProfiles: Flow<List<com.example.domain.WorkspaceProfile>> = context.dataStore.data.map { prefs ->
+        com.example.domain.StudioCustomizationJsonCodec.decodeProfiles(
+            prefs[Keys.WORKSPACE_PROFILES_JSON].orEmpty()
+        )
+    }
+
+    suspend fun setWorkspaceProfiles(profiles: List<com.example.domain.WorkspaceProfile>) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.WORKSPACE_PROFILES_JSON] =
+                com.example.domain.StudioCustomizationJsonCodec.encodeProfiles(profiles)
         }
     }
 }

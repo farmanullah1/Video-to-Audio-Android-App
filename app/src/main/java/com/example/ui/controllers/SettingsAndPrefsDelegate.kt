@@ -83,10 +83,158 @@ class SettingsAndPrefsDelegate(
     }
 
     fun setCustomAccentHex(argb: Long?) {
-        uiState.update { it.copy(customizationConfig = it.customizationConfig.copy(customAccentHex = argb)) }
+        uiState.update {
+            it.copy(
+                customizationConfig = it.customizationConfig.copy(
+                    customAccentHex = argb,
+                    activeWorkspaceProfileId = null
+                )
+            )
+        }
         scope.launch {
             settingsRepository.setCustomAccentHex(argb)
         }
+    }
+
+    fun setSecondaryAccentHex(argb: Long?) {
+        updateCustomization { it.copy(secondaryAccentHex = argb, activeWorkspaceProfileId = null) }
+    }
+
+    fun resetCustomizationSection(section: com.example.domain.CustomizationSection) {
+        updateCustomization { current ->
+            com.example.domain.StudioCustomizationResets.resetSection(current, section)
+                .copy(activeWorkspaceProfileId = null)
+        }
+        emitToast("${section.label} reset to defaults.")
+    }
+
+    fun resetAllCustomizations() {
+        val def = StudioCustomizationConfig()
+        uiState.update { it.copy(customizationConfig = def) }
+        scope.launch {
+            settingsRepository.updateCustomization { def }
+        }
+        emitToast("All customizations reset to defaults.")
+    }
+
+    fun applyWorkspaceProfile(profile: com.example.domain.WorkspaceProfile) {
+        val target = profile.configSnapshot.copy(
+            activeWorkspaceProfileId = profile.id,
+            lastActiveTab = uiState.value.customizationConfig.lastActiveTab,
+            showNotesTemplate = uiState.value.customizationConfig.showNotesTemplate
+        )
+        uiState.update { it.copy(customizationConfig = target) }
+        scope.launch {
+            settingsRepository.updateCustomization { target }
+        }
+        emitToast("Applied profile \"${profile.name}\".")
+    }
+
+    fun saveWorkspaceProfile(name: String, description: String = "Custom workspace setup") {
+        val cleanName = name.trim().take(32)
+        if (cleanName.isEmpty()) return
+        val existing = uiState.value.workspaceProfiles
+        if (existing.size >= com.example.domain.WorkspaceProfilesCatalog.MAX_CUSTOM_PROFILES &&
+            existing.none { it.name.equals(cleanName, ignoreCase = true) }
+        ) {
+            emitToast("Maximum of ${com.example.domain.WorkspaceProfilesCatalog.MAX_CUSTOM_PROFILES} custom profiles reached.")
+            return
+        }
+        val cfg = uiState.value.customizationConfig
+        val id = "profile_${System.currentTimeMillis()}"
+        val profile = com.example.domain.WorkspaceProfile(
+            id = id,
+            name = cleanName,
+            description = description.trim().take(80).ifBlank { "Custom workspace setup" },
+            isBuiltIn = false,
+            accentPreviewHex = cfg.customAccentHex ?: 0xFFFFBE1AL,
+            secondaryPreviewHex = cfg.secondaryAccentHex ?: cfg.customAccentHex ?: 0xFF0A84FFL,
+            configSnapshot = cfg.copy(activeWorkspaceProfileId = id),
+            updatedAtMs = System.currentTimeMillis()
+        )
+        val updated = listOf(profile) + existing.filterNot { it.name.equals(cleanName, ignoreCase = true) }
+        uiState.update {
+            it.copy(
+                workspaceProfiles = updated,
+                customizationConfig = cfg.copy(activeWorkspaceProfileId = id)
+            )
+        }
+        scope.launch {
+            settingsRepository.setWorkspaceProfiles(updated)
+            settingsRepository.updateCustomization { it.copy(activeWorkspaceProfileId = id) }
+        }
+        emitToast("Saved profile \"$cleanName\".")
+    }
+
+    fun renameWorkspaceProfile(id: String, newName: String) {
+        val cleanName = newName.trim().take(32)
+        if (cleanName.isEmpty()) return
+        val updated = uiState.value.workspaceProfiles.map { p ->
+            if (p.id == id && !p.isBuiltIn) p.copy(name = cleanName, updatedAtMs = System.currentTimeMillis()) else p
+        }
+        uiState.update { it.copy(workspaceProfiles = updated) }
+        scope.launch { settingsRepository.setWorkspaceProfiles(updated) }
+        emitToast("Renamed profile to \"$cleanName\".")
+    }
+
+    fun duplicateWorkspaceProfile(profile: com.example.domain.WorkspaceProfile) {
+        val existing = uiState.value.workspaceProfiles
+        if (existing.size >= com.example.domain.WorkspaceProfilesCatalog.MAX_CUSTOM_PROFILES) {
+            emitToast("Maximum of ${com.example.domain.WorkspaceProfilesCatalog.MAX_CUSTOM_PROFILES} custom profiles reached.")
+            return
+        }
+        val copyName = "${profile.name} Copy".take(32)
+        val newId = "profile_${System.currentTimeMillis()}"
+        val duplicated = profile.copy(
+            id = newId,
+            name = copyName,
+            isBuiltIn = false,
+            configSnapshot = profile.configSnapshot.copy(activeWorkspaceProfileId = newId),
+            updatedAtMs = System.currentTimeMillis()
+        )
+        val updated = listOf(duplicated) + existing
+        uiState.update { it.copy(workspaceProfiles = updated) }
+        scope.launch { settingsRepository.setWorkspaceProfiles(updated) }
+        emitToast("Duplicated \"$copyName\".")
+    }
+
+    fun deleteWorkspaceProfile(id: String) {
+        val updated = uiState.value.workspaceProfiles.filterNot { it.id == id }
+        val activeCleared = uiState.value.customizationConfig.activeWorkspaceProfileId == id
+        uiState.update { state ->
+            state.copy(
+                workspaceProfiles = updated,
+                customizationConfig = if (activeCleared) {
+                    state.customizationConfig.copy(activeWorkspaceProfileId = null)
+                } else state.customizationConfig
+            )
+        }
+        scope.launch {
+            settingsRepository.setWorkspaceProfiles(updated)
+            if (activeCleared) {
+                settingsRepository.updateCustomization { it.copy(activeWorkspaceProfileId = null) }
+            }
+        }
+        emitToast("Profile deleted.")
+    }
+
+    fun importCustomizationJson(rawJson: String): Result<com.example.domain.StudioCustomizationImportResult> {
+        val parsed = com.example.domain.StudioCustomizationJsonCodec.decodePresetJson(rawJson)
+        parsed.onSuccess { result ->
+            val applied = result.config.copy(
+                activeWorkspaceProfileId = null,
+                lastActiveTab = uiState.value.customizationConfig.lastActiveTab,
+                showNotesTemplate = uiState.value.customizationConfig.showNotesTemplate
+            )
+            uiState.update { it.copy(customizationConfig = applied) }
+            scope.launch {
+                settingsRepository.updateCustomization { applied }
+            }
+            emitToast("Imported \"${result.profileName}\".")
+        }.onFailure { err ->
+            emitToast(err.message ?: "Invalid customization JSON preset.")
+        }
+        return parsed
     }
 
     fun saveExportFolderTemplates(musicTemplate: String, moviesTemplate: String) {

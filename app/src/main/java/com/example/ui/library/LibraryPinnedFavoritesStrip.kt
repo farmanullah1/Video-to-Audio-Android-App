@@ -69,7 +69,7 @@ internal fun LibraryPinnedFavoritesStrip(
                 modifier = Modifier.size(14.dp)
             )
             Text(
-                text = "PINNED FAVORITES",
+                text = Studio.formatSectionLabel("PINNED FAVORITES"),
                 style = StudioType.sectionLabel,
                 color = c.labelSecondary
             )

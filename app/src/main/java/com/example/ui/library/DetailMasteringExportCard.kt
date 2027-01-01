@@ -102,7 +102,7 @@ internal fun DetailMasteringExportCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Icon(imageVector = Icons.Default.Transform, contentDescription = null, tint = c.accent, modifier = Modifier.size(18.dp))
-                Text(text = "TRANSCODE & FX RENDER", style = StudioType.sectionLabel, color = c.labelSecondary)
+                Text(text = Studio.formatSectionLabel("TRANSCODE & FX RENDER"), style = StudioType.sectionLabel, color = c.labelSecondary)
             }
             Text(
                 text = "Current: ${record.format.uppercase()}. Create a re-encoded copy or bake live FX:",
@@ -150,7 +150,7 @@ internal fun DetailMasteringExportCard(
 
             Hairline()
 
-            Text(text = "MASTERING DSP", style = StudioType.sectionLabel, color = c.labelSecondary)
+            Text(text = Studio.formatSectionLabel("MASTERING DSP"), style = StudioType.sectionLabel, color = c.labelSecondary)
 
             // Streaming LUFS Target Selector & Live Delta Readout
             var selectedLufsTarget by rememberSaveable(record.id) {

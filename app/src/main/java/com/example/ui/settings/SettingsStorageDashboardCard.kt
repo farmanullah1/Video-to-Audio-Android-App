@@ -96,7 +96,7 @@ fun SettingsStorageDashboardCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("STORAGE BREAKDOWN", style = StudioType.sectionLabel, color = c.labelSecondary)
+                    Text(Studio.formatSectionLabel("STORAGE BREAKDOWN"), style = Studio.type.sectionLabel, color = c.labelSecondary)
                     val snap = breakdown
                     Text(
                         text = if (snap != null) {

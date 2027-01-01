@@ -35,7 +35,7 @@ internal fun SettingsCodecsCard() {
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Icon(imageVector = Icons.Default.Memory, contentDescription = null, tint = c.accent, modifier = Modifier.size(18.dp))
-                Text(text = "ON-DEVICE HARDWARE CODECS", style = StudioType.sectionLabel, color = c.labelSecondary)
+                Text(text = Studio.formatSectionLabel("ON-DEVICE HARDWARE CODECS"), style = Studio.type.sectionLabel, color = c.labelSecondary)
             }
 
             CodecRow("Original Stream Copy", "Lossless Demux")
@@ -68,7 +68,7 @@ internal fun SettingsPrivacyCard() {
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Icon(imageVector = Icons.Default.Lock, contentDescription = null, tint = c.accent, modifier = Modifier.size(18.dp))
-                Text(text = "PRIVACY & SECURITY", style = StudioType.sectionLabel, color = c.labelSecondary)
+                Text(text = Studio.formatSectionLabel("PRIVACY & SECURITY"), style = Studio.type.sectionLabel, color = c.labelSecondary)
             }
 
             PrivacyPoint("On-Device Media Extraction", "Video decoding, trimming, mixing, and audiograms run locally")

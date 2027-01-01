@@ -12,6 +12,8 @@ import com.example.domain.Effects
 import com.example.domain.EngineEvent
 import com.example.domain.JobSpec
 import com.example.domain.OutputFormat
+import com.example.domain.QuickMasterPreset
+import com.example.domain.RingtoneClipMath
 import com.example.domain.Trim
 import com.example.dsp.ChapterMarker
 import com.example.dsp.LoudnessNormalizer
@@ -21,6 +23,7 @@ import com.example.dsp.VoiceoverDuckingResult
 import com.example.dsp.VoiceoverDuckingSpec
 import com.example.engine.EngineRouter
 import com.example.export.AudioTagger
+import com.example.export.RingtoneAssigner
 import com.example.service.AudioExtractionService
 import com.example.text.SrtCodec
 import com.example.ui.StudioUiState
@@ -162,6 +165,77 @@ internal class ExportTransformDelegate(
                 effects = cleanFx,
                 channelsOverride = 1,
                 successMessage = "Clean Podcast master saved to Library."
+            )
+        }
+    }
+
+    fun runQuickMaster(record: AudioEntity, preset: QuickMasterPreset) {
+        val state = uiState.value
+        if (state.isDetailBusy) return
+        val sourceFile = File(record.filePath)
+        if (!sourceFile.exists()) {
+            emitToast("Source audio file missing.", false)
+            return
+        }
+        scope.launch {
+            uiState.update { it.copy(isDetailBusy = true) }
+            emitToast("Mastering ${preset.label} copy...", false)
+            val targetFormat = OutputFormat.entries.firstOrNull {
+                it.ext.equals(record.format, ignoreCase = true) && it != OutputFormat.ORIGINAL
+            } ?: OutputFormat.M4A
+            runAudioTransform(
+                record = record,
+                sourceFile = sourceFile,
+                targetFormat = targetFormat,
+                newTitle = "${record.title} (${preset.titleSuffix})",
+                trim = null,
+                effects = preset.toEffects(),
+                channelsOverride = preset.channelsOverride,
+                successMessage = "${preset.label} master saved to Library."
+            )
+        }
+    }
+
+    fun createRingtoneClip(
+        record: AudioEntity,
+        startMs: Long,
+        endMs: Long,
+        applyFade: Boolean,
+        setAsRingtone: Boolean
+    ) {
+        val state = uiState.value
+        if (state.isDetailBusy) return
+        val sourceFile = File(record.filePath)
+        if (!sourceFile.exists()) {
+            emitToast("Source audio file missing.", false)
+            return
+        }
+        val clipLen = (endMs - startMs).coerceAtLeast(0L)
+        if (clipLen < RingtoneClipMath.MIN_CLIP_MS) {
+            emitToast("Ringtone clip must be at least 1 second.", false)
+            return
+        }
+        val fadeIn = if (applyFade) RingtoneClipMath.FADE_IN_MS.coerceAtMost(clipLen / 3L) else 0L
+        val fadeOut = if (applyFade) RingtoneClipMath.FADE_OUT_MS.coerceAtMost(clipLen / 2L) else 0L
+        scope.launch {
+            uiState.update { it.copy(isDetailBusy = true) }
+            emitToast(if (setAsRingtone) "Creating & assigning ringtone..." else "Saving ringtone clip...", false)
+            runAudioTransform(
+                record = record,
+                sourceFile = sourceFile,
+                targetFormat = OutputFormat.M4A,
+                newTitle = "${record.title} (Ringtone)",
+                trim = Trim(startMs, endMs),
+                effects = QuickMasterPreset.RINGTONE_READY.toEffects(fadeInMs = fadeIn, fadeOutMs = fadeOut),
+                successMessage = if (setAsRingtone) "" else "Ringtone clip saved to Library.",
+                onRecordSaved = if (setAsRingtone) { saved ->
+                    val assignRes = RingtoneAssigner.assignAsRingtone(application, saved)
+                    assignRes.onSuccess { msg ->
+                        emitToast("$msg · Saved to Library", false)
+                    }.onFailure { err ->
+                        emitToast("Clip saved, but ringtone failed: ${err.localizedMessage ?: "Permission needed"}", false)
+                    }
+                } else null
             )
         }
     }
@@ -340,7 +414,8 @@ internal class ExportTransformDelegate(
         channelsOverride: Int? = null,
         collectionOverride: String? = null,
         suppressUiFinish: Boolean = false,
-        successMessage: String
+        successMessage: String,
+        onRecordSaved: (suspend (AudioEntity) -> Unit)? = null
     ): Boolean {
         val jobId = UUID.randomUUID().toString()
         var tempFile: File? = null
@@ -435,6 +510,7 @@ internal class ExportTransformDelegate(
             )
 
             audioRepository.insertRecord(newRecord)
+            onRecordSaved?.invoke(newRecord)
             if (!suppressUiFinish) {
                 refreshStorageStats()
                 if (successMessage.isNotBlank()) emitToast(successMessage, false)

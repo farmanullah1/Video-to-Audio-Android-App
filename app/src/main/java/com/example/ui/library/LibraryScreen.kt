@@ -59,7 +59,9 @@ import com.example.data.PlaylistEntity
 import com.example.data.PlaylistWithTracks
 import com.example.data.AudioRepository
 import com.example.domain.AudioQualityScorer
+import com.example.domain.LibraryDefaultSort
 import com.example.domain.LibraryDensity
+import com.example.domain.LibraryDoubleTapAction
 import com.example.domain.LibraryHealthBadgeMath
 import com.example.domain.LibraryHealthChecker
 import com.example.domain.LibrarySwipeAction
@@ -140,9 +142,11 @@ fun LibraryScreen(
     onBatchExportRss: (Set<Long>) -> Unit = {},
     onOpenComparePair: (AudioEntity, AudioEntity) -> Unit = { _, _ -> },
     onSetLibraryViewMode: (LibraryViewMode) -> Unit = {},
+    onOpenZenPlayerForRecord: (AudioEntity) -> Unit = { onSelectRecord(it) },
     modifier: Modifier = Modifier
 ) {
     val c = Studio.colors
+    val initialCustom = LocalStudioCustomization.current
     var searchQuery by remember { mutableStateOf("") }
     var searchScope by remember { mutableStateOf(SearchScope.TITLES) }
     var globalMatches by remember { mutableStateOf<List<TranscriptSearchMatch>>(emptyList()) }
@@ -153,7 +157,19 @@ fun LibraryScreen(
     var selectedSmartPlaylist by remember { mutableStateOf<SmartAutoPlaylist?>(null) }
     var nearDuplicatesDismissed by remember { mutableStateOf(false) }
     var missingFilesDismissed by remember { mutableStateOf(false) }
-    var sortOrder by remember { mutableStateOf(LibrarySortOrder.NEWEST) }
+    val defaultSortOrder = remember(initialCustom.defaultLibrarySort) {
+        when (initialCustom.defaultLibrarySort) {
+            LibraryDefaultSort.NEWEST -> LibrarySortOrder.NEWEST
+            LibraryDefaultSort.OLDEST -> LibrarySortOrder.OLDEST
+            LibraryDefaultSort.TITLE_AZ -> LibrarySortOrder.TITLE_ASC
+            LibraryDefaultSort.LONGEST -> LibrarySortOrder.DURATION_DESC
+            LibraryDefaultSort.LARGEST -> LibrarySortOrder.SIZE_DESC
+        }
+    }
+    var sortOrder by remember { mutableStateOf(defaultSortOrder) }
+    LaunchedEffect(defaultSortOrder) {
+        sortOrder = defaultSortOrder
+    }
     var showSortMenu by remember { mutableStateOf(false) }
 
     var isSelectionMode by remember { mutableStateOf(false) }
@@ -645,7 +661,7 @@ fun LibraryScreen(
                     val pinnedFavorites = remember(records) {
                         records.filter { it.favorite }.take(12)
                     }
-                    if (!hasActiveFilter && !isSelectionMode && pinnedFavorites.isNotEmpty()) {
+                    if (customCfg.showLibraryFavoritesStrip && !hasActiveFilter && !isSelectionMode && pinnedFavorites.isNotEmpty()) {
                         LibraryPinnedFavoritesStrip(
                             favorites = pinnedFavorites,
                             currentlyPlayingId = currentlyPlayingId,
@@ -668,8 +684,12 @@ fun LibraryScreen(
                         label = "library_view_mode"
                     ) { mode ->
                         if (mode == LibraryViewMode.GRID) {
+                            val gridCols = when (customCfg.clampedLibraryGridColumns) {
+                                2, 3, 4 -> GridCells.Fixed(customCfg.clampedLibraryGridColumns)
+                                else -> GridCells.Adaptive(minSize = 156.dp)
+                            }
                             LazyVerticalGrid(
-                                columns = GridCells.Adaptive(minSize = 156.dp),
+                                columns = gridCols,
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .testTag("library_grid_view"),
@@ -738,6 +758,35 @@ fun LibraryScreen(
                                             onSelectRecord(record)
                                         }
                                     },
+                                    onCardDoubleClick = if (!isSelectionMode && customCfg.libraryDoubleTapAction != LibraryDoubleTapAction.OFF) {
+                                        {
+                                            studioHaptics.tick()
+                                            when (customCfg.libraryDoubleTapAction) {
+                                                LibraryDoubleTapAction.PLAY_PAUSE -> onTogglePlay(record)
+                                                LibraryDoubleTapAction.FAVORITE -> onToggleFavorite(record, !record.favorite)
+                                                LibraryDoubleTapAction.OPEN_DETAIL -> onSelectRecord(record)
+                                                LibraryDoubleTapAction.ADD_TO_QUEUE -> onAddToQueue(record)
+                                                LibraryDoubleTapAction.ZEN_PLAYER -> onOpenZenPlayerForRecord(record)
+                                                LibraryDoubleTapAction.OFF -> Unit
+                                            }
+                                        }
+                                    } else null,
+                                    onCardLongClick = if (!isSelectionMode) {
+                                        {
+                                            studioHaptics.confirm()
+                                            when (customCfg.libraryLongPressAction) {
+                                                com.example.domain.LibraryLongPressAction.MULTI_SELECT -> {
+                                                    isSelectionMode = true
+                                                    selectedIds = selectedIds + record.id
+                                                }
+                                                com.example.domain.LibraryLongPressAction.PLAY_PAUSE -> onTogglePlay(record)
+                                                com.example.domain.LibraryLongPressAction.FAVORITE -> onToggleFavorite(record, !record.favorite)
+                                                com.example.domain.LibraryLongPressAction.ADD_TO_QUEUE -> onAddToQueue(record)
+                                                com.example.domain.LibraryLongPressAction.OPEN_DETAIL -> onSelectRecord(record)
+                                                com.example.domain.LibraryLongPressAction.ZEN_PLAYER -> onOpenZenPlayerForRecord(record)
+                                            }
+                                        }
+                                    } else null,
                                     onSelectionToggle = { checked ->
                                         selectedIds = if (checked) selectedIds + record.id else selectedIds - record.id
                                     },

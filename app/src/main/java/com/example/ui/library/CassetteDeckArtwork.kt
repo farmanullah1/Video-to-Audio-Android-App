@@ -61,16 +61,19 @@ internal fun CassetteDeckArtwork(
     modifier: Modifier = Modifier
 ) {
     val c = Studio.colors
+    val custom = com.example.ui.theme.LocalStudioCustomization.current
     val reduceMotion = LocalReduceMotion.current
     val safeProgress = progress.coerceIn(0f, 1f)
+    val rpm = custom.zenTurntableRpm
+    val spoolDurationMs = if (rpm.rotationDurationMs <= 0) 0 else (rpm.rotationDurationMs * 0.30f).toInt().coerceAtLeast(1500)
 
     val reelTransition = rememberInfiniteTransition(label = "cassette_reels")
-    val spinAngle by if (isPlaying && !reduceMotion) {
+    val spinAngle by if (isPlaying && !reduceMotion && spoolDurationMs > 0) {
         reelTransition.animateFloat(
             initialValue = 0f,
             targetValue = 360f,
             animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 3600, easing = LinearEasing),
+                animation = tween(durationMillis = spoolDurationMs, easing = LinearEasing),
                 repeatMode = RepeatMode.Restart
             ),
             label = "spool_rotation"
@@ -83,7 +86,9 @@ internal fun CassetteDeckArtwork(
     val shellTop = if (c.isDark) Color(0xFF1F1D19) else Color(0xFF2E2A24)
     val shellBottom = if (c.isDark) Color(0xFF12100E) else Color(0xFF1B1814)
     val labelCream = if (c.isDark) Color(0xFFF3EAD8) else Color(0xFFFFFBF2)
-    val accentGlow = c.accent.copy(alpha = (0.14f + bassEnergy.coerceIn(0f, 1f) * 0.22f).coerceIn(0.10f, 0.36f))
+    val accentGlow = if (custom.zenAccentRingGlow) {
+        c.accent.copy(alpha = (0.14f + bassEnergy.coerceIn(0f, 1f) * 0.22f).coerceIn(0.10f, 0.36f))
+    } else Color.Transparent
 
     Box(
         modifier = modifier

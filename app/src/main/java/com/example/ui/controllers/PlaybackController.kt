@@ -246,7 +246,13 @@ class PlaybackController(
             (clampedInitial.toFloat() / record.durationMs.toFloat()).coerceIn(0f, 1f)
         } else 0f
 
-        val nextSpeed = if (isSwitchingTrack) record.playbackSpeed.coerceIn(0.5f, 3.0f) else stateBefore.playbackSpeed
+        val nextSpeed = if (isSwitchingTrack) {
+            if (kotlin.math.abs(record.playbackSpeed - 1.0f) < 0.01f) {
+                stateBefore.customizationConfig.clampedDefaultSpeed
+            } else {
+                record.playbackSpeed.coerceIn(0.5f, 3.0f)
+            }
+        } else stateBefore.playbackSpeed
         val nextPitch = if (isSwitchingTrack) record.playbackPitch.coerceIn(0.5f, 2.5f) else stateBefore.playbackPitch
         val nextLoopA = if (isSwitchingTrack) record.loopStartMs else stateBefore.abLoopStartMs
         val nextLoopB = if (isSwitchingTrack) record.loopEndMs else stateBefore.abLoopEndMs

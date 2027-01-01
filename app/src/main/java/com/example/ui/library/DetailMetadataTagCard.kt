@@ -43,7 +43,7 @@ internal fun DetailMetadataTagCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(text = "TAG EDITOR", style = StudioType.sectionLabel, color = c.labelSecondary)
+                Text(text = Studio.formatSectionLabel("TAG EDITOR"), style = StudioType.sectionLabel, color = c.labelSecondary)
                 TextAction(
                     text = "Save Tags",
                     onClick = { onUpdateMetadata(title, artist, album, genre, collectionName) },
