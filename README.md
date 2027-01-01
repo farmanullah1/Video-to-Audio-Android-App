@@ -138,6 +138,23 @@ Topics describe what the project is about and help discovery on GitHub. This rep
 
 ![Library screen](screenshots/video-to-audio-2.jpg)
 
+### App Artwork
+
+These are the bundled illustration/artwork assets used by the app's empty states, placeholders, and cover fallbacks.
+
+| Asset | Used for |
+| :--- | :--- |
+| `hero-studio-wave.jpg` | Hero banner in the Convert empty state. |
+| `empty-library-vinyl.jpg` | Empty-state artwork in the Library. |
+| `detail-placeholder-console.jpg` | Right-pane placeholder on expanded tablet layouts. |
+| `studio-cover.jpg` | Default track/widget cover art. |
+| `bright-gold-emblem.jpg` | Decorative brand emblem. |
+
+![Hero artwork](screenshots/artwork/hero-studio-wave.jpg)
+![Empty library artwork](screenshots/artwork/empty-library-vinyl.jpg)
+![Detail placeholder artwork](screenshots/artwork/detail-placeholder-console.jpg)
+![Studio cover artwork](screenshots/artwork/studio-cover.jpg)
+
 ### Adding Your Own Media
 
 You can add media in several ways:
@@ -541,6 +558,37 @@ gh release create v1.0.1 -R farmanullah1/Video-to-Audio-Android-App \
 - **True Parametric Q-Band DSP:** per-band Q-factor biquad filters to match user-editable parametric curves.
 - **Batch Silence-Splitting Queues:** automated silence chapter detection across multi-selected tracks.
 - **Live Hardware FFT Calibration:** per-device OEM magnitude calibration for the `Visualizer`.
+
+---
+
+## FAQ
+
+**Does my audio get uploaded?**
+No. Extraction, conversion, trimming, tagging, recording, and mastering run locally. Cloud sync is optional and limited to metadata, text, and small cover thumbnails.
+
+**Do I need internet?**
+No for core local features. Internet is required for Gemini AI transcription/insights/cover art, Google Sign-In, and Firestore cloud sync.
+
+**Which formats are supported?**
+Input: common video and audio containers (MP4, MKV, MOV, AVI, MP3, M4A/AAC, WAV, FLAC, OGG/Opus, and others the device can probe). Output presets include MP3, M4A/AAC, WAV, FLAC, OGG/Opus, Original, plus lossless and clean-podcast profiles. Actual support depends on the device's codecs.
+
+**Is stream copy used?**
+When possible, yes — `StreamCopyEngine` remuxes without re-encoding for speed and quality. Trim, effects, or re-encode requirements bypass stream copy and use the re-encode path.
+
+**Can I convert multiple files at once?**
+Yes. Queue multiple items and run a foreground-service-backed batch conversion with cancel/retry.
+
+**Is there a free sample?**
+Yes — use the **Sample Clip** generator to try the full pipeline with offline synthetic media.
+
+**How do I transfer files to another device?**
+Use the system share sheet, ZIP bundle, Music folder copy, ringtone assignment, or the PIN-protected LAN Wi-Fi server (QR code + 4-digit PIN).
+
+**What happens to my data if I sign in with Google?**
+Only opted-in metadata/text/cover thumbnails sync to your Firebase-protected Firestore. Audio files are not uploaded.
+
+**Does the app work on older Android?**
+It targets Android 7.0 (API 24)+, though some real-time features (e.g., `DynamicsProcessing`) require Android 9 (API 28)+ and degrade gracefully below that.
 
 ---
 
